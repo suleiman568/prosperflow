@@ -311,6 +311,25 @@ class MemoryStore implements DataStore {
       );
 
   @override
+  Stream<HistoryPage> watchHistory(
+    HistoryFilter filter, {
+    required int limit,
+  }) => _watch(
+    () => buildHistoryPage(
+      sales: _salesWithCurrentNames,
+      expenses: List.of(_expenses),
+      paidCreditSaleIds: {
+        for (final c in _credits)
+          if (c.status == CreditStatus.paid) c.saleId,
+      },
+      filter: filter,
+      limit: limit,
+      // Nothing here syncs: the web preview reports itself backed up, and
+      // its rows say the same.
+    ),
+  );
+
+  @override
   Stream<ReportData> watchReport(ReportPeriod period) => _watch(() {
     final since = periodStart(period, DateTime.now());
     final all = _salesWithCurrentNames;

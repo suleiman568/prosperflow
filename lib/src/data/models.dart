@@ -240,3 +240,120 @@ class TopProduct {
   /// Fraction of period sales revenue, 0..1.
   final double share;
 }
+
+/// Which rows the History screen shows.
+enum HistoryType { all, sales, expenses }
+
+class HistoryFilter {
+  const HistoryFilter({this.type = HistoryType.all, this.method});
+
+  final HistoryType type;
+
+  /// Sales only. Expenses carry no payment method, so choosing one hides
+  /// them.
+  ///
+  /// Matched the way Reports buckets payments: a credit that has been
+  /// collected counts as cash, and only uncollected credit counts as credit.
+  /// Filtering any other way would give History a Cash total that disagrees
+  /// with the Cash line on Reports for the same sales.
+  final PaymentMethod? method;
+
+  bool get includesSales => type != HistoryType.expenses;
+  bool get includesExpenses => type != HistoryType.sales && method == null;
+
+  @override
+  bool operator ==(Object other) =>
+      other is HistoryFilter && other.type == type && other.method == method;
+
+  @override
+  int get hashCode => Object.hash(type, method);
+}
+
+/// One row of History: a sale or an expense.
+sealed class HistoryItem {
+  const HistoryItem({required this.synced});
+
+  String get id;
+  DateTime get at;
+
+  /// Always positive; whether it is money in or out is the subtype.
+  int get amount;
+
+  /// False until this row — and for a credit sale, its credit — has reached
+  /// the server.
+  final bool synced;
+}
+
+final class HistorySale extends HistoryItem {
+  const HistorySale({
+    required this.sale,
+    required this.creditCollected,
+    required super.synced,
+  });
+
+  final Sale sale;
+
+  /// For a credit sale, whether the credit has been collected. Always false
+  /// for any other payment method.
+  final bool creditCollected;
+
+  @override
+  String get id => sale.id;
+
+  @override
+  DateTime get at => sale.soldAt;
+
+  @override
+  int get amount => sale.total;
+}
+
+final class HistoryExpense extends HistoryItem {
+  const HistoryExpense({required this.expense, required super.synced});
+
+  final Expense expense;
+
+  @override
+  String get id => expense.id;
+
+  @override
+  DateTime get at => expense.spentOn;
+
+  @override
+  int get amount => expense.amount;
+}
+
+/// A day header on History.
+class HistoryDay {
+  const HistoryDay({
+    required this.day,
+    required this.moneyIn,
+    required this.moneyOut,
+  });
+
+  /// Local midnight.
+  final DateTime day;
+
+  /// Sales for the whole day under the current filter — including rows not
+  /// loaded yet, so a day split across two pages still shows its full total.
+  final int moneyIn;
+
+  /// Expenses for the whole day under the current filter.
+  final int moneyOut;
+}
+
+/// The first slice of History, newest first.
+class HistoryPage {
+  const HistoryPage({
+    required this.items,
+    required this.days,
+    required this.hasMore,
+  });
+
+  final List<HistoryItem> items;
+
+  /// One per day that has at least one item in [items], newest first.
+  final List<HistoryDay> days;
+
+  /// Whether rows exist beyond [items].
+  final bool hasMore;
+}

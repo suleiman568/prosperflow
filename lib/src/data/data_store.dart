@@ -173,6 +173,107 @@ abstract class DataStore {
   /// One-shot snapshot of everything a PDF/CSV export needs for [period].
   /// Read-only; matches what the Reports screen shows for the same period.
   Future<ExportBundle> exportBundle(ReportPeriod period);
+
+  /// Sales and expenses interleaved newest first — the first [limit] of
+  /// them under [filter] — with whole-day In/Out totals for every day those
+  /// rows fall on.
+  ///
+  /// Re-emits whenever anything it reads changes. The History screen raises
+  /// [limit] as the trader scrolls, so only what has been scrolled to is ever
+  /// read.
+  Stream<HistoryPage> watchHistory(HistoryFilter filter, {required int limit});
+}
+
+/// Local midnight of the day [at] falls on.
+DateTime localDay(DateTime at) => DateTime(at.year, at.month, at.day);
+
+/// History order: newest first, ties broken by id so a page boundary never
+/// shuffles rows between loads. Shared so both stores order identically.
+int compareHistoryItems(HistoryItem a, HistoryItem b) {
+  final byTime = b.at.compareTo(a.at);
+  return byTime != 0 ? byTime : b.id.compareTo(a.id);
+}
+
+/// Whether a sale passes [method], bucketed the way [buildReport] buckets
+/// payments: a collected credit is cash.
+bool saleMatchesMethod(
+  PaymentMethod saleMethod,
+  PaymentMethod? method, {
+  required bool creditCollected,
+}) {
+  if (method == null) return true;
+  final bucket = saleMethod == PaymentMethod.credit && creditCollected
+      ? PaymentMethod.cash
+      : saleMethod;
+  return bucket == method;
+}
+
+/// History for an in-memory ledger: the web preview and tests.
+///
+/// DriftStore does the same in SQL. Kept as a separate implementation on
+/// purpose — the store parity tests run one scenario through both and
+/// require identical pages, which is how the SQL is checked.
+HistoryPage buildHistoryPage({
+  required List<Sale> sales,
+  required List<Expense> expenses,
+  required Set<String> paidCreditSaleIds,
+  required HistoryFilter filter,
+  required int limit,
+  Set<String> unsyncedIds = const {},
+}) {
+  final matching = <HistoryItem>[
+    if (filter.includesSales)
+      for (final sale in sales)
+        if (saleMatchesMethod(
+          sale.method,
+          filter.method,
+          creditCollected: paidCreditSaleIds.contains(sale.id),
+        ))
+          HistorySale(
+            sale: sale,
+            creditCollected:
+                sale.method == PaymentMethod.credit &&
+                paidCreditSaleIds.contains(sale.id),
+            synced: !unsyncedIds.contains(sale.id),
+          ),
+    if (filter.includesExpenses)
+      for (final expense in expenses)
+        HistoryExpense(
+          expense: expense,
+          synced: !unsyncedIds.contains(expense.id),
+        ),
+  ]..sort(compareHistoryItems);
+
+  final items = matching.take(limit).toList();
+  final covered = {for (final item in items) localDay(item.at)};
+
+  // Totals over every matching row on a covered day, not just the loaded
+  // ones: a day split by the page boundary still shows its whole total.
+  final moneyIn = <DateTime, int>{};
+  final moneyOut = <DateTime, int>{};
+  for (final item in matching) {
+    final day = localDay(item.at);
+    if (!covered.contains(day)) continue;
+    switch (item) {
+      case HistorySale():
+        moneyIn[day] = (moneyIn[day] ?? 0) + item.amount;
+      case HistoryExpense():
+        moneyOut[day] = (moneyOut[day] ?? 0) + item.amount;
+    }
+  }
+
+  return HistoryPage(
+    items: items,
+    days: [
+      for (final day in covered.toList()..sort((a, b) => b.compareTo(a)))
+        HistoryDay(
+          day: day,
+          moneyIn: moneyIn[day] ?? 0,
+          moneyOut: moneyOut[day] ?? 0,
+        ),
+    ],
+    hasMore: matching.length > items.length,
+  );
 }
 
 DateTime startOfToday(DateTime now) => DateTime(now.year, now.month, now.day);

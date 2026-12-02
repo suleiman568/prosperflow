@@ -194,4 +194,57 @@ void main() {
       expect(discounted.single.unitPrice, 8700);
     },
   );
+
+  test('v6 → v7 adds the History date indexes and keeps the ledger', () async {
+    final dir = await Directory.systemTemp.createTemp('prosperflow_v7');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}/app.sqlite');
+
+    Future<List<String>> indexes(AppDatabase db) => db
+        .customSelect("SELECT name FROM sqlite_master WHERE type = 'index'")
+        .get()
+        .then((rows) => [for (final r in rows) r.read<String>('name')]);
+
+    // A v6 database is today's schema without the two indexes: build a
+    // current one, record a sale, then take the indexes away and wind the
+    // version back.
+    final fresh = AppDatabase(NativeDatabase(file));
+    expect(
+      await indexes(fresh),
+      containsAll(['sales_sold_at', 'expenses_spent_on']),
+      reason: 'a fresh install gets them from createAll',
+    );
+    await fresh
+        .into(fresh.sales)
+        .insert(
+          SalesCompanion.insert(
+            id: 's-v6',
+            productId: 'p-v6',
+            qty: 2,
+            unitPrice: 9200,
+            total: 18400,
+            method: PaymentMethod.cash,
+            fulfilment: Fulfilment.walkIn,
+            soldAt: DateTime(2026, 11, 30, 9),
+          ),
+        );
+    await fresh.customStatement('DROP INDEX sales_sold_at');
+    await fresh.customStatement('DROP INDEX expenses_spent_on');
+    await fresh.customStatement('PRAGMA user_version = 6');
+    await fresh.close();
+
+    final db = AppDatabase(NativeDatabase(file));
+    addTearDown(db.close);
+
+    expect(
+      await indexes(db),
+      containsAll(['sales_sold_at', 'expenses_spent_on']),
+      reason:
+          'the device that has traded longest has the most rows, so it is '
+          'the one that most needs them',
+    );
+    final sales = await db.select(db.sales).get();
+    expect(sales.single.id, 's-v6');
+    expect(sales.single.total, 18400);
+  });
 }

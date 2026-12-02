@@ -3496,6 +3496,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $StockAdjustmentsTable stockAdjustments = $StockAdjustmentsTable(
     this,
   );
+  late final Index salesSoldAt = Index(
+    'sales_sold_at',
+    'CREATE INDEX sales_sold_at ON sales (sold_at)',
+  );
+  late final Index expensesSpentOn = Index(
+    'expenses_spent_on',
+    'CREATE INDEX expenses_spent_on ON expenses (spent_on)',
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -3508,6 +3516,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     outbox,
     meta,
     stockAdjustments,
+    salesSoldAt,
+    expensesSpentOn,
   ];
 }
 
