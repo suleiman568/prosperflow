@@ -51,6 +51,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
   // open at the top rather than wherever the last one was left.
   final _scroll = ScrollController(keepScrollOffset: false);
 
+  /// The latest page, for an open details sheet to follow: a row that
+  /// finishes syncing, or whose credit is collected, updates in the sheet
+  /// as well as behind it.
+  final _latestPage = ValueNotifier<HistoryPage?>(null);
+
   DataStore? _store;
   HistoryFilter _filter = const HistoryFilter();
   int _limit = HistoryScreen.pageSize;
@@ -82,6 +87,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
   void dispose() {
     _subscription?.cancel();
     _scroll.dispose();
+    _latestPage.dispose();
     super.dispose();
   }
 
@@ -97,6 +103,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
             setState(() {
               _page = page;
               _rows = _flatten(page);
+              _latestPage.value = page;
               _error = null;
               _loadingMore = false;
             });
@@ -232,6 +239,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
               item: item,
               first: first,
               last: last,
+              onTap: () =>
+                  showTransactionDetails(context, item, updates: _latestPage),
             ),
           };
         },
@@ -628,11 +637,13 @@ class _HistoryRow extends StatelessWidget {
     required this.item,
     required this.first,
     required this.last,
+    required this.onTap,
   });
 
   final HistoryItem item;
   final bool first;
   final bool last;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -676,7 +687,7 @@ class _HistoryRow extends StatelessWidget {
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: () => showTransactionDetails(context, item),
+        onTap: onTap,
         child: Column(
           children: [
             if (!first)

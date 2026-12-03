@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
 import '../../data/models.dart';
@@ -7,7 +8,16 @@ import '../../utils/naira.dart';
 import '../../widgets/money_text.dart';
 
 /// Opens the read-only details of one History row.
-Future<void> showTransactionDetails(BuildContext context, HistoryItem item) {
+///
+/// [updates] is the History screen's latest page. The sheet follows its own
+/// row through it, so a row that finishes syncing — or whose credit is
+/// collected on another device and synced down — changes in the sheet too,
+/// not only in the list behind it.
+Future<void> showTransactionDetails(
+  BuildContext context,
+  HistoryItem item, {
+  ValueListenable<HistoryPage?>? updates,
+}) {
   return showModalBottomSheet<void>(
     context: context,
     // Lets a long sheet scroll on a short landscape screen instead of
@@ -17,8 +27,26 @@ Future<void> showTransactionDetails(BuildContext context, HistoryItem item) {
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
     ),
-    builder: (_) => TransactionDetailsSheet(item: item),
+    builder: (_) => updates == null
+        ? TransactionDetailsSheet(item: item)
+        : ValueListenableBuilder<HistoryPage?>(
+            valueListenable: updates,
+            builder: (_, page, _) =>
+                TransactionDetailsSheet(item: _latest(page, item)),
+          ),
   );
+}
+
+/// The newest version of [opened] in [page]. If it is no longer there,
+/// the sheet keeps what it opened with rather than going blank.
+HistoryItem _latest(HistoryPage? page, HistoryItem opened) {
+  for (final candidate in page?.items ?? const <HistoryItem>[]) {
+    if (candidate.id == opened.id &&
+        (candidate is HistorySale) == (opened is HistorySale)) {
+      return candidate;
+    }
+  }
+  return opened;
 }
 
 /// Everything recorded about one sale or expense. Read-only on purpose:

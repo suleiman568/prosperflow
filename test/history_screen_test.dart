@@ -129,16 +129,16 @@ MemoryStore _ledger() => MemoryStore(
 /// Marks the named rows unsynced. The in-memory store has no sync, so the
 /// device's sync flag is stood in for here.
 class _UnsyncedStore extends MemoryStore {
-  _UnsyncedStore(this._source, this.unsynced);
+  _UnsyncedStore(this.source, this.unsynced);
 
-  final MemoryStore _source;
+  final MemoryStore source;
   final Set<String> unsynced;
 
   @override
   Stream<HistoryPage> watchHistory(
     HistoryFilter filter, {
     required int limit,
-  }) => _source
+  }) => source
       .watchHistory(filter, limit: limit)
       .map(
         (page) => HistoryPage(
@@ -748,6 +748,43 @@ void main() {
 
       expect(inSheet(find.text('Not synced yet')), findsOneWidget);
       expect(inSheet(find.text('Synced')), findsNothing);
+    });
+
+    testWidgets('a row that finishes syncing updates in the open sheet', (
+      tester,
+    ) async {
+      final store = _UnsyncedStore(_ledger(), {'s-today-cash'});
+      await _pump(tester, store);
+      await open(tester, '+₦9,200');
+      expect(inSheet(find.text('Not synced yet')), findsOneWidget);
+
+      // The upload lands while the sheet is open. Any write makes the store
+      // emit again; this one is unrelated to the row being watched.
+      store.unsynced.remove('s-today-cash');
+      await store.source.addExpense(
+        description: 'Fuel',
+        amount: 700,
+        category: ExpenseCategory.transport,
+        spentOn: _today,
+      );
+      await tester.pumpAndSettle();
+
+      expect(inSheet(find.text('Synced')), findsOneWidget);
+      expect(inSheet(find.text('Not synced yet')), findsNothing);
+    });
+
+    testWidgets('a credit collected while the sheet is open shows as '
+        'collected', (tester) async {
+      final store = _ledger();
+      await _pump(tester, store);
+      await open(tester, '+₦18,400');
+      expect(inSheet(find.text('Credit, owed')), findsOneWidget);
+
+      // As if collected on another device and synced down.
+      await store.markCreditPaid('s-today-owed');
+      await tester.pumpAndSettle();
+
+      expect(inSheet(find.text('Credit, collected')), findsOneWidget);
     });
 
     testWidgets('it is read-only: nothing in it changes the ledger', (
