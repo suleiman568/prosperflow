@@ -19,6 +19,7 @@ import '../../widgets/screen_title.dart';
 import '../../widgets/skeleton.dart';
 import '../../widgets/sync_widgets.dart';
 import '../record_sale/record_sale_screen.dart';
+import 'transaction_details_sheet.dart';
 
 /// Transactions / Daily History: every sale and expense, newest first,
 /// grouped by day like a bank statement.
@@ -664,89 +665,94 @@ class _HistoryRow extends StatelessWidget {
       ),
     };
 
-    return Container(
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.vertical(
-          top: first ? radius : Radius.zero,
-          bottom: last ? radius : Radius.zero,
-        ),
+    // Material + InkWell rather than Pressable: a row is part of a day's
+    // card, and Pressable's shrink would pull it away from its neighbours.
+    // The ripple is clipped to the card's corners.
+    return Material(
+      color: AppColors.surface,
+      borderRadius: BorderRadius.vertical(
+        top: first ? radius : Radius.zero,
+        bottom: last ? radius : Radius.zero,
       ),
-      child: Column(
-        children: [
-          if (!first)
-            const Divider(
-              height: 1,
-              thickness: 1,
-              indent: 64,
-              color: AppColors.divider,
-            ),
-          MergeSemantics(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppShape.gapLg,
-                vertical: AppShape.gapMd,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => showTransactionDetails(context, item),
+        child: Column(
+          children: [
+            if (!first)
+              const Divider(
+                height: 1,
+                thickness: 1,
+                indent: 64,
+                color: AppColors.divider,
               ),
-              child: Row(
-                children: [
-                  _RowIcon(isSale: item is HistorySale),
-                  const SizedBox(width: AppShape.gapMd),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          title,
-                          style: AppText.listTitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 2),
-                        Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                subtitle,
-                                style: AppText.cardMeta,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            if (!item.synced) ...[
-                              const SizedBox(width: 6),
-                              const _NotSyncedIcon(),
-                            ],
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: AppShape.gapMd),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 150),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        MoneyText.raw(
-                          amountText,
-                          style: AppText.style(
-                            FontWeight.w800,
-                            14,
-                            amountColor,
+            MergeSemantics(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppShape.gapLg,
+                  vertical: AppShape.gapMd,
+                ),
+                child: Row(
+                  children: [
+                    _RowIcon(isSale: item is HistorySale),
+                    const SizedBox(width: AppShape.gapMd),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title,
+                            style: AppText.listTitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
-                        ),
-                        if (label != null) ...[
-                          const SizedBox(height: AppShape.gapXs),
-                          label,
+                          const SizedBox(height: 2),
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  subtitle,
+                                  style: AppText.cardMeta,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              if (!item.synced) ...[
+                                const SizedBox(width: 6),
+                                const _NotSyncedIcon(),
+                              ],
+                            ],
+                          ),
                         ],
-                      ],
+                      ),
                     ),
-                  ),
-                ],
+                    const SizedBox(width: AppShape.gapMd),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 150),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          MoneyText.raw(
+                            amountText,
+                            style: AppText.style(
+                              FontWeight.w800,
+                              14,
+                              amountColor,
+                            ),
+                          ),
+                          if (label != null) ...[
+                            const SizedBox(height: AppShape.gapXs),
+                            label,
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

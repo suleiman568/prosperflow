@@ -34,13 +34,16 @@ Sale _sale(
   PaymentMethod method,
   DateTime at, {
   String? customer,
+  int qty = 1,
+  int? listPrice,
 }) => Sale(
   id: id,
   productId: product.id,
   productName: product.name,
-  qty: 1,
-  unitPrice: total,
+  qty: qty,
+  unitPrice: total ~/ qty,
   unitCost: product.buyPrice,
+  listPrice: listPrice,
   total: total,
   method: method,
   fulfilment: Fulfilment.walkIn,
@@ -51,7 +54,14 @@ Sale _sale(
 MemoryStore _ledger() => MemoryStore(
   products: [palm, yam, water],
   sales: [
-    _sale('s-today-cash', palm, 9200, PaymentMethod.cash, _at(_today, 0, 20)),
+    _sale(
+      's-today-cash',
+      palm,
+      9200,
+      PaymentMethod.cash,
+      _at(_today, 0, 20),
+      qty: 2,
+    ),
     _sale(
       's-today-owed',
       yam,
@@ -68,12 +78,14 @@ MemoryStore _ledger() => MemoryStore(
       _at(_yesterday, 10),
       customer: 'Abike',
     ),
+    // Sold below its normal ₦12,000.
     _sale(
       's-yday-transfer',
       palm,
       10000,
       PaymentMethod.transfer,
       _at(_yesterday, 9),
+      listPrice: 12000,
     ),
     _sale('s-old-pos', water, 6000, PaymentMethod.pos, _at(_fiveDaysAgo, 11)),
   ],
@@ -649,6 +661,142 @@ void main() {
 
     expect(find.text('History'), findsOneWidget);
     expect(find.text('Today'), findsOneWidget);
+  });
+
+  group('details sheet', () {
+    Finder inSheet(Finder f) =>
+        find.descendant(of: find.byType(BottomSheet), matching: f);
+
+    Future<void> open(WidgetTester tester, String amount) async {
+      await tester.ensureVisible(find.text(amount));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(amount));
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsOneWidget);
+    }
+
+    testWidgets('a sale: product, quantity, price, method, date and time', (
+      tester,
+    ) async {
+      await _pump(tester, _ledger());
+      await open(tester, '+₦9,200');
+
+      expect(inSheet(find.text('SALE')), findsOneWidget);
+      expect(inSheet(find.text('Palm Oil (25L)')), findsNWidgets(2));
+      expect(inSheet(find.text('+₦9,200')), findsOneWidget);
+      expect(inSheet(find.text('2')), findsOneWidget, reason: 'quantity');
+      expect(inSheet(find.text('₦4,600 each')), findsOneWidget);
+      expect(inSheet(find.text('Cash')), findsOneWidget);
+      expect(inSheet(find.text(formatFullDate(_today))), findsOneWidget);
+      expect(
+        inSheet(find.text(formatTime(_at(_today, 0, 20)))),
+        findsOneWidget,
+      );
+      expect(inSheet(find.text('Synced')), findsOneWidget);
+      // Customer is for credit sales only.
+      expect(inSheet(find.text('Customer')), findsNothing);
+    });
+
+    testWidgets('a credit sale owed: the customer, and that it is owed', (
+      tester,
+    ) async {
+      await _pump(tester, _ledger());
+      await open(tester, '+₦18,400');
+
+      expect(inSheet(find.text('Credit, owed')), findsOneWidget);
+      expect(inSheet(find.text('Customer')), findsOneWidget);
+      expect(inSheet(find.text('Chioma')), findsOneWidget);
+    });
+
+    testWidgets('a collected credit says so', (tester) async {
+      await _pump(tester, _ledger());
+      await open(tester, '+₦30,000');
+
+      expect(inSheet(find.text('Credit, collected')), findsOneWidget);
+      expect(inSheet(find.text('Abike')), findsOneWidget);
+    });
+
+    testWidgets('a discounted sale shows the normal price struck through', (
+      tester,
+    ) async {
+      await _pump(tester, _ledger());
+      await open(tester, '+₦10,000');
+
+      expect(inSheet(find.text('₦10,000 each')), findsOneWidget);
+      final normal = tester.widget<Text>(inSheet(find.text('₦12,000')));
+      expect(normal.style!.decoration, TextDecoration.lineThrough);
+    });
+
+    testWidgets('an expense: description, category, amount, date, no time', (
+      tester,
+    ) async {
+      await _pump(tester, _ledger());
+      await open(tester, '-₦8,500');
+
+      expect(inSheet(find.text('EXPENSE')), findsOneWidget);
+      expect(inSheet(find.text('Delivery Cost')), findsOneWidget);
+      expect(inSheet(find.text('-₦8,500')), findsOneWidget);
+      expect(inSheet(find.text('Delivery')), findsOneWidget);
+      expect(inSheet(find.text(formatFullDate(_today))), findsOneWidget);
+      expect(inSheet(find.text('Time')), findsNothing);
+      expect(inSheet(find.text('Quantity')), findsNothing);
+    });
+
+    testWidgets('an unsynced row says it is not synced yet', (tester) async {
+      await _pump(tester, _UnsyncedStore(_ledger(), {'s-today-cash'}));
+      await open(tester, '+₦9,200');
+
+      expect(inSheet(find.text('Not synced yet')), findsOneWidget);
+      expect(inSheet(find.text('Synced')), findsNothing);
+    });
+
+    testWidgets('it is read-only: nothing in it changes the ledger', (
+      tester,
+    ) async {
+      await _pump(tester, _ledger());
+      await open(tester, '+₦18,400');
+
+      for (final action in ['Delete', 'Mark as paid', 'Edit', 'Save']) {
+        expect(
+          inSheet(find.textContaining(action)),
+          findsNothing,
+          reason: action,
+        );
+      }
+      expect(inSheet(find.byType(TextField)), findsNothing);
+      expect(
+        inSheet(find.byType(TextButton)),
+        findsOneWidget,
+        reason: 'Close is the only button',
+      );
+    });
+
+    testWidgets('Close dismisses it', (tester) async {
+      await _pump(tester, _ledger());
+      await open(tester, '+₦9,200');
+
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+    });
+
+    testWidgets('fits a short landscape screen without overflowing', (
+      tester,
+    ) async {
+      await _pump(tester, _ledger(), surface: const Size(640, 360));
+      await open(tester, '+₦18,400');
+
+      expect(tester.takeException(), isNull);
+      await tester.scrollUntilVisible(
+        find.text('Close'),
+        100,
+        scrollable: find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      expect(find.text('Close'), findsOneWidget);
+    });
   });
 
   group('formatHistoryDay', () {
