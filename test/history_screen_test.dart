@@ -823,6 +823,60 @@ void main() {
       expect(find.text('+₦6,000'), findsOneWidget);
     });
 
+    group('keeps relative dates current', () {
+      // A reload works the range out again from the clock — every load does
+      // (see resolveHistoryRange) — so these check that the screen reloads
+      // when the day can have changed under it.
+      _RecordingStore oneSaleToday() => _RecordingStore(
+        products: [palm],
+        sales: [_sale('s', palm, 1200, PaymentMethod.cash, _at(_today, 0, 5))],
+      );
+
+      testWidgets('choosing the same range again reloads it', (tester) async {
+        final store = oneSaleToday();
+        await _pump(tester, store);
+        await choose(tester, 'Today');
+        final loads = store.limits.length;
+
+        await choose(tester, 'Today');
+
+        expect(store.limits.length, loads + 1);
+        // Reloaded in place: the row never left the screen.
+        expect(find.text('+₦1,200'), findsOneWidget);
+      });
+
+      testWidgets('it reloads just after midnight', (tester) async {
+        final store = oneSaleToday();
+        await _pump(tester, store);
+        await choose(tester, 'Today');
+        final loads = store.limits.length;
+
+        // Further than any midnight can be from now.
+        await tester.pump(const Duration(hours: 24, minutes: 1));
+        await tester.pump();
+
+        expect(store.limits.length, greaterThan(loads));
+      });
+
+      testWidgets('it reloads when the app comes back to the front', (
+        tester,
+      ) async {
+        final store = oneSaleToday();
+        await _pump(tester, store);
+        final loads = store.limits.length;
+
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump();
+        expect(store.limits.length, loads, reason: 'nothing while away');
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pump();
+
+        expect(store.limits.length, loads + 1);
+      });
+    });
+
     testWidgets("This week's oldest day says it starts part-way through", (
       tester,
     ) async {

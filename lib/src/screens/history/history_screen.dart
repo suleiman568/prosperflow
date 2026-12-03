@@ -45,7 +45,8 @@ class HistoryScreen extends StatefulWidget {
   State<HistoryScreen> createState() => _HistoryScreenState();
 }
 
-class _HistoryScreenState extends State<HistoryScreen> {
+class _HistoryScreenState extends State<HistoryScreen>
+    with WidgetsBindingObserver {
   /// Start loading the next page while this much list is still below the
   /// screen — about two screens — so it has usually arrived before the
   /// trader reaches the end.
@@ -75,6 +76,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
   void initState() {
     super.initState();
     _scroll.addListener(_maybeLoadMore);
+    WidgetsBinding.instance.addObserver(this);
+    _scheduleMidnight();
   }
 
   @override
@@ -92,6 +95,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
     _subscription?.cancel();
     _scroll.dispose();
     _latestPage.dispose();
+    _midnight?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
@@ -137,6 +142,41 @@ class _HistoryScreenState extends State<HistoryScreen> {
       _loadingMore = true;
       _limit += HistoryScreen.pageSize;
     });
+    _listen();
+  }
+
+  /// Fires just after midnight. The stores work dates out only when they
+  /// load, so without this a History left open overnight keeps showing
+  /// yesterday under "Today" until something new is recorded.
+  Timer? _midnight;
+
+  void _scheduleMidnight() {
+    _midnight?.cancel();
+    final now = DateTime.now();
+    final next = DateTime(now.year, now.month, now.day + 1);
+    _midnight = Timer(next.difference(now) + const Duration(seconds: 1), () {
+      if (!mounted) return;
+      _refresh();
+      _scheduleMidnight();
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // A timer cannot be trusted while the app is in the background, so
+    // coming back is checked as well.
+    if (state == AppLifecycleState.resumed) {
+      _refresh();
+      _scheduleMidnight();
+    }
+  }
+
+  /// Loads the same filter again with the dates worked out afresh: Today
+  /// becomes the new day, This week moves on, and "Today" and "Yesterday"
+  /// relabel. The current list stays up until the new one arrives.
+  void _refresh() {
+    if (_store == null) return;
+    setState(() {});
     _listen();
   }
 
@@ -202,7 +242,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   Future<void> _openDates() async {
     final range = await showHistoryDatesSheet(context, _filter.range);
-    if (range != null && mounted) _setFilter(_filter.copyWith(range: range));
+    if (range == null || !mounted) return;
+    // Choosing the same range again is a request to bring it up to date,
+    // not a no-op.
+    if (range == _filter.range) {
+      _refresh();
+    } else {
+      _setFilter(_filter.copyWith(range: range));
+    }
   }
 
   Widget _body() {
