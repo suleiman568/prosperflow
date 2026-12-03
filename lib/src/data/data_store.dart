@@ -187,6 +187,39 @@ abstract class DataStore {
 /// Local midnight of the day [at] falls on.
 DateTime localDay(DateTime at) => DateTime(at.year, at.month, at.day);
 
+/// What [range] covers at [now].
+///
+/// This week and This month take their start from [periodStart] — Reports'
+/// own function — and exclude it the way Reports does, so the two screens
+/// cannot disagree about where a period begins.
+HistoryWindow resolveHistoryRange(HistoryRange range, DateTime now) {
+  final today = startOfToday(now);
+  DateTime dayAfter(DateTime d) => DateTime(d.year, d.month, d.day + 1);
+  return switch (range) {
+    PresetRange(preset: HistoryPreset.today) => HistoryWindow(
+      start: today,
+      end: dayAfter(today),
+    ),
+    PresetRange(preset: HistoryPreset.yesterday) => HistoryWindow(
+      start: DateTime(today.year, today.month, today.day - 1),
+      end: today,
+    ),
+    PresetRange(preset: HistoryPreset.thisWeek) => HistoryWindow(
+      start: periodStart(ReportPeriod.week, now),
+      startInclusive: false,
+    ),
+    PresetRange(preset: HistoryPreset.thisMonth) => HistoryWindow(
+      start: periodStart(ReportPeriod.month, now),
+      startInclusive: false,
+    ),
+    PresetRange(preset: HistoryPreset.allTime) => const HistoryWindow(),
+    CustomRange(:final first, :final last) => HistoryWindow(
+      start: first,
+      end: dayAfter(last),
+    ),
+  };
+}
+
 /// History order: newest first, ties broken by id so a page boundary never
 /// shuffles rows between loads. Shared so both stores order identically.
 int compareHistoryItems(HistoryItem a, HistoryItem b) {
@@ -220,15 +253,18 @@ HistoryPage buildHistoryPage({
   required HistoryFilter filter,
   required int limit,
   Set<String> unsyncedIds = const {},
+  DateTime? now,
 }) {
+  final window = resolveHistoryRange(filter.range, now ?? DateTime.now());
   final matching = <HistoryItem>[
     if (filter.includesSales)
       for (final sale in sales)
-        if (saleMatchesMethod(
-          sale.method,
-          filter.method,
-          creditCollected: paidCreditSaleIds.contains(sale.id),
-        ))
+        if (window.contains(sale.soldAt) &&
+            saleMatchesMethod(
+              sale.method,
+              filter.method,
+              creditCollected: paidCreditSaleIds.contains(sale.id),
+            ))
           HistorySale(
             sale: sale,
             creditCollected:
@@ -238,10 +274,11 @@ HistoryPage buildHistoryPage({
           ),
     if (filter.includesExpenses)
       for (final expense in expenses)
-        HistoryExpense(
-          expense: expense,
-          synced: !unsyncedIds.contains(expense.id),
-        ),
+        if (window.contains(expense.spentOn))
+          HistoryExpense(
+            expense: expense,
+            synced: !unsyncedIds.contains(expense.id),
+          ),
   ]..sort(compareHistoryItems);
 
   final items = matching.take(limit).toList();

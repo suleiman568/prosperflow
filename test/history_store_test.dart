@@ -410,6 +410,91 @@ void main() {
         });
       });
 
+      group('date ranges', () {
+        test('a single day shows that day, whole', () async {
+          final p = await page(HistoryFilter(range: CustomRange(_b, _b)));
+
+          expect(_ids(p), ['s4', 'e3', 's5', 's6']);
+          expect(_totals(p), {_b: (6000 + 30000 + 2500, 18000)});
+        });
+
+        test('midnight belongs to the day it starts', () async {
+          // s0 and e1 sit at exactly midnight between B and A: day A's.
+          final a = await page(HistoryFilter(range: CustomRange(_a, _a)));
+          final b = await page(HistoryFilter(range: CustomRange(_b, _b)));
+          final c = await page(HistoryFilter(range: CustomRange(_c, _c)));
+
+          expect(_ids(a), containsAll(['s0', 'e1']));
+          expect(_ids(b), isNot(contains('s0')));
+          // s7 at the very start of day C.
+          expect(_ids(c), contains('s7'));
+        });
+
+        test('a span of days includes both ends and nothing outside', () async {
+          final p = await page(HistoryFilter(range: CustomRange(_b, _a)));
+
+          expect(p.days.map((d) => d.day), [_a, _b]);
+          expect(_ids(p), isNot(contains('s7')));
+          expect(_ids(p), isNot(contains('e4')));
+        });
+
+        test('a range with nothing in it is empty, not an error', () async {
+          final p = await page(
+            HistoryFilter(
+              range: CustomRange(DateTime(2026, 1, 1), DateTime(2026, 1, 31)),
+            ),
+          );
+
+          expect(p.items, isEmpty);
+          expect(p.days, isEmpty);
+          expect(p.hasMore, isFalse);
+        });
+
+        test('combines with the payment filter', () async {
+          final p = await page(
+            HistoryFilter(
+              method: PaymentMethod.cash,
+              range: CustomRange(_b, _b),
+            ),
+          );
+
+          // Cash on day B: s6, and s5 — a collected credit, as Reports
+          // counts it.
+          expect(_ids(p), ['s5', 's6']);
+          expect(_totals(p), {_b: (30000 + 2500, 0)});
+        });
+
+        test('combines with the type filter', () async {
+          final p = await page(
+            HistoryFilter(
+              type: HistoryType.expenses,
+              range: CustomRange(_b, _a),
+            ),
+          );
+
+          expect(_ids(p), ['e1', 'e3']);
+        });
+
+        test('Today and Yesterday follow the real clock', () async {
+          for (final preset in [HistoryPreset.today, HistoryPreset.yesterday]) {
+            final p = await page(HistoryFilter(range: PresetRange(preset)));
+            // The scenario is fixed in late November 2026; whatever today
+            // is, these rows are not on it unless today is one of those days.
+            final days = {_a, _b, _c};
+            final window = resolveHistoryRange(
+              PresetRange(preset),
+              DateTime.now(),
+            );
+            final expected = days.where((d) => window.contains(d));
+            expect(
+              p.days.map((d) => d.day).toSet(),
+              expected.toSet(),
+              reason: preset.name,
+            );
+          }
+        });
+      });
+
       group('filters', () {
         test('Sales hides expenses and zeroes Out', () async {
           final p = await page(const HistoryFilter(type: HistoryType.sales));
@@ -478,25 +563,33 @@ void main() {
   group('both stores give the same answer', () {
     // The SQL is checked here: a page that differs from the in-memory
     // implementation in any row, order, flag or total fails.
-    for (final filter in [
-      _all,
-      const HistoryFilter(type: HistoryType.sales),
-      const HistoryFilter(type: HistoryType.expenses),
-      for (final method in PaymentMethod.values) HistoryFilter(method: method),
+    for (final range in [
+      HistoryRange.allTime,
+      CustomRange(_b, _b),
+      CustomRange(_c, _b),
+      CustomRange(_a, _a),
     ]) {
-      for (final limit in [1, 3, 6, 7, 9, 12, 50]) {
-        test('${filter.type.name}'
-            '${filter.method == null ? '' : ' / ${filter.method!.name}'}, '
-            'first $limit', () async {
-          final drift = await (await _driftStore())
-              .watchHistory(filter, limit: limit)
-              .first;
-          final memory = await _memoryStore()
-              .watchHistory(filter, limit: limit)
-              .first;
+      for (final filter in [
+        HistoryFilter(range: range),
+        HistoryFilter(type: HistoryType.sales, range: range),
+        HistoryFilter(type: HistoryType.expenses, range: range),
+        for (final method in PaymentMethod.values)
+          HistoryFilter(method: method, range: range),
+      ]) {
+        for (final limit in [1, 3, 6, 7, 9, 12, 50]) {
+          test('${filter.type.name}'
+              '${filter.method == null ? '' : ' / ${filter.method!.name}'}, '
+              '${filter.range}, first $limit', () async {
+            final drift = await (await _driftStore())
+                .watchHistory(filter, limit: limit)
+                .first;
+            final memory = await _memoryStore()
+                .watchHistory(filter, limit: limit)
+                .first;
 
-          expect(_shape(drift), _shape(memory));
-        });
+            expect(_shape(drift), _shape(memory));
+          });
+        }
       }
     }
   });

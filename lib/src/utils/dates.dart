@@ -29,6 +29,13 @@ String formatHistoryDay(DateTime day, {DateTime? now}) {
   return d.year == today.year ? label : '$label ${d.year}';
 }
 
+/// "30 Nov", or "30 Dec 2025" when not this year — compact dates for the
+/// History date-range chip.
+String formatShortDate(DateTime d, {DateTime? now}) {
+  final label = '${d.day} ${_shortMonths[d.month - 1]}';
+  return d.year == (now ?? DateTime.now()).year ? label : '$label ${d.year}';
+}
+
 /// "Tuesday, 7 July 2026" — greeting/date format from the handoff.
 String formatFullDate(DateTime d) =>
     '${_weekdays[d.weekday - 1]}, ${d.day} ${_months[d.month - 1]} ${d.year}';

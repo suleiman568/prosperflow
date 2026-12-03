@@ -19,6 +19,7 @@ import '../../widgets/screen_title.dart';
 import '../../widgets/skeleton.dart';
 import '../../widgets/sync_widgets.dart';
 import '../record_sale/record_sale_screen.dart';
+import 'history_dates_sheet.dart';
 import 'transaction_details_sheet.dart';
 
 /// Transactions / Daily History: every sale and expense, newest first,
@@ -29,7 +30,10 @@ import 'transaction_details_sheet.dart';
 /// all of its rows have loaded. Those totals reconcile with Reports — see
 /// `test/history_reconciliation_test.dart`.
 class HistoryScreen extends StatefulWidget {
-  const HistoryScreen({super.key});
+  const HistoryScreen({super.key, this.initialFilter = const HistoryFilter()});
+
+  /// What the screen opens on: everything, unless a caller asks for less.
+  final HistoryFilter initialFilter;
 
   static const route = '/history';
 
@@ -57,7 +61,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
   final _latestPage = ValueNotifier<HistoryPage?>(null);
 
   DataStore? _store;
-  HistoryFilter _filter = const HistoryFilter();
+  late HistoryFilter _filter = widget.initialFilter;
   int _limit = HistoryScreen.pageSize;
   bool _filtersOpen = true;
 
@@ -171,10 +175,21 @@ class _HistoryScreenState extends State<HistoryScreen> {
           children: [
             _Header(
               filtersOpen: _filtersOpen,
-              filtering: _filter != const HistoryFilter(),
+              // The chips only: the dates have a chip of their own below.
+              filtering:
+                  _filter.type != HistoryType.all || _filter.method != null,
               onToggleFilters: () =>
                   setState(() => _filtersOpen = !_filtersOpen),
+              onOpenDates: _openDates,
             ),
+            if (_filter.range != HistoryRange.allTime)
+              _RangeBar(
+                label: historyRangeLabel(_filter.range),
+                onTap: _openDates,
+                onClear: () =>
+                    _setFilter(_filter.copyWith(range: HistoryRange.allTime)),
+                divider: !_filtersOpen,
+              ),
             if (_filtersOpen)
               _FilterBar(filter: _filter, onChanged: _setFilter),
             Expanded(child: PullToSync(child: _body())),
@@ -183,6 +198,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
       ),
       bottomNavigationBar: const AppTabBar(),
     );
+  }
+
+  Future<void> _openDates() async {
+    final range = await showHistoryDatesSheet(context, _filter.range);
+    if (range != null && mounted) _setFilter(_filter.copyWith(range: range));
   }
 
   Widget _body() {
@@ -208,15 +228,22 @@ class _HistoryScreenState extends State<HistoryScreen> {
               : EmptyState(
                   icon: Icons.filter_alt_off_outlined,
                   title: 'Nothing matches',
-                  message:
-                      'No ${_describe(_filter)} yet.\n'
-                      'Try a different filter.',
+                  message: _filter.range == HistoryRange.allTime
+                      ? 'No ${_describe(_filter)} yet.\n'
+                            'Try a different filter.'
+                      : 'No ${_describe(_filter)} for these dates.\n'
+                            'Try other dates or filters.',
                   actionLabel: 'Clear filters',
                   onAction: () => _setFilter(const HistoryFilter()),
                 ),
         ),
       );
     }
+
+    // A rolling range (This week, This month) starts part-way through its
+    // oldest day; that day's header says from when.
+    final window = resolveHistoryRange(_filter.range, DateTime.now());
+    final partialStart = window.startInclusive ? null : window.start;
 
     return SyncStateBuilder(
       builder: (context, sync) => ListView.builder(
@@ -234,6 +261,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
               // the same reason Reports holds its totals back (#38).
               restoring: sync.restoring,
               first: index == 0,
+              partialFrom:
+                  partialStart != null && localDay(partialStart) == day.day
+                  ? partialStart
+                  : null,
             ),
             _ItemRow(:final item, :final first, :final last) => _HistoryRow(
               item: item,
@@ -321,6 +352,7 @@ class _Header extends StatelessWidget {
     required this.filtersOpen,
     required this.filtering,
     required this.onToggleFilters,
+    required this.onOpenDates,
   });
 
   final bool filtersOpen;
@@ -330,6 +362,7 @@ class _Header extends StatelessWidget {
   final bool filtering;
 
   final VoidCallback onToggleFilters;
+  final VoidCallback onOpenDates;
 
   @override
   Widget build(BuildContext context) {
@@ -346,6 +379,15 @@ class _Header extends StatelessWidget {
             child: ScreenTitle('History', overflow: TextOverflow.ellipsis),
           ),
           IconButton(
+            tooltip: 'Choose dates',
+            onPressed: onOpenDates,
+            icon: const Icon(
+              Icons.calendar_month_rounded,
+              size: 20,
+              color: AppColors.textPrimary,
+            ),
+          ),
+          IconButton(
             tooltip: [
               filtersOpen ? 'Hide filters' : 'Show filters',
               if (filtering) '(filter on)',
@@ -360,6 +402,97 @@ class _Header extends StatelessWidget {
                 size: 20,
                 color: AppColors.textPrimary,
               ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The active date range, under the top bar: tap to change it, × to show
+/// all dates again.
+class _RangeBar extends StatelessWidget {
+  const _RangeBar({
+    required this.label,
+    required this.onTap,
+    required this.onClear,
+    required this.divider,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+  final VoidCallback onClear;
+
+  /// Only when nothing follows it: the filter bar draws its own.
+  final bool divider;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: divider
+            ? const Border(bottom: BorderSide(color: AppColors.divider))
+            : null,
+      ),
+      padding: const EdgeInsets.only(
+        left: AppShape.screenPadding,
+        right: AppShape.gapXs,
+      ),
+      child: Row(
+        children: [
+          Flexible(
+            child: Pressable(
+              onTap: onTap,
+              semanticLabel: 'Showing $label. Change dates',
+              child: SizedBox(
+                height: 44,
+                child: Center(
+                  widthFactor: 1,
+                  child: Container(
+                    height: 34,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    decoration: BoxDecoration(
+                      color: AppColors.textPrimary,
+                      borderRadius: BorderRadius.circular(100),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.calendar_month_rounded,
+                          size: 14,
+                          color: AppColors.appBg,
+                        ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppText.style(
+                              FontWeight.w700,
+                              13,
+                              AppColors.appBg,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Clear dates',
+            onPressed: onClear,
+            icon: const Icon(
+              Icons.close_rounded,
+              size: 18,
+              color: AppColors.textPrimary,
             ),
           ),
         ],
@@ -398,12 +531,12 @@ class _FilterBar extends StatelessWidget {
                   selected: filter.type == type,
                   // Expenses have no payment method: leaving one selected
                   // would empty the list.
+                  // copyWith, so the chosen dates survive a chip change.
                   onTap: () => onChanged(
-                    HistoryFilter(
+                    filter.copyWith(
                       type: type,
-                      method: type == HistoryType.expenses
-                          ? null
-                          : filter.method,
+                      method: () =>
+                          type == HistoryType.expenses ? null : filter.method,
                     ),
                   ),
                 ),
@@ -419,9 +552,8 @@ class _FilterBar extends StatelessWidget {
                     selected: filter.method == method,
                     // Tapping the selected method again clears it.
                     onTap: () => onChanged(
-                      HistoryFilter(
-                        type: filter.type,
-                        method: filter.method == method ? null : method,
+                      filter.copyWith(
+                        method: () => filter.method == method ? null : method,
                       ),
                     ),
                   ),
@@ -510,12 +642,17 @@ class _DayHeader extends StatelessWidget {
     required this.filter,
     required this.restoring,
     required this.first,
+    this.partialFrom,
   });
 
   final HistoryDay day;
   final HistoryFilter filter;
   final bool restoring;
   final bool first;
+
+  /// Set when the range starts part-way through this day: its totals cover
+  /// only the part from here on, and the header says so.
+  final DateTime? partialFrom;
 
   @override
   Widget build(BuildContext context) {
@@ -580,13 +717,32 @@ class _DayHeader extends StatelessWidget {
               ),
             ],
           ),
-          if (creditNote)
+          if (creditNote || partialFrom != null)
             Padding(
               padding: const EdgeInsets.only(top: 2),
-              child: Text(
-                '${formatNaira(day.creditOwed)} on credit',
-                textAlign: TextAlign.end,
-                style: AppText.style(FontWeight.w700, 12, AppColors.credit),
+              child: Row(
+                children: [
+                  if (partialFrom != null)
+                    Text(
+                      'From ${formatTime(partialFrom!)}',
+                      style: AppText.style(
+                        FontWeight.w700,
+                        12,
+                        AppColors.textPrimary,
+                      ),
+                    ),
+                  const Spacer(),
+                  if (creditNote)
+                    Text(
+                      '${formatNaira(day.creditOwed)} on credit',
+                      textAlign: TextAlign.end,
+                      style: AppText.style(
+                        FontWeight.w700,
+                        12,
+                        AppColors.credit,
+                      ),
+                    ),
+                ],
               ),
             ),
         ],

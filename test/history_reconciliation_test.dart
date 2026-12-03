@@ -561,6 +561,148 @@ void main() {
         expect(expenses.days.every((d) => d.moneyIn == 0), isTrue);
       });
 
+      group('with a date range, History equals Reports', () {
+        Future<HistoryPage> inRange(
+          HistoryRange range, {
+          PaymentMethod? method,
+        }) => wholeHistory(HistoryFilter(method: method, range: range));
+
+        int sum(HistoryPage p, int Function(HistoryDay) f) =>
+            p.days.fold(0, (s, d) => s + f(d));
+        int bucket(ReportData r, PaymentMethod m) =>
+            r.paymentBuckets.firstWhere((b) => b.method == m).amount;
+
+        for (final (preset, period) in [
+          (HistoryPreset.thisWeek, ReportPeriod.week),
+          (HistoryPreset.thisMonth, ReportPeriod.month),
+          (HistoryPreset.allTime, ReportPeriod.all),
+        ]) {
+          test('${preset.name}: the headers add up to Reports\' '
+              '${period.name}', () async {
+            final page = await inRange(PresetRange(preset));
+            final onScreen = await report(period);
+
+            // Directly, header by header: a rolling range's first day is
+            // already cut where Reports cuts it.
+            expect(sum(page, (d) => d.moneyIn), onScreen.salesTotal);
+            expect(sum(page, (d) => d.moneyOut), onScreen.expensesTotal);
+            expect(
+              sum(page, (d) => d.creditOwed),
+              bucket(onScreen, PaymentMethod.credit),
+            );
+            expect(
+              page.items.whereType<HistorySale>(),
+              hasLength(onScreen.salesCount),
+            );
+            expect(
+              page.items.whereType<HistoryExpense>(),
+              hasLength(onScreen.expensesCount),
+            );
+          });
+
+          test('${preset.name}: each payment filter adds up to its Reports '
+              'line', () async {
+            final onScreen = await report(period);
+            for (final method in PaymentMethod.values) {
+              final page = await inRange(PresetRange(preset), method: method);
+              expect(
+                sum(page, (d) => d.moneyIn),
+                bucket(onScreen, method),
+                reason: method.name,
+              );
+            }
+          });
+        }
+
+        test("today: equals Sales History for Today and the dashboard's "
+            "Today's Sales", () async {
+          final page = await inRange(const PresetRange(HistoryPreset.today));
+
+          expect(page.days.map((d) => d.day), [startOfToday(DateTime.now())]);
+          expect(
+            sum(page, (d) => d.moneyIn),
+            (await store.watchTodayHistory().first).revenue,
+          );
+          expect(
+            sum(page, (d) => d.moneyIn),
+            (await store.watchTodayStats().first).total,
+          );
+        });
+
+        test("yesterday and custom ranges: equal Reports' own rows for "
+            "those days", () async {
+          final reports = await reportsByDay();
+          final now = DateTime.now();
+          final today = startOfToday(now);
+          DateTime back(int days) =>
+              DateTime(today.year, today.month, today.day - days);
+
+          for (final range in [
+            const PresetRange(HistoryPreset.yesterday),
+            CustomRange(today, today),
+            CustomRange(back(10), back(3)),
+            // Spanning This Month's cut, so whole days on both sides.
+            CustomRange(back(33), back(27)),
+            CustomRange(back(44), back(40)),
+          ]) {
+            final window = resolveHistoryRange(range, now);
+            final expected = {
+              for (final e in reports.entries)
+                if (window.contains(e.key)) e.key: e.value,
+            };
+            expect(expected, isNotEmpty, reason: '$range has trading');
+            expect(_headers(await inRange(range)), expected, reason: '$range');
+          }
+        });
+
+        test('a rolling range counts only the part of its first day inside '
+            'it', () async {
+          final page = await inRange(const PresetRange(HistoryPreset.thisWeek));
+          final cut = periodStart(ReportPeriod.week, DateTime.now())!;
+          final header = page.days.firstWhere((d) => d.day == localDay(cut));
+          final wholeDay = (await reportsByDay())[localDay(cut)]!;
+
+          // The hand-placed sale half an hour before the cut is outside.
+          expect(header.moneyIn, lessThan(wholeDay.$1));
+          expect(
+            header.moneyIn,
+            _sumIn(page.items.where((i) => localDay(i.at) == localDay(cut))),
+          );
+          expect(page.items.map((i) => i.id), isNot(contains('x-week-out')));
+          expect(page.items.map((i) => i.id), contains('x-week-in'));
+        });
+
+        test('every header equals the rows under it, for every range and '
+            'filter', () async {
+          final today = startOfToday(DateTime.now());
+          for (final range in [
+            for (final p in HistoryPreset.values) PresetRange(p),
+            CustomRange(
+              DateTime(today.year, today.month, today.day - 9),
+              DateTime(today.year, today.month, today.day - 2),
+            ),
+          ]) {
+            for (final filter in [
+              HistoryFilter(range: range),
+              HistoryFilter(type: HistoryType.sales, range: range),
+              HistoryFilter(type: HistoryType.expenses, range: range),
+              for (final m in PaymentMethod.values)
+                HistoryFilter(method: m, range: range),
+            ]) {
+              final page = await wholeHistory(filter);
+              final rowsByDay = <DateTime, List<HistoryItem>>{};
+              for (final item in page.items) {
+                rowsByDay.putIfAbsent(localDay(item.at), () => []).add(item);
+              }
+              expect(_headers(page), {
+                for (final MapEntry(key: day, value: rows) in rowsByDay.entries)
+                  day: (_sumIn(rows), _sumOut(rows), _sumOwed(rows)),
+              }, reason: '$filter');
+            }
+          }
+        });
+      });
+
       test('a day cut by a page boundary still reconciles', () async {
         final reports = await reportsByDay();
 

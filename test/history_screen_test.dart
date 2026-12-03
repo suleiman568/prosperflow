@@ -663,6 +663,201 @@ void main() {
     expect(find.text('Today'), findsOneWidget);
   });
 
+  group('dates', () {
+    Finder inSheet(Finder f) =>
+        find.descendant(of: find.byType(BottomSheet), matching: f);
+
+    Future<void> choose(WidgetTester tester, String choice) async {
+      await tester.tap(find.byTooltip('Choose dates'));
+      await tester.pumpAndSettle();
+      await tester.tap(inSheet(find.text(choice)));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('the calendar offers quick choices and a custom range', (
+      tester,
+    ) async {
+      await _pump(tester, _ledger());
+
+      await tester.tap(find.byTooltip('Choose dates'));
+      await tester.pumpAndSettle();
+
+      for (final choice in [
+        'Today',
+        'Yesterday',
+        'This week',
+        'This month',
+        'All time',
+        'Custom range…',
+      ]) {
+        expect(inSheet(find.text(choice)), findsOneWidget, reason: choice);
+      }
+      // This week and This month are Reports' periods, and say so.
+      expect(inSheet(find.text('Last 7 days, as on Reports')), findsOneWidget);
+      // All time is what History opens on.
+      expect(inSheet(find.byIcon(Icons.check_rounded)), findsOneWidget);
+    });
+
+    testWidgets('Yesterday shows only yesterday, under a chip that says so', (
+      tester,
+    ) async {
+      await _pump(tester, _ledger());
+      await choose(tester, 'Yesterday');
+
+      expect(find.text('+₦30,000'), findsOneWidget);
+      expect(find.text('+₦10,000'), findsOneWidget);
+      expect(find.text('+₦9,200'), findsNothing, reason: "today's");
+      expect(find.text('-₦10,000'), findsNothing, reason: 'five days ago');
+      expect(find.byTooltip('Clear dates'), findsOneWidget);
+      // The chip and the day header.
+      expect(find.text('Yesterday'), findsNWidgets(2));
+      expect(_rich('Sales ₦40,000'), findsOneWidget);
+    });
+
+    testWidgets('clearing the dates shows everything again', (tester) async {
+      await _pump(tester, _ledger());
+      await choose(tester, 'Yesterday');
+
+      await tester.tap(find.byTooltip('Clear dates'));
+      await tester.pumpAndSettle();
+
+      expect(find.byTooltip('Clear dates'), findsNothing);
+      expect(find.text('+₦9,200'), findsOneWidget);
+      expect(find.text('-₦10,000'), findsOneWidget);
+    });
+
+    testWidgets('dates and filters combine, and a filter change keeps the '
+        'dates', (tester) async {
+      await _pump(tester, _ledger());
+      await choose(tester, 'Yesterday');
+
+      await tester.tap(find.text('Cash'));
+      await tester.pumpAndSettle();
+      // Yesterday's cash: the collected credit, as Reports counts it.
+      expect(find.text('+₦30,000'), findsOneWidget);
+      expect(find.text('+₦10,000'), findsNothing, reason: 'transfer');
+      expect(find.byTooltip('Clear dates'), findsOneWidget);
+
+      await tester.tap(find.text('Expenses'));
+      await tester.pumpAndSettle();
+      // Yesterday had no expenses.
+      expect(find.text('Nothing matches'), findsOneWidget);
+      expect(
+        find.text('No expenses for these dates.\nTry other dates or filters.'),
+        findsOneWidget,
+      );
+      expect(find.byTooltip('Clear dates'), findsOneWidget);
+
+      await tester.tap(find.text('Clear filters'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Clear dates'), findsNothing);
+      expect(find.text('+₦9,200'), findsOneWidget);
+    });
+
+    testWidgets('a custom range picked in the date picker', (tester) async {
+      // Days are found by their screen-reader label, which carries the full
+      // date: the number alone repeats across the months on show.
+      final semantics = tester.ensureSemantics();
+      // Tablet size: Flutter's own picker header ("Start date – End date",
+      // in large type) overflows a phone width in the test font, where every
+      // letter is a full square. History and its date sheet are checked at
+      // phone width without it.
+      await _pump(tester, _ledger(), surface: const Size(800, 1280));
+
+      await tester.tap(find.byTooltip('Choose dates'));
+      await tester.pumpAndSettle();
+      await tester.tap(inSheet(find.text('Custom range…')));
+      await tester.pumpAndSettle();
+      expect(find.byType(DateRangePickerDialog), findsOneWidget);
+
+      final loc = MaterialLocalizations.of(
+        tester.element(find.byType(DateRangePickerDialog)),
+      );
+      // Not anchored: once tapped, the day is relabelled "Start date …".
+      final label = RegExp(
+        '\\d+, ${RegExp.escape(loc.formatFullDate(_fiveDaysAgo))}',
+      );
+      // The day may be in last month, above the visible one: find it off
+      // screen, scroll to it, then tap it where it now is.
+      await tester.ensureVisible(
+        find.bySemanticsLabel(label, skipOffstage: false),
+      );
+      await tester.pumpAndSettle();
+      final day = find.bySemanticsLabel(label);
+      // First and last day the same: tapped twice.
+      await tester.tap(day);
+      await tester.pumpAndSettle();
+      await tester.tap(day);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Show'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(DateRangePickerDialog), findsNothing);
+      expect(find.text(formatShortDate(_fiveDaysAgo)), findsOneWidget);
+      expect(find.text('+₦6,000'), findsOneWidget);
+      expect(find.text('-₦10,000'), findsOneWidget);
+      expect(find.text('+₦9,200'), findsNothing);
+      semantics.dispose();
+    });
+
+    testWidgets('a span of days is named by its first and last', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        _ledger(),
+        home: HistoryScreen(
+          initialFilter: HistoryFilter(
+            range: CustomRange(_fiveDaysAgo, _yesterday),
+          ),
+        ),
+      );
+
+      expect(
+        find.text(
+          '${formatShortDate(_fiveDaysAgo)} – ${formatShortDate(_yesterday)}',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('+₦9,200'), findsNothing);
+      expect(find.text('+₦6,000'), findsOneWidget);
+    });
+
+    testWidgets("This week's oldest day says it starts part-way through", (
+      tester,
+    ) async {
+      final cut = periodStart(ReportPeriod.week, DateTime.now())!;
+      await _pump(
+        tester,
+        MemoryStore(
+          products: [palm],
+          sales: [
+            _sale(
+              'inside',
+              palm,
+              1500,
+              PaymentMethod.cash,
+              cut.add(const Duration(seconds: 5)),
+            ),
+            _sale(
+              'outside',
+              palm,
+              2500,
+              PaymentMethod.cash,
+              cut.subtract(const Duration(seconds: 5)),
+            ),
+          ],
+        ),
+      );
+      await choose(tester, 'This week');
+
+      expect(find.text('+₦1,500'), findsOneWidget);
+      expect(find.text('+₦2,500'), findsNothing);
+      expect(find.textContaining('From '), findsOneWidget);
+      expect(_rich('Sales ₦1,500'), findsOneWidget, reason: 'not ₦4,000');
+    });
+  });
+
   group('details sheet', () {
     Finder inSheet(Finder f) =>
         find.descendant(of: find.byType(BottomSheet), matching: f);

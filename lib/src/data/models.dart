@@ -244,8 +244,89 @@ class TopProduct {
 /// Which rows the History screen shows.
 enum HistoryType { all, sales, expenses }
 
+/// The quick date choices on History.
+///
+/// This week and This month are Reports' own periods — the last 7 and 30
+/// days counted back from now, not calendar weeks — so History and Reports
+/// give the same figure for the same choice. Their oldest day is partial.
+enum HistoryPreset { today, yesterday, thisWeek, thisMonth, allTime }
+
+/// The dates History shows. Kept as a choice rather than fixed dates, so a
+/// rolling choice is worked out afresh each time the list loads, exactly as
+/// Reports works out its periods.
+sealed class HistoryRange {
+  const HistoryRange();
+
+  static const allTime = PresetRange(HistoryPreset.allTime);
+}
+
+final class PresetRange extends HistoryRange {
+  const PresetRange(this.preset);
+
+  final HistoryPreset preset;
+
+  @override
+  bool operator ==(Object other) =>
+      other is PresetRange && other.preset == preset;
+
+  @override
+  int get hashCode => preset.hashCode;
+
+  @override
+  String toString() => 'PresetRange(${preset.name})';
+}
+
+/// Whole days, [first] to [last] inclusive.
+final class CustomRange extends HistoryRange {
+  CustomRange(DateTime first, DateTime last)
+    : first = DateTime(first.year, first.month, first.day),
+      last = DateTime(last.year, last.month, last.day);
+
+  final DateTime first;
+  final DateTime last;
+
+  @override
+  bool operator ==(Object other) =>
+      other is CustomRange && other.first == first && other.last == last;
+
+  @override
+  int get hashCode => Object.hash(first, last);
+
+  @override
+  String toString() => 'CustomRange($first – $last)';
+}
+
+/// A resolved range: what is in it, as instants.
+class HistoryWindow {
+  const HistoryWindow({this.start, this.startInclusive = true, this.end});
+
+  /// Null: no lower bound.
+  final DateTime? start;
+
+  /// Day-aligned ranges include their first instant. Rolling ones (This
+  /// week, This month) exclude it, as Reports does.
+  final bool startInclusive;
+
+  /// Exclusive. Null: no upper bound.
+  final DateTime? end;
+
+  bool contains(DateTime at) {
+    final start = this.start;
+    final end = this.end;
+    if (start != null &&
+        (startInclusive ? at.isBefore(start) : !at.isAfter(start))) {
+      return false;
+    }
+    return end == null || at.isBefore(end);
+  }
+}
+
 class HistoryFilter {
-  const HistoryFilter({this.type = HistoryType.all, this.method});
+  const HistoryFilter({
+    this.type = HistoryType.all,
+    this.method,
+    this.range = HistoryRange.allTime,
+  });
 
   final HistoryType type;
 
@@ -258,15 +339,33 @@ class HistoryFilter {
   /// with the Cash line on Reports for the same sales.
   final PaymentMethod? method;
 
+  final HistoryRange range;
+
   bool get includesSales => type != HistoryType.expenses;
   bool get includesExpenses => type != HistoryType.sales && method == null;
 
-  @override
-  bool operator ==(Object other) =>
-      other is HistoryFilter && other.type == type && other.method == method;
+  HistoryFilter copyWith({
+    HistoryType? type,
+    PaymentMethod? Function()? method,
+    HistoryRange? range,
+  }) => HistoryFilter(
+    type: type ?? this.type,
+    method: method != null ? method() : this.method,
+    range: range ?? this.range,
+  );
 
   @override
-  int get hashCode => Object.hash(type, method);
+  bool operator ==(Object other) =>
+      other is HistoryFilter &&
+      other.type == type &&
+      other.method == method &&
+      other.range == range;
+
+  @override
+  int get hashCode => Object.hash(type, method, range);
+
+  @override
+  String toString() => 'HistoryFilter($type, $method, $range)';
 }
 
 /// One row of History: a sale or an expense.

@@ -619,8 +619,46 @@ class DriftStore implements DataStore {
     };
   }
 
+  /// [window] as a condition on [column], with its bound values.
+  ///
+  /// Bounds are bound as DateTime variables, exactly as Reports binds its
+  /// period start, so a rolling start truncates to the same second on both.
+  static (String, List<Variable<Object>>) _historyRangeCondition(
+    String column,
+    HistoryWindow window,
+  ) {
+    final start = window.start;
+    final end = window.end;
+    return (
+      [
+        if (start != null) '$column ${window.startInclusive ? '>=' : '>'} ?',
+        if (end != null) '$column < ?',
+        '1',
+      ].join(' AND '),
+      [
+        if (start != null) Variable<DateTime>(start),
+        if (end != null) Variable<DateTime>(end),
+      ],
+    );
+  }
+
   Future<HistoryPage> _computeHistory(HistoryFilter filter, int limit) async {
-    final (saleWhere, saleVars) = _historySaleFilter(filter.method);
+    // Worked out per load, so This week keeps meaning the last seven days
+    // however long the screen stays open — as Reports does.
+    final window = resolveHistoryRange(filter.range, DateTime.now());
+    final (methodWhere, methodVars) = _historySaleFilter(filter.method);
+    final (saleRange, saleRangeVars) = _historyRangeCondition(
+      's.sold_at',
+      window,
+    );
+    // One condition per side, used by the rows and by every total, so what
+    // is listed and what is added up can never disagree.
+    final saleWhere = '$methodWhere AND $saleRange';
+    final saleVars = [...methodVars, ...saleRangeVars];
+    final (expenseWhere, expenseVars) = _historyRangeCondition(
+      'e.spent_on',
+      window,
+    );
     final items = <HistoryItem>[];
 
     // Each side reads at most limit + 1 rows, newest first, straight off its
@@ -663,10 +701,11 @@ class DriftStore implements DataStore {
     if (filter.includesExpenses) {
       final rows = await db
           .customSelect(
-            'SELECT * FROM expenses WHERE deleted = 0 '
-            'ORDER BY spent_on DESC, id DESC '
+            'SELECT e.* FROM expenses e '
+            'WHERE e.deleted = 0 AND $expenseWhere '
+            'ORDER BY e.spent_on DESC, e.id DESC '
             'LIMIT ?',
-            variables: [Variable<int>(limit + 1)],
+            variables: [...expenseVars, Variable<int>(limit + 1)],
           )
           .get();
       for (final row in rows) {
@@ -685,14 +724,17 @@ class DriftStore implements DataStore {
       days: await _historyDayTotals(
         {for (final item in page) localDay(item.at)},
         filter,
-        saleWhere,
-        saleVars,
+        (saleWhere, saleVars),
+        (expenseWhere, expenseVars),
       ),
       hasMore: items.length > limit,
     );
   }
 
-  /// Whole-day In/Out totals for [covered], newest first, summed in SQL.
+  /// Per-day totals for [covered], newest first, summed in SQL.
+  ///
+  /// Each covers the day as far as the filter reaches: the whole day, or
+  /// for the first day of a rolling range only the part inside it.
   ///
   /// Day boundaries are computed here and passed in rather than left to
   /// SQLite's `localtime`. Both would normally agree, but the totals must
@@ -701,9 +743,11 @@ class DriftStore implements DataStore {
   Future<List<HistoryDay>> _historyDayTotals(
     Set<DateTime> covered,
     HistoryFilter filter,
-    String saleWhere,
-    List<Variable<Object>> saleVars,
+    (String, List<Variable<Object>>) sales,
+    (String, List<Variable<Object>>) expenses,
   ) async {
+    final (saleWhere, saleVars) = sales;
+    final (expenseWhere, expenseVars) = expenses;
     final days = covered.toList()..sort((a, b) => b.compareTo(a));
     final moneyIn = filter.includesSales
         ? '(SELECT COALESCE(SUM(s.total), 0) FROM sales s '
@@ -723,7 +767,7 @@ class DriftStore implements DataStore {
     final moneyOut = filter.includesExpenses
         ? '(SELECT COALESCE(SUM(e.amount), 0) FROM expenses e '
               'WHERE e.deleted = 0 AND e.spent_on >= days.day_start '
-              'AND e.spent_on < days.day_end)'
+              'AND e.spent_on < days.day_end AND $expenseWhere)'
         : '0';
 
     final totals = <HistoryDay>[];
@@ -745,9 +789,10 @@ class DriftStore implements DataStore {
                 Variable<DateTime>(DateTime(day.year, day.month, day.day + 1)),
               ],
               // In the order their placeholders appear: money_in's filter,
-              // then credit_owed's filter and its credit test.
+              // money_out's, then credit_owed's filter and its credit test.
+              if (filter.includesSales) ...saleVars,
+              if (filter.includesExpenses) ...expenseVars,
               if (filter.includesSales) ...[
-                ...saleVars,
                 ...saleVars,
                 Variable<String>(PaymentMethod.credit.name),
                 Variable<String>(CreditStatus.owed.name),
