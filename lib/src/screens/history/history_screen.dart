@@ -460,21 +460,28 @@ class _FilterChip extends StatelessWidget {
         semanticLabel: label,
         child: SizedBox(
           height: 44,
+          // widthFactor 1 on both: as wide as the label, not the line. In a
+          // Wrap a plain Center — or a Container with an alignment — fills
+          // the whole line, and every chip took a row of its own: seven rows
+          // of filters, and a page that overflowed on a landscape phone.
           child: Center(
+            widthFactor: 1,
             child: Container(
               height: 34,
               padding: const EdgeInsets.symmetric(horizontal: 14),
-              alignment: Alignment.center,
               decoration: BoxDecoration(
                 color: selected ? AppColors.textPrimary : AppColors.inputBg,
                 borderRadius: BorderRadius.circular(100),
               ),
-              child: Text(
-                label,
-                style: AppText.style(
-                  FontWeight.w700,
-                  13,
-                  selected ? AppColors.appBg : AppColors.textSecondary,
+              child: Center(
+                widthFactor: 1,
+                child: Text(
+                  label,
+                  style: AppText.style(
+                    FontWeight.w700,
+                    13,
+                    selected ? AppColors.appBg : AppColors.textSecondary,
+                  ),
                 ),
               ),
             ),

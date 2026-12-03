@@ -15,6 +15,7 @@ import 'package:prosperflow/src/sync/sync_engine.dart';
 import 'package:prosperflow/src/telemetry/error_reporter.dart';
 import 'package:prosperflow/src/theme/tokens.dart';
 import 'package:prosperflow/src/utils/dates.dart';
+import 'package:prosperflow/src/widgets/pressable.dart';
 
 import 'first_sync_restore_test.dart' show StubSyncEngine;
 import 'helpers.dart';
@@ -178,8 +179,13 @@ Future<void> _pump(
   SyncEngine? sync,
   Widget home = const HistoryScreen(),
   bool settle = true,
+  // Set here rather than before calling: setting it first was silently
+  // overwritten, which let a "narrow phone" test run at full phone width.
+  Size surface = const Size(390, 1400),
 }) async {
-  usePhoneSurface(tester);
+  tester.view.physicalSize = surface;
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
   await tester.pumpWidget(
     AppScope(
       store: store,
@@ -205,6 +211,16 @@ Future<void> _pump(
 }
 
 Finder _rich(String text) => find.text(text, findRichText: true);
+
+const _chipLabels = [
+  'All', 'Sales', 'Expenses', 'Cash', 'Transfer', 'POS', 'Credit owed', //
+];
+
+/// A filter chip's tappable area — measured on the chip, not its text, so a
+/// chip stretched to the full line can't pass.
+Rect _chip(WidgetTester tester, String label) => tester.getRect(
+  find.ancestor(of: find.text(label), matching: find.byType(Pressable)).first,
+);
 
 Color? _colorOf(String text) =>
     (find.text(text).evaluate().single.widget as Text).style?.color;
@@ -301,23 +317,69 @@ void main() {
   });
 
   group('filters', () {
-    testWidgets('every chip is on screen, even on a narrow phone', (
+    testWidgets('chips sit side by side, each as wide as its label', (
       tester,
     ) async {
-      tester.view.physicalSize = const Size(320, 1400);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.reset);
       await _pump(tester, _ledger());
 
-      for (final label in [
-        'All', 'Sales', 'Expenses', 'Cash', 'Transfer', 'POS', //
-      ]) {
-        expect(tester.getRect(find.text(label)).right, lessThanOrEqualTo(320));
-      }
+      // A chip that fills its line pushes every other chip to a line of its
+      // own: seven rows of filters before the history starts. On a phone
+      // the four payment chips need two lines; never more.
+      Set<double> lines(List<String> chips) => {
+        for (final l in chips) _chip(tester, l).top,
+      };
+      expect(lines(['All', 'Sales', 'Expenses']), hasLength(1));
+      expect(lines(['Cash', 'Transfer', 'POS']), hasLength(1));
       expect(
-        tester.getRect(find.text('Credit owed').first).right,
-        lessThanOrEqualTo(320),
+        lines(['Cash', 'Transfer', 'POS', 'Credit owed']).length,
+        lessThanOrEqualTo(2),
       );
+      for (final label in _chipLabels) {
+        // Hugs its label: the text plus 14px padding either side. Measured
+        // against the text rather than a fixed width, because test fonts
+        // draw every letter as a full square and are far wider than Inter.
+        final text = tester.getRect(find.text(label).first).width;
+        expect(
+          _chip(tester, label).width,
+          closeTo(text + 28, 0.5),
+          reason: label,
+        );
+        expect(_chip(tester, label).height, 44, reason: 'touch target');
+      }
+    });
+
+    testWidgets('on a tablet-width screen each filter row is one line', (
+      tester,
+    ) async {
+      await _pump(tester, _ledger(), surface: const Size(600, 1000));
+
+      Set<double> lines(List<String> chips) => {
+        for (final l in chips) _chip(tester, l).top,
+      };
+      expect(lines(['All', 'Sales', 'Expenses']), hasLength(1));
+      expect(lines(['Cash', 'Transfer', 'POS', 'Credit owed']), hasLength(1));
+    });
+
+    testWidgets('every chip fits on a 320-wide phone', (tester) async {
+      await _pump(tester, _ledger(), surface: const Size(320, 1400));
+
+      for (final label in _chipLabels) {
+        final chip = _chip(tester, label);
+        expect(chip.left, greaterThanOrEqualTo(0), reason: label);
+        expect(chip.right, lessThanOrEqualTo(320), reason: label);
+      }
+      expect(tester.takeException(), isNull, reason: 'no overflow');
+    });
+
+    testWidgets('a short landscape screen still has room for the history', (
+      tester,
+    ) async {
+      await _pump(tester, _ledger(), surface: const Size(640, 360));
+
+      expect(tester.takeException(), isNull, reason: 'no overflow');
+      // Filters open, and the first day is still on screen below them.
+      expect(find.text('All'), findsOneWidget);
+      expect(tester.getRect(find.text('Today')).bottom, lessThan(360));
     });
 
     testWidgets('the credit chip is labelled Credit owed', (tester) async {
