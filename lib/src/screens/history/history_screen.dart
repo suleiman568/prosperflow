@@ -509,57 +509,84 @@ class _DayHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // A sales total includes credit nobody has paid yet. Said out loud, so
+    // the figure is not read as cash that should be in the tin.
+    final creditNote = !restoring && filter.includesSales && day.creditOwed > 0;
+
     return Padding(
       padding: EdgeInsets.only(
         top: first ? 0 : AppShape.cardGap + AppShape.gapXs,
         bottom: AppShape.gapSm,
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Semantics(
-            header: true,
-            child: Text(
-              formatHistoryDay(day.day),
-              style: AppText.style(FontWeight.w800, 14, AppColors.textPrimary),
-            ),
+          Row(
+            children: [
+              Semantics(
+                header: true,
+                child: Text(
+                  formatHistoryDay(day.day),
+                  style: AppText.style(
+                    FontWeight.w900,
+                    15,
+                    AppColors.textPrimary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: AppShape.gapMd),
+              Expanded(
+                child: Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: restoring
+                      ? const Skeleton(width: 120, height: 12)
+                      : FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (filter.includesSales)
+                                _DayTotal(
+                                  label: 'Sales',
+                                  amount: day.moneyIn,
+                                  color: AppColors.positive,
+                                ),
+                              if (filter.includesSales &&
+                                  filter.includesExpenses)
+                                const SizedBox(width: AppShape.gapMd),
+                              if (filter.includesExpenses)
+                                _DayTotal(
+                                  label: 'Expenses',
+                                  amount: day.moneyOut,
+                                  // The deeper red: plain red at this size
+                                  // washes out in sunlight.
+                                  color: AppColors.negativeDeep,
+                                ),
+                            ],
+                          ),
+                        ),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(width: AppShape.gapMd),
-          Expanded(
-            child: Align(
-              alignment: AlignmentDirectional.centerEnd,
-              child: restoring
-                  ? const Skeleton(width: 120, height: 12)
-                  : FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (filter.includesSales)
-                            _DayTotal(
-                              label: 'In',
-                              amount: day.moneyIn,
-                              color: AppColors.positive,
-                            ),
-                          if (filter.includesSales && filter.includesExpenses)
-                            const SizedBox(width: AppShape.gapMd),
-                          if (filter.includesExpenses)
-                            _DayTotal(
-                              label: 'Out',
-                              amount: day.moneyOut,
-                              color: AppColors.negative,
-                            ),
-                        ],
-                      ),
-                    ),
+          if (creditNote)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                '${formatNaira(day.creditOwed)} on credit',
+                textAlign: TextAlign.end,
+                style: AppText.style(FontWeight.w700, 12, AppColors.credit),
+              ),
             ),
-          ),
         ],
       ),
     );
   }
 }
 
+/// "Sales ₦27,600": dark, heavy type throughout — the header is the figure
+/// a trader checks at a glance, often outdoors.
 class _DayTotal extends StatelessWidget {
   const _DayTotal({
     required this.label,
@@ -578,11 +605,11 @@ class _DayTotal extends StatelessWidget {
         children: [
           TextSpan(
             text: '$label ',
-            style: AppText.style(FontWeight.w600, 12, AppColors.textSecondary),
+            style: AppText.style(FontWeight.w700, 13, AppColors.textPrimary),
           ),
           TextSpan(
             text: formatNaira(amount),
-            style: AppText.style(FontWeight.w800, 12, color),
+            style: AppText.style(FontWeight.w900, 13, color),
           ),
         ],
       ),

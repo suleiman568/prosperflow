@@ -240,15 +240,60 @@ void main() {
       expect(top('Yesterday'), lessThan(top(formatHistoryDay(_fiveDaysAgo))));
     });
 
-    testWidgets("carry the day's In and Out", (tester) async {
+    testWidgets("carry the day's Sales and Expenses", (tester) async {
       await _pump(tester, _ledger());
 
-      expect(_rich('In ₦27,600'), findsOneWidget); // today: 9,200 + 18,400
-      expect(_rich('Out ₦8,500'), findsOneWidget);
-      expect(_rich('In ₦40,000'), findsOneWidget); // yesterday
-      expect(_rich('Out ₦0'), findsOneWidget);
-      expect(_rich('In ₦6,000'), findsOneWidget); // five days ago
-      expect(_rich('Out ₦10,000'), findsOneWidget);
+      expect(_rich('Sales ₦27,600'), findsOneWidget); // today: 9,200 + 18,400
+      expect(_rich('Expenses ₦8,500'), findsOneWidget);
+      expect(_rich('Sales ₦40,000'), findsOneWidget); // yesterday
+      expect(_rich('Expenses ₦0'), findsOneWidget);
+      expect(_rich('Sales ₦6,000'), findsOneWidget); // five days ago
+      expect(_rich('Expenses ₦10,000'), findsOneWidget);
+    });
+
+    testWidgets('note the credit still owed inside a day of sales', (
+      tester,
+    ) async {
+      await _pump(tester, _ledger());
+
+      // Today's ₦27,600 includes Chioma's ₦18,400 on credit. Yesterday's
+      // credit was collected, so yesterday has no note.
+      expect(find.text('₦18,400 on credit'), findsOneWidget);
+      expect(find.textContaining('on credit'), findsOneWidget);
+      // Under today's header, not some other day's.
+      final note = tester.getTopLeft(find.text('₦18,400 on credit')).dy;
+      expect(note, greaterThan(tester.getTopLeft(find.text('Today')).dy));
+      expect(note, lessThan(tester.getTopLeft(find.text('Yesterday')).dy));
+    });
+
+    testWidgets('no credit note when the filter has no credit owed', (
+      tester,
+    ) async {
+      await _pump(tester, _ledger());
+
+      await tester.tap(find.text('Cash'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('on credit'), findsNothing);
+
+      await tester.tap(find.text('Expenses'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('on credit'), findsNothing);
+    });
+
+    testWidgets('are dark and heavy enough to read outdoors', (tester) async {
+      await _pump(tester, _ledger());
+
+      final title = tester.widget<Text>(find.text('Today')).style!;
+      expect(title.color, AppColors.textPrimary);
+      expect(title.fontWeight, FontWeight.w900);
+
+      final total = tester.widget<Text>(find.text('Expenses ₦8,500'));
+      final [label, amount] = (total.textSpan! as TextSpan).children!
+          .cast<TextSpan>();
+      expect(label.style!.color, AppColors.textPrimary, reason: 'not grey');
+      expect(label.style!.fontWeight!.index, greaterThanOrEqualTo(6));
+      expect(amount.style!.fontWeight, FontWeight.w900);
+      expect(amount.style!.color, AppColors.negativeDeep);
     });
 
     testWidgets('hold their totals back while the ledger is still '
@@ -263,7 +308,8 @@ void main() {
       );
 
       expect(find.text('Today'), findsOneWidget);
-      expect(find.textContaining('In ₦', findRichText: true), findsNothing);
+      expect(find.textContaining('Sales ₦', findRichText: true), findsNothing);
+      expect(find.textContaining('on credit'), findsNothing);
       expect(find.text('+₦9,200'), findsOneWidget, reason: 'rows still show');
     });
   });
@@ -404,7 +450,10 @@ void main() {
       expect(find.text('+₦30,000'), findsNothing, reason: 'collected');
       expect(find.text('+₦9,200'), findsNothing);
       expect(find.text('-₦8,500'), findsNothing, reason: 'expenses hidden');
-      expect(find.textContaining('Out ₦', findRichText: true), findsNothing);
+      expect(
+        find.textContaining('Expenses ₦', findRichText: true),
+        findsNothing,
+      );
     });
 
     testWidgets('Cash includes a collected credit, as Reports counts it', (
@@ -445,7 +494,7 @@ void main() {
       expect(find.text('-₦10,000'), findsOneWidget);
       expect(find.textContaining('+₦'), findsNothing);
       expect(find.text('Cash'), findsNothing);
-      expect(find.textContaining('In ₦', findRichText: true), findsNothing);
+      expect(find.textContaining('Sales ₦', findRichText: true), findsNothing);
     });
 
     testWidgets('the filter icon hides and shows the chips', (tester) async {

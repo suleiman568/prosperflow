@@ -259,7 +259,8 @@ List<Object> _shape(HistoryPage page) => [
         expense.description,
       ),
     },
-  for (final day in page.days) (day.day, day.moneyIn, day.moneyOut),
+  for (final day in page.days)
+    (day.day, day.moneyIn, day.moneyOut, day.creditOwed),
   page.hasMore,
 ];
 
@@ -308,6 +309,31 @@ void main() {
           _b: (6000 + 30000 + 2500, 18000),
           _c: (1200, 10000),
         });
+      });
+
+      test('each day notes the credit in its sales still owed', () async {
+        final owed = {
+          for (final d in (await page(_all)).days) d.day: d.creditOwed,
+        };
+
+        // s3 is owed; s5 on day B was collected, so B owes nothing.
+        expect(owed, {_a: 18400, _b: 0, _c: 0});
+      });
+
+      test('the credit note follows the filter', () async {
+        final cash = await page(
+          const HistoryFilter(method: PaymentMethod.cash),
+        );
+        final credit = await page(
+          const HistoryFilter(method: PaymentMethod.credit),
+        );
+        final expenses = await page(
+          const HistoryFilter(type: HistoryType.expenses),
+        );
+
+        expect(cash.days.every((d) => d.creditOwed == 0), isTrue);
+        expect({for (final d in credit.days) d.day: d.creditOwed}, {_a: 18400});
+        expect(expenses.days.every((d) => d.creditOwed == 0), isTrue);
       });
 
       test('a deleted expense is in no row and no total', () async {

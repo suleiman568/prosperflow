@@ -251,12 +251,16 @@ HistoryPage buildHistoryPage({
   // ones: a day split by the page boundary still shows its whole total.
   final moneyIn = <DateTime, int>{};
   final moneyOut = <DateTime, int>{};
+  final creditOwed = <DateTime, int>{};
   for (final item in matching) {
     final day = localDay(item.at);
     if (!covered.contains(day)) continue;
     switch (item) {
       case HistorySale():
         moneyIn[day] = (moneyIn[day] ?? 0) + item.amount;
+        if (item.sale.method == PaymentMethod.credit && !item.creditCollected) {
+          creditOwed[day] = (creditOwed[day] ?? 0) + item.amount;
+        }
       case HistoryExpense():
         moneyOut[day] = (moneyOut[day] ?? 0) + item.amount;
     }
@@ -270,6 +274,7 @@ HistoryPage buildHistoryPage({
           day: day,
           moneyIn: moneyIn[day] ?? 0,
           moneyOut: moneyOut[day] ?? 0,
+          creditOwed: creditOwed[day] ?? 0,
         ),
     ],
     hasMore: matching.length > items.length,

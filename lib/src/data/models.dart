@@ -328,6 +328,7 @@ class HistoryDay {
     required this.day,
     required this.moneyIn,
     required this.moneyOut,
+    required this.creditOwed,
   });
 
   /// Local midnight.
@@ -339,6 +340,12 @@ class HistoryDay {
 
   /// Expenses for the whole day under the current filter.
   final int moneyOut;
+
+  /// The part of [moneyIn] sold on credit and not yet collected, so a sales
+  /// total is never read as cash in hand. Counted the way Reports counts its
+  /// Credit line: a credit sale whose credit row has not arrived yet is
+  /// still owed.
+  final int creditOwed;
 }
 
 /// The first slice of History, newest first.

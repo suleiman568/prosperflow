@@ -711,6 +711,15 @@ class DriftStore implements DataStore {
               'WHERE s.sold_at >= days.day_start '
               'AND s.sold_at < days.day_end AND $saleWhere)'
         : '0';
+    // The same sales as money_in, narrowed to credit still owed — the same
+    // rule as the Credit owed filter and Reports' Credit line.
+    final creditOwed = filter.includesSales
+        ? '(SELECT COALESCE(SUM(s.total), 0) FROM sales s '
+              'LEFT JOIN credits c ON c.sale_id = s.id '
+              'WHERE s.sold_at >= days.day_start '
+              'AND s.sold_at < days.day_end AND $saleWhere '
+              'AND s.method = ? AND COALESCE(c.status, ?) <> ?)'
+        : '0';
     final moneyOut = filter.includesExpenses
         ? '(SELECT COALESCE(SUM(e.amount), 0) FROM expenses e '
               'WHERE e.deleted = 0 AND e.spent_on >= days.day_start '
@@ -726,7 +735,8 @@ class DriftStore implements DataStore {
           .customSelect(
             'WITH days(i, day_start, day_end) AS '
             '(VALUES ${List.filled(chunk.length, '(?, ?, ?)').join(', ')}) '
-            'SELECT i, $moneyIn AS money_in, $moneyOut AS money_out '
+            'SELECT i, $moneyIn AS money_in, $moneyOut AS money_out, '
+            '$creditOwed AS credit_owed '
             'FROM days ORDER BY i',
             variables: [
               for (final (i, day) in chunk.indexed) ...[
@@ -734,7 +744,15 @@ class DriftStore implements DataStore {
                 Variable<DateTime>(day),
                 Variable<DateTime>(DateTime(day.year, day.month, day.day + 1)),
               ],
-              if (filter.includesSales) ...saleVars,
+              // In the order their placeholders appear: money_in's filter,
+              // then credit_owed's filter and its credit test.
+              if (filter.includesSales) ...[
+                ...saleVars,
+                ...saleVars,
+                Variable<String>(PaymentMethod.credit.name),
+                Variable<String>(CreditStatus.owed.name),
+                Variable<String>(CreditStatus.paid.name),
+              ],
             ],
           )
           .get();
@@ -744,6 +762,7 @@ class DriftStore implements DataStore {
             day: chunk[row.read<int>('i')],
             moneyIn: row.read<int>('money_in'),
             moneyOut: row.read<int>('money_out'),
+            creditOwed: row.read<int>('credit_owed'),
           ),
         );
       }

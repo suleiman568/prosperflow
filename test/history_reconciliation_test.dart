@@ -340,14 +340,21 @@ Future<DataStore> _memory(_Ledger l) async => MemoryStore(
 
 const _everything = 1 << 20;
 
-Map<DateTime, (int, int)> _headers(HistoryPage page) => {
-  for (final d in page.days) d.day: (d.moneyIn, d.moneyOut),
+/// Each header as (Sales, Expenses, on credit).
+Map<DateTime, (int, int, int)> _headers(HistoryPage page) => {
+  for (final d in page.days) d.day: (d.moneyIn, d.moneyOut, d.creditOwed),
 };
 
 int _sumIn(Iterable<HistoryItem> items) =>
     items.whereType<HistorySale>().fold(0, (sum, i) => sum + i.amount);
 int _sumOut(Iterable<HistoryItem> items) =>
     items.whereType<HistoryExpense>().fold(0, (sum, i) => sum + i.amount);
+
+/// Sales on credit not yet collected, by History's own row flags.
+int _sumOwed(Iterable<HistoryItem> items) => items
+    .whereType<HistorySale>()
+    .where((i) => i.sale.method == PaymentMethod.credit && !i.creditCollected)
+    .fold(0, (sum, i) => sum + i.amount);
 
 void main() {
   for (final (name, open) in [
@@ -374,47 +381,54 @@ void main() {
       Future<ReportData> report(ReportPeriod period) =>
           store.watchReport(period).first;
 
-      /// What Reports holds for each day, built from Reports' own rows.
-      Future<Map<DateTime, (int, int)>> reportsByDay() async {
+      /// What Reports holds for each day, built from Reports' own rows: its
+      /// sales, its expenses, and the sales it files under its Credit line.
+      Future<Map<DateTime, (int, int, int)>> reportsByDay() async {
         final bundle = await store.exportBundle(ReportPeriod.all);
         final onScreen = await report(ReportPeriod.all);
         // The anchor: these rows are what the Reports screen totals.
         expect(bundle.report.salesTotal, onScreen.salesTotal);
         expect(bundle.report.expensesTotal, onScreen.expensesTotal);
 
-        final byDay = <DateTime, (int, int)>{};
+        final byDay = <DateTime, (int, int, int)>{};
         for (final sale in bundle.sales) {
-          final (i, o) = byDay[localDay(sale.soldAt)] ?? (0, 0);
-          byDay[localDay(sale.soldAt)] = (i + sale.total, o);
+          // Reports' rule for its Credit line: credit not yet collected.
+          final owed =
+              sale.method == PaymentMethod.credit &&
+              !bundle.paidCreditSaleIds.contains(sale.id);
+          final (i, o, c) = byDay[localDay(sale.soldAt)] ?? (0, 0, 0);
+          byDay[localDay(sale.soldAt)] = (
+            i + sale.total,
+            o,
+            c + (owed ? sale.total : 0),
+          );
         }
         for (final expense in bundle.expenses) {
-          final (i, o) = byDay[localDay(expense.spentOn)] ?? (0, 0);
-          byDay[localDay(expense.spentOn)] = (i, o + expense.amount);
+          final (i, o, c) = byDay[localDay(expense.spentOn)] ?? (0, 0, 0);
+          byDay[localDay(expense.spentOn)] = (i, o + expense.amount, c);
         }
         return byDay;
       }
 
-      test(
-        'every day, In and Out equal what Reports holds for that day',
-        () async {
-          final history = _headers(await wholeHistory());
-          final reports = await reportsByDay();
+      test('every day, Sales, Expenses and on-credit equal what Reports holds '
+          'for that day', () async {
+        final history = _headers(await wholeHistory());
+        final reports = await reportsByDay();
 
-          expect(history, reports);
-          // Not vacuous: the days reach back past This Month's window, and
-          // include days with only money in and only money out.
-          final monthCutDay = localDay(
-            periodStart(ReportPeriod.month, DateTime.now())!,
-          );
-          expect(history.length, greaterThan(30));
-          expect(
-            history.keys.where((d) => d.isBefore(monthCutDay)),
-            isNotEmpty,
-          );
-          expect(history.values.where((v) => v.$1 == 0), isNotEmpty);
-          expect(history.values.where((v) => v.$2 == 0), isNotEmpty);
-        },
-      );
+        expect(history, reports);
+        // Not vacuous: the days reach back past This Month's window, and
+        // include days with only money in and only money out.
+        final monthCutDay = localDay(
+          periodStart(ReportPeriod.month, DateTime.now())!,
+        );
+        expect(history.length, greaterThan(30));
+        expect(history.keys.where((d) => d.isBefore(monthCutDay)), isNotEmpty);
+        expect(history.values.where((v) => v.$1 == 0), isNotEmpty);
+        expect(history.values.where((v) => v.$2 == 0), isNotEmpty);
+        // Days with credit owed, and days of sales with none.
+        expect(history.values.where((v) => v.$3 > 0), isNotEmpty);
+        expect(history.values.where((v) => v.$1 > 0 && v.$3 == 0), isNotEmpty);
+      });
 
       test('all days together equal the All Time report', () async {
         final page = await wholeHistory();
@@ -422,6 +436,13 @@ void main() {
 
         expect(page.days.fold(0, (s, d) => s + d.moneyIn), all.salesTotal);
         expect(page.days.fold(0, (s, d) => s + d.moneyOut), all.expensesTotal);
+        expect(
+          page.days.fold(0, (s, d) => s + d.creditOwed),
+          all.paymentBuckets
+              .firstWhere((b) => b.method == PaymentMethod.credit)
+              .amount,
+          reason: 'every "on credit" note together is the Credit line',
+        );
         expect(page.items.whereType<HistorySale>(), hasLength(all.salesCount));
         expect(
           page.items.whereType<HistoryExpense>(),
@@ -464,6 +485,13 @@ void main() {
             expect(
               fullDays.fold(0, (s, d) => s + d.moneyOut) + _sumOut(cutDayRows),
               onScreen.expensesTotal,
+            );
+            expect(
+              fullDays.fold(0, (s, d) => s + d.creditOwed) +
+                  _sumOwed(cutDayRows),
+              onScreen.paymentBuckets
+                  .firstWhere((b) => b.method == PaymentMethod.credit)
+                  .amount,
             );
             // The cut-day rows are there on purpose; make sure they are used.
             expect(_sumIn(cutDayRows), greaterThan(0));
@@ -543,7 +571,7 @@ void main() {
           expect(page.hasMore, isTrue);
           for (final day in page.days) {
             expect(
-              (day.moneyIn, day.moneyOut),
+              (day.moneyIn, day.moneyOut, day.creditOwed),
               reports[day.day],
               reason: 'first $limit rows, ${day.day}',
             );
@@ -565,7 +593,7 @@ void main() {
           }
           expect(_headers(page), {
             for (final MapEntry(key: day, value: rows) in rowsByDay.entries)
-              day: (_sumIn(rows), _sumOut(rows)),
+              day: (_sumIn(rows), _sumOut(rows), _sumOwed(rows)),
           }, reason: '$filter');
         }
       });
