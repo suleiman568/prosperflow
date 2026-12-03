@@ -23,6 +23,7 @@ import '../../widgets/screen_title.dart';
 import '../../widgets/app_toast.dart';
 import '../../widgets/restoring_state.dart';
 import '../../widgets/sync_widgets.dart';
+import '../history/history_screen.dart';
 
 /// Screen 6 — Reports.
 ///
@@ -343,8 +344,36 @@ class _ReportsScreenState extends State<ReportsScreen> {
           ),
         ],
         const SizedBox(height: AppShape.cardGap),
-        Text('Sales History for Today', style: AppText.sectionHeading),
-        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Sales History for Today',
+                style: AppText.sectionHeading,
+              ),
+            ),
+            // Today's sales, and every day before it, in full.
+            TextButton(
+              onPressed: () =>
+                  Navigator.of(context).pushNamed(HistoryScreen.route),
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                minimumSize: const Size(44, 44),
+              ),
+              child: Text(
+                'See all',
+                semanticsLabel: 'See all history',
+                style: AppText.style(
+                  FontWeight.w700,
+                  13,
+                  AppColors.textPrimary,
+                ),
+              ),
+            ),
+          ],
+        ),
+        // The link's 44dp touch target already adds the space this gap gave.
+        const SizedBox(height: 2),
         const _SalesHistorySection(),
       ],
     );
