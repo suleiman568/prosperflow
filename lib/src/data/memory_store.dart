@@ -330,6 +330,25 @@ class MemoryStore implements DataStore {
   );
 
   @override
+  Future<HistoryPage> historySlice(
+    HistoryFilter filter, {
+    required HistoryWindow window,
+    required int limit,
+    HistoryCursor? after,
+  }) async => buildHistoryPage(
+    sales: _salesWithCurrentNames,
+    expenses: List.of(_expenses),
+    paidCreditSaleIds: {
+      for (final c in _credits)
+        if (c.status == CreditStatus.paid) c.saleId,
+    },
+    filter: filter,
+    limit: limit,
+    window: window,
+    after: after,
+  );
+
+  @override
   Stream<ReportData> watchReport(ReportPeriod period) => _watch(() {
     final since = periodStart(period, DateTime.now());
     final all = _salesWithCurrentNames;

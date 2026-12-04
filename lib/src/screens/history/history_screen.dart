@@ -1,16 +1,21 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 
 import '../../data/app_scope.dart';
 import '../../data/data_store.dart';
 import '../../data/models.dart';
+import '../../export/history_export.dart';
+import '../../export/share_export.dart';
 import '../../theme/tokens.dart';
 import '../../utils/dates.dart';
 import '../../utils/naira.dart';
 import '../../widgets/app_tab_bar.dart';
+import '../../widgets/app_toast.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/error_state.dart';
+import '../../widgets/export_sheet.dart';
 import '../../widgets/header_back_button.dart';
 import '../../widgets/money_text.dart';
 import '../../widgets/pressable.dart';
@@ -71,6 +76,10 @@ class _HistoryScreenState extends State<HistoryScreen>
   List<_Row> _rows = const [];
   Object? _error;
   bool _loadingMore = false;
+
+  /// While an export is being built and shared: the button shows a spinner
+  /// and a second export cannot start on top of the first.
+  bool _exporting = false;
 
   @override
   void initState() {
@@ -221,6 +230,8 @@ class _HistoryScreenState extends State<HistoryScreen>
               onToggleFilters: () =>
                   setState(() => _filtersOpen = !_filtersOpen),
               onOpenDates: _openDates,
+              onExport: _openExport,
+              exporting: _exporting,
             ),
             if (_filter.range != HistoryRange.allTime)
               _RangeBar(
@@ -238,6 +249,83 @@ class _HistoryScreenState extends State<HistoryScreen>
       ),
       bottomNavigationBar: const AppTabBar(),
     );
+  }
+
+  void _openExport() {
+    if (_exporting) return;
+    // Refused, like Reports: a file leaves the phone, and one written
+    // mid-restore records a ledger that has not finished arriving.
+    if (AppScope.syncOf(context).state.restoring) {
+      showAppToast(context, '⏳ Still restoring — export when it has finished');
+      return;
+    }
+    final page = _page;
+    if (page == null) return;
+    if (page.items.isEmpty) {
+      showAppToast(context, '⚠ Nothing to export for these dates and filters');
+      return;
+    }
+    // The page's own window: a rolling range exports exactly what is on
+    // screen, not a window that has moved on since it loaded.
+    showExportSheet(
+      context,
+      onPdf: () => _export(pdf: true, window: page.window),
+      onCsv: () => _export(pdf: false, window: page.window),
+    );
+  }
+
+  Future<void> _export({
+    required bool pdf,
+    required HistoryWindow window,
+  }) async {
+    if (_exporting) return;
+    setState(() => _exporting = true);
+    final store = AppScope.of(context);
+    final businessName = AppScope.authOf(context).traderName;
+    final filter = _filter;
+    try {
+      final now = DateTime.now();
+      final name =
+          'prosperflow-history-${now.year}-'
+          '${now.month.toString().padLeft(2, '0')}-'
+          '${now.day.toString().padLeft(2, '0')}';
+      if (pdf) {
+        final export = await collectHistoryExport(
+          store,
+          filter: filter,
+          window: window,
+          businessName: businessName,
+          rangeLabel: historyRangeLabel(filter.range),
+          filterLabel: _filterLabel(filter),
+          generatedAt: now,
+        );
+        final bytes = await buildHistoryPdf(
+          export,
+          regularFont: await rootBundle.load('assets/fonts/Inter-Regular.ttf'),
+          boldFont: await rootBundle.load('assets/fonts/Inter-Bold.ttf'),
+          brandFont: await rootBundle.load(
+            'assets/fonts/FamiljenGrotesk-SemiBold.ttf',
+          ),
+        );
+        await shareExportFile(bytes, '$name.pdf', 'application/pdf');
+      } else {
+        final bytes = await buildHistoryCsv(
+          store,
+          filter: filter,
+          window: window,
+        );
+        await shareExportFile(bytes, '$name.csv', 'text/csv');
+      }
+      if (!mounted) return;
+      showAppToast(context, '✅ History exported');
+    } catch (error, stack) {
+      // As on Reports: logged for diagnosis, a toast for the trader.
+      debugPrint('History export failed: $error\n$stack');
+      if (!mounted) return;
+      showAppToast(context, '⚠ Export failed — please try again');
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
   }
 
   Future<void> _openDates() async {
@@ -289,7 +377,9 @@ class _HistoryScreenState extends State<HistoryScreen>
 
     // A rolling range (This week, This month) starts part-way through its
     // oldest day; that day's header says from when.
-    final window = resolveHistoryRange(_filter.range, DateTime.now());
+    // The page's own window, not one worked out again here: the note then
+    // agrees with the totals beside it, and with an export of this page.
+    final window = page.window;
     final partialStart = window.startInclusive ? null : window.start;
 
     return SyncStateBuilder(
@@ -325,6 +415,17 @@ class _HistoryScreenState extends State<HistoryScreen>
       ),
     );
   }
+}
+
+/// "Sales · Cash" — the chips that are on, for an export's header. Null
+/// when none are.
+String? _filterLabel(HistoryFilter filter) {
+  final parts = [
+    if (filter.type == HistoryType.sales) 'Sales',
+    if (filter.type == HistoryType.expenses) 'Expenses',
+    if (filter.method != null) _methodChipLabel(filter.method!),
+  ];
+  return parts.isEmpty ? null : parts.join(' · ');
 }
 
 /// "credit owed sales", "expenses" … for the filtered empty state.
@@ -400,6 +501,8 @@ class _Header extends StatelessWidget {
     required this.filtering,
     required this.onToggleFilters,
     required this.onOpenDates,
+    required this.onExport,
+    required this.exporting,
   });
 
   final bool filtersOpen;
@@ -410,6 +513,8 @@ class _Header extends StatelessWidget {
 
   final VoidCallback onToggleFilters;
   final VoidCallback onOpenDates;
+  final VoidCallback onExport;
+  final bool exporting;
 
   @override
   Widget build(BuildContext context) {
@@ -433,6 +538,25 @@ class _Header extends StatelessWidget {
               size: 20,
               color: AppColors.textPrimary,
             ),
+          ),
+          // Reports' export button, spinner and all.
+          IconButton(
+            tooltip: exporting ? 'Preparing export…' : 'Export',
+            onPressed: exporting ? null : onExport,
+            icon: exporting
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.2,
+                      color: AppColors.textPrimary,
+                    ),
+                  )
+                : const Icon(
+                    Icons.ios_share_rounded,
+                    size: 20,
+                    color: AppColors.textPrimary,
+                  ),
           ),
           IconButton(
             tooltip: [

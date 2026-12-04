@@ -447,13 +447,31 @@ class HistoryDay {
   final int creditOwed;
 }
 
+/// A position in History's order: everything after it is older, or the
+/// same instant with a lower id. How an export walks a long range a chunk
+/// at a time.
+class HistoryCursor {
+  const HistoryCursor(this.at, this.id);
+
+  HistoryCursor.after(HistoryItem item) : at = item.at, id = item.id;
+
+  final DateTime at;
+  final String id;
+}
+
 /// The first slice of History, newest first.
 class HistoryPage {
   const HistoryPage({
     required this.items,
     required this.days,
     required this.hasMore,
+    this.window = const HistoryWindow(),
   });
+
+  /// The dates this page was worked out for. An export reuses it, so a
+  /// rolling range exports exactly the rows on screen rather than a window
+  /// that has moved on since.
+  final HistoryWindow window;
 
   final List<HistoryItem> items;
 

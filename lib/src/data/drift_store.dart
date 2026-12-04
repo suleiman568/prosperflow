@@ -592,6 +592,33 @@ class DriftStore implements DataStore {
     return tick.watch().asyncMap((_) => _computeHistory(filter, limit));
   }
 
+  @override
+  Future<HistoryPage> historySlice(
+    HistoryFilter filter, {
+    required HistoryWindow window,
+    required int limit,
+    HistoryCursor? after,
+  }) => _computeHistory(filter, limit, window: window, after: after);
+
+  /// Rows after [cursor] in History's order, as a condition on [at]/[id]:
+  /// older, or the same second with a lower id — matching
+  /// [compareHistoryItems], so chunks neither skip nor repeat a row.
+  static (String, List<Variable<Object>>) _historyAfter(
+    String at,
+    String id,
+    HistoryCursor? cursor,
+  ) {
+    if (cursor == null) return ('1', const []);
+    return (
+      '($at < ? OR ($at = ? AND $id < ?))',
+      [
+        Variable<DateTime>(cursor.at),
+        Variable<DateTime>(cursor.at),
+        Variable<String>(cursor.id),
+      ],
+    );
+  }
+
   /// The sales condition shared by every History query, so the rows listed
   /// and the day totals above them can never filter differently. Expects
   /// `sales s` and a left-joined `credits c` in scope.
@@ -642,10 +669,16 @@ class DriftStore implements DataStore {
     );
   }
 
-  Future<HistoryPage> _computeHistory(HistoryFilter filter, int limit) async {
+  Future<HistoryPage> _computeHistory(
+    HistoryFilter filter,
+    int limit, {
+    HistoryWindow? window,
+    HistoryCursor? after,
+  }) async {
     // Worked out per load, so This week keeps meaning the last seven days
-    // however long the screen stays open — as Reports does.
-    final window = resolveHistoryRange(filter.range, DateTime.now());
+    // however long the screen stays open — as Reports does. An export
+    // passes its window in, so all of its chunks share one.
+    window ??= resolveHistoryRange(filter.range, DateTime.now());
     final (methodWhere, methodVars) = _historySaleFilter(filter.method);
     final (saleRange, saleRangeVars) = _historyRangeCondition(
       's.sold_at',
@@ -658,6 +691,16 @@ class DriftStore implements DataStore {
     final (expenseWhere, expenseVars) = _historyRangeCondition(
       'e.spent_on',
       window,
+    );
+    final (saleAfter, saleAfterVars) = _historyAfter(
+      's.sold_at',
+      's.id',
+      after,
+    );
+    final (expenseAfter, expenseAfterVars) = _historyAfter(
+      'e.spent_on',
+      'e.id',
+      after,
     );
     final items = <HistoryItem>[];
 
@@ -672,10 +715,14 @@ class DriftStore implements DataStore {
             'FROM sales s '
             'LEFT JOIN products p ON p.id = s.product_id '
             'LEFT JOIN credits c ON c.sale_id = s.id '
-            'WHERE $saleWhere '
+            'WHERE $saleWhere AND $saleAfter '
             'ORDER BY s.sold_at DESC, s.id DESC '
             'LIMIT ?',
-            variables: [...saleVars, Variable<int>(limit + 1)],
+            variables: [
+              ...saleVars,
+              ...saleAfterVars,
+              Variable<int>(limit + 1),
+            ],
           )
           .get();
       for (final row in rows) {
@@ -702,10 +749,14 @@ class DriftStore implements DataStore {
       final rows = await db
           .customSelect(
             'SELECT e.* FROM expenses e '
-            'WHERE e.deleted = 0 AND $expenseWhere '
+            'WHERE e.deleted = 0 AND $expenseWhere AND $expenseAfter '
             'ORDER BY e.spent_on DESC, e.id DESC '
             'LIMIT ?',
-            variables: [...expenseVars, Variable<int>(limit + 1)],
+            variables: [
+              ...expenseVars,
+              ...expenseAfterVars,
+              Variable<int>(limit + 1),
+            ],
           )
           .get();
       for (final row in rows) {
@@ -728,6 +779,7 @@ class DriftStore implements DataStore {
         (expenseWhere, expenseVars),
       ),
       hasMore: items.length > limit,
+      window: window,
     );
   }
 

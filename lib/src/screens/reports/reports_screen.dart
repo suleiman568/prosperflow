@@ -21,6 +21,7 @@ import '../../widgets/header_back_button.dart';
 import '../../widgets/money_text.dart';
 import '../../widgets/screen_title.dart';
 import '../../widgets/app_toast.dart';
+import '../../widgets/export_sheet.dart';
 import '../../widgets/restoring_state.dart';
 import '../../widgets/sync_widgets.dart';
 import '../history/history_screen.dart';
@@ -90,61 +91,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
       showAppToast(context, '⏳ Still restoring — export when it has finished');
       return;
     }
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: AppColors.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
-              child: Text('Export report', style: AppText.screenTitle),
-            ),
-            ListTile(
-              leading: const Icon(
-                Icons.picture_as_pdf_rounded,
-                color: AppColors.negative,
-              ),
-              title: Text(
-                'PDF report',
-                style: AppText.style(
-                  FontWeight.w700,
-                  14,
-                  AppColors.textPrimary,
-                ),
-              ),
-              onTap: () {
-                Navigator.of(sheetContext).pop();
-                _export(pdf: true);
-              },
-            ),
-            ListTile(
-              leading: const Icon(
-                Icons.table_chart_rounded,
-                color: AppColors.positive,
-              ),
-              title: Text(
-                'CSV spreadsheet',
-                style: AppText.style(
-                  FontWeight.w700,
-                  14,
-                  AppColors.textPrimary,
-                ),
-              ),
-              onTap: () {
-                Navigator.of(sheetContext).pop();
-                _export(pdf: false);
-              },
-            ),
-            const SizedBox(height: AppShape.gapSm),
-          ],
-        ),
-      ),
+    showExportSheet(
+      context,
+      onPdf: () => _export(pdf: true),
+      onCsv: () => _export(pdf: false),
     );
   }
 

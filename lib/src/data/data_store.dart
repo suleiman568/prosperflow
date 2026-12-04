@@ -182,6 +182,52 @@ abstract class DataStore {
   /// [limit] as the trader scrolls, so only what has been scrolled to is ever
   /// read.
   Stream<HistoryPage> watchHistory(HistoryFilter filter, {required int limit});
+
+  /// One slice of History for an export: up to [limit] rows under [filter]
+  /// within [window], newest first, starting [after] a row already read.
+  /// Each slice carries the totals of the days its rows fall on.
+  ///
+  /// [window] is passed in, not worked out from the filter, so every slice
+  /// of one export covers the same dates.
+  Future<HistoryPage> historySlice(
+    HistoryFilter filter, {
+    required HistoryWindow window,
+    required int limit,
+    HistoryCursor? after,
+  });
+}
+
+/// Everything [filter] shows within [window], [chunkSize] rows at a time,
+/// so a long range is never read in one go.
+///
+/// A day that spans two chunks arrives in both, with the same totals.
+Stream<HistoryPage> historyChunks(
+  DataStore store,
+  HistoryFilter filter, {
+  required HistoryWindow window,
+  int chunkSize = 500,
+}) async* {
+  HistoryCursor? after;
+  while (true) {
+    final slice = await store.historySlice(
+      filter,
+      window: window,
+      limit: chunkSize,
+      after: after,
+    );
+    if (slice.items.isNotEmpty) yield slice;
+    if (!slice.hasMore || slice.items.isEmpty) return;
+    final next = HistoryCursor.after(slice.items.last);
+    // A chunk that ends where the last one did would be asked for again and
+    // again: an export that never finishes, and a spinner that never stops.
+    // Fail instead, so the trader is told and can try again.
+    if (after != null && next.at == after.at && next.id == after.id) {
+      throw StateError(
+        'History export stopped advancing at ${next.at} (${next.id})',
+      );
+    }
+    after = next;
+  }
 }
 
 /// Local midnight of the day [at] falls on.
@@ -222,6 +268,11 @@ HistoryWindow resolveHistoryRange(HistoryRange range, DateTime now) {
 
 /// History order: newest first, ties broken by id so a page boundary never
 /// shuffles rows between loads. Shared so both stores order identically.
+///
+/// A total order because ids are UUIDs, unique across sales and expenses
+/// alike. Exports walk History by this order a chunk at a time, so two rows
+/// sharing a time *and* an id would make the order ambiguous at a chunk
+/// boundary.
 int compareHistoryItems(HistoryItem a, HistoryItem b) {
   final byTime = b.at.compareTo(a.at);
   return byTime != 0 ? byTime : b.id.compareTo(a.id);
@@ -254,8 +305,10 @@ HistoryPage buildHistoryPage({
   required int limit,
   Set<String> unsyncedIds = const {},
   DateTime? now,
+  HistoryWindow? window,
+  HistoryCursor? after,
 }) {
-  final window = resolveHistoryRange(filter.range, now ?? DateTime.now());
+  window ??= resolveHistoryRange(filter.range, now ?? DateTime.now());
   final matching = <HistoryItem>[
     if (filter.includesSales)
       for (final sale in sales)
@@ -281,7 +334,12 @@ HistoryPage buildHistoryPage({
           ),
   ]..sort(compareHistoryItems);
 
-  final items = matching.take(limit).toList();
+  // Rows already read by an earlier chunk are skipped; their days' totals
+  // still come from every matching row.
+  final unread = after == null
+      ? matching
+      : matching.where((i) => _isAfter(after, i)).toList();
+  final items = unread.take(limit).toList();
   final covered = {for (final item in items) localDay(item.at)};
 
   // Totals over every matching row on a covered day, not just the loaded
@@ -314,8 +372,15 @@ HistoryPage buildHistoryPage({
           creditOwed: creditOwed[day] ?? 0,
         ),
     ],
-    hasMore: matching.length > items.length,
+    hasMore: unread.length > items.length,
+    window: window,
   );
+}
+
+/// Whether [item] comes after [cursor] in History's order.
+bool _isAfter(HistoryCursor cursor, HistoryItem item) {
+  final byTime = cursor.at.compareTo(item.at);
+  return byTime != 0 ? byTime > 0 : cursor.id.compareTo(item.id) > 0;
 }
 
 DateTime startOfToday(DateTime now) => DateTime(now.year, now.month, now.day);

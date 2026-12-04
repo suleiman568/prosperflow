@@ -34,8 +34,10 @@ import 'package:prosperflow/src/data/models.dart';
 /// product, credit owed, credit collected, and a credit sale whose credit
 /// row has not arrived yet.
 
-class _Ledger {
-  _Ledger({
+/// Shared with `history_export_test.dart`, which holds the exports to the
+/// same ledger.
+class HistoryLedger {
+  HistoryLedger({
     required this.products,
     required this.deletedProductId,
     required this.sales,
@@ -51,7 +53,7 @@ class _Ledger {
   final List<Expense> expenses;
   final List<Expense> deletedExpenses;
 
-  factory _Ledger.generate(DateTime now) {
+  factory HistoryLedger.generate(DateTime now) {
     final rng = Random(20261203);
 
     const products = [
@@ -234,7 +236,9 @@ class _Ledger {
     expense('x-deleted', 9999, at(today, 3600), deleted: true);
     final tie = at(dayOf(3), 12 * 3600);
     sale('x-tie', products[1], 1500, PaymentMethod.pos, tie);
-    expense('x-tie', 1500, tie);
+    // Its own id: real ids are UUIDs, never shared by a sale and an
+    // expense, and History's order relies on that (compareHistoryItems).
+    expense('x-tie-e', 1500, tie);
     sale(
       'x-collected',
       products[3],
@@ -250,11 +254,11 @@ class _Ledger {
       final outside = cut.subtract(const Duration(minutes: 30));
       sale('x-$name-in', products[0], 3300, PaymentMethod.cash, inside);
       sale('x-$name-out', products[1], 4400, PaymentMethod.cash, outside);
-      expense('x-$name-in', 550, inside);
-      expense('x-$name-out', 660, outside);
+      expense('x-$name-in-e', 550, inside);
+      expense('x-$name-out-e', 660, outside);
     }
 
-    return _Ledger(
+    return HistoryLedger(
       products: products,
       deletedProductId: 'p-veg',
       sales: sales,
@@ -265,7 +269,7 @@ class _Ledger {
   }
 }
 
-Future<DataStore> _drift(_Ledger l) async {
+Future<DataStore> openDriftLedger(HistoryLedger l) async {
   final db = AppDatabase(NativeDatabase.memory());
   addTearDown(db.close);
   final t0 = DateTime(2026, 1, 1);
@@ -330,7 +334,7 @@ Future<DataStore> _drift(_Ledger l) async {
   return DriftStore(db);
 }
 
-Future<DataStore> _memory(_Ledger l) async => MemoryStore(
+Future<DataStore> openMemoryLedger(HistoryLedger l) async => MemoryStore(
   products: List.of(l.products),
   sales: List.of(l.sales),
   // The web preview removes a deleted expense outright.
@@ -358,15 +362,15 @@ int _sumOwed(Iterable<HistoryItem> items) => items
 
 void main() {
   for (final (name, open) in [
-    ('DriftStore', _drift),
-    ('MemoryStore', _memory),
+    ('DriftStore', openDriftLedger),
+    ('MemoryStore', openMemoryLedger),
   ]) {
     group('$name: History reconciles with Reports', () {
       late DataStore store;
-      late _Ledger ledger;
+      late HistoryLedger ledger;
 
       setUp(() async {
-        ledger = _Ledger.generate(DateTime.now());
+        ledger = HistoryLedger.generate(DateTime.now());
         store = await open(ledger);
       });
 
