@@ -52,6 +52,43 @@ List<List<String>> _csvRows(Uint8List bytes) {
   return rows.skip(1).toList();
 }
 
+/// A ledger that changes under an export, the way a sync can: the next
+/// slice read runs [afterNextSlice] once it has been answered.
+class _SyncsBetweenChunks extends MemoryStore {
+  _SyncsBetweenChunks({super.expenses});
+
+  Future<void> Function()? afterNextSlice;
+
+  @override
+  Future<HistoryPage> historySlice(
+    HistoryFilter filter, {
+    required HistoryWindow window,
+    required int limit,
+    HistoryCursor? after,
+  }) async {
+    final slice = await super.historySlice(
+      filter,
+      window: window,
+      limit: limit,
+      after: after,
+    );
+    final change = afterNextSlice;
+    afterNextSlice = null;
+    await change?.call();
+    return slice;
+  }
+}
+
+/// Whether pdftotext can be run here. Asks the tool itself rather than
+/// `which`, which Windows doesn't have.
+bool _hasPdftotext() {
+  try {
+    return Process.runSync('pdftotext', ['-v']).exitCode == 0;
+  } on ProcessException {
+    return false;
+  }
+}
+
 int _amount(List<String> row) {
   final text = row[6];
   // Plain integer: no ₦, no separators, so a spreadsheet can sum it.
@@ -500,43 +537,84 @@ void main() {
       expect(text, contains('<20A6>'), reason: 'a glyph mapped to ₦');
     });
 
-    test(
-      "reads back with the business, the dates, the totals and each day's "
-      'rows',
-      () async {
-        final export = await sample();
-        final dir = await Directory.systemTemp.createTemp('history_pdf');
-        addTearDown(() => dir.delete(recursive: true));
-        final file = File('${dir.path}/h.pdf')
-          ..writeAsBytesSync(await pdf(export));
-        final text =
-            (await Process.run('pdftotext', ['-layout', file.path, '-'])).stdout
-                as String;
+    test("reads back with the business, the dates, the totals and each day's "
+        'rows', () async {
+      final export = await sample();
+      final dir = await Directory.systemTemp.createTemp('history_pdf');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/h.pdf')
+        ..writeAsBytesSync(await pdf(export));
+      final text =
+          (await Process.run('pdftotext', ['-layout', file.path, '-'])).stdout
+              as String;
 
-        expect(text, contains('Ada Stores'));
-        expect(text, contains('Transaction history · 30 Nov'));
-        expect(text, contains('30 November 2026'));
-        // The summary: exactly the export's totals.
-        expect(text, contains(formatNaira(export.sales)));
-        expect(export.sales, 18400 + 9200);
-        expect(text, contains(formatNaira(export.expenses)));
-        expect(text, contains(formatNaira(export.creditOwed)));
-        expect(text, contains('Sales include ₦18,400 sold on credit'));
-        // The day and its rows: time, item, payment, customer, amount.
-        expect(text, contains(formatFullDate(day)));
-        expect(text, contains('Sales ₦27,600'));
-        expect(text, contains('₦18,400 on credit'));
-        expect(text, contains('14:05'));
-        expect(text, contains('Credit (owed)'));
-        expect(text, contains('Chioma'));
-        expect(text, contains('+₦18,400'));
-        expect(text, contains('Expense · Delivery'));
-        expect(text, contains('-₦8,500'));
-      },
-      skip: Process.runSync('which', ['pdftotext']).exitCode == 0
-          ? false
-          : 'pdftotext is not installed here',
-    );
+      expect(text, contains('Ada Stores'));
+      expect(text, contains('Transaction history · 30 Nov'));
+      expect(text, contains('30 November 2026'));
+      // The summary: exactly the export's totals.
+      expect(text, contains(formatNaira(export.sales)));
+      expect(export.sales, 18400 + 9200);
+      expect(text, contains(formatNaira(export.expenses)));
+      expect(text, contains(formatNaira(export.creditOwed)));
+      expect(text, contains('Sales include ₦18,400 sold on credit'));
+      // The day and its rows: time, item, payment, customer, amount.
+      expect(text, contains(formatFullDate(day)));
+      expect(text, contains('Sales ₦27,600'));
+      expect(text, contains('₦18,400 on credit'));
+      expect(text, contains('14:05'));
+      expect(text, contains('Credit (owed)'));
+      expect(text, contains('Chioma'));
+      expect(text, contains('+₦18,400'));
+      expect(text, contains('Expense · Delivery'));
+      expect(text, contains('-₦8,500'));
+    }, skip: _hasPdftotext() ? false : 'pdftotext is not installed here');
+
+    test('a sync landing between chunks never leaves a day total '
+        'disagreeing with the rows printed under it', () async {
+      final day = DateTime(2026, 11, 30);
+      Expense expense(String id, int hour, int amount) => Expense(
+        id: id,
+        description: 'Fuel $id',
+        amount: amount,
+        category: ExpenseCategory.transport,
+        spentOn: day.add(Duration(hours: hour)),
+      );
+      // Read one row per chunk; after the first, sync deletes an expense
+      // from the same day that hasn't been read yet, and adds another.
+      final store = _SyncsBetweenChunks(
+        expenses: [expense('e3', 18, 3000), expense('e2', 12, 2000)],
+      );
+      final filter = HistoryFilter(range: CustomRange(day, day));
+      final page = await store.historySlice(
+        filter,
+        window: resolveHistoryRange(filter.range, DateTime(2026, 12, 4)),
+        limit: _everything,
+      );
+      store.afterNextSlice = () async {
+        await store.deleteExpense('e2');
+        await store.addExpense(
+          description: 'Late',
+          amount: 700,
+          category: ExpenseCategory.transport,
+          spentOn: day.add(const Duration(hours: 9)),
+        );
+      };
+      final export = await collectHistoryExport(
+        store,
+        filter: filter,
+        window: page.window,
+        businessName: 'Ada Stores',
+        rangeLabel: '30 Nov',
+        chunkSize: 1,
+      );
+
+      final printed = export.days.single;
+      expect(
+        printed.totals.moneyOut,
+        printed.rows.fold(0, (s, r) => s + r.amount),
+      );
+      expect(export.expenses, printed.totals.moneyOut);
+    });
 
     test('a day longer than a page still lays out, every row in it', () async {
       // The heading is kept together with the day's first rows; the rest
@@ -581,7 +659,7 @@ void main() {
 
       expect(String.fromCharCodes(bytes.take(5)), '%PDF-');
       expect(export.salesCount, 150);
-      if (Process.runSync('which', ['pdftotext']).exitCode != 0) return;
+      if (!_hasPdftotext()) return;
       final dir = await Directory.systemTemp.createTemp('history_busy');
       addTearDown(() => dir.delete(recursive: true));
       final file = File('${dir.path}/b.pdf')..writeAsBytesSync(bytes);

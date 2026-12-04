@@ -159,23 +159,21 @@ Future<HistoryExport> collectHistoryExport(
   DateTime? generatedAt,
   int chunkSize = 500,
 }) async {
+  // Every row the filter matches in the window is read, so each day's
+  // totals are added up here from the rows printed under it — the same
+  // sums the store makes for the day header. Taking the store's totals
+  // instead would let a sync that lands between chunks leave a day's
+  // total counting a row the export never printed.
   // Insertion-ordered: chunks arrive newest first, so days do too.
-  final days = <DateTime, HistoryExportDay>{};
+  final days = <DateTime, _DayTally>{};
   await for (final chunk in historyChunks(
     store,
     filter,
     window: window,
     chunkSize: chunkSize,
   )) {
-    final totals = {for (final d in chunk.days) d.day: d};
     for (final item in chunk.items) {
-      final day = localDay(item.at);
-      // A day split across chunks arrives in both with the same totals;
-      // the first copy is kept.
-      days
-          .putIfAbsent(day, () => HistoryExportDay(totals[day]!, []))
-          .rows
-          .add(HistoryExportRow.from(item));
+      days.putIfAbsent(localDay(item.at), _DayTally.new).add(item);
     }
   }
   return HistoryExport(
@@ -186,7 +184,38 @@ Future<HistoryExport> collectHistoryExport(
     generatedAt: generatedAt ?? DateTime.now(),
     showsSales: filter.includesSales,
     showsExpenses: filter.includesExpenses,
-    days: days.values.toList(),
+    days: [for (final MapEntry(:key, :value) in days.entries) value.done(key)],
+  );
+}
+
+/// One day's rows and their running totals while an export is read.
+class _DayTally {
+  final rows = <HistoryExportRow>[];
+  var moneyIn = 0;
+  var moneyOut = 0;
+  var creditOwed = 0;
+
+  void add(HistoryItem item) {
+    switch (item) {
+      case HistorySale():
+        moneyIn += item.amount;
+        if (item.sale.method == PaymentMethod.credit && !item.creditCollected) {
+          creditOwed += item.amount;
+        }
+      case HistoryExpense():
+        moneyOut += item.amount;
+    }
+    rows.add(HistoryExportRow.from(item));
+  }
+
+  HistoryExportDay done(DateTime day) => HistoryExportDay(
+    HistoryDay(
+      day: day,
+      moneyIn: moneyIn,
+      moneyOut: moneyOut,
+      creditOwed: creditOwed,
+    ),
+    rows,
   );
 }
 
