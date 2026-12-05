@@ -114,6 +114,7 @@ class MemoryStore implements DataStore {
         stock: stock,
         buyPrice: buyPrice,
         sellPrice: sellPrice,
+        lowStockThreshold: Product.defaultLowStockAlert,
       ),
     );
     _notify();

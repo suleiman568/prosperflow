@@ -522,7 +522,7 @@ typedef _SaveProduct =
       int lowStockThreshold,
     );
 
-/// Edit sheet for an existing product. Stock is deliberately absent — it
+/// Edit sheet for an existing product. Stock is shown but not editable — it
 /// changes through sales; prices/name/unit/threshold change here. Edits
 /// never touch past sales (their price/cost snapshots are frozen).
 class _EditProductSheet extends StatefulWidget {
@@ -681,12 +681,29 @@ class _EditProductSheetState extends State<_EditProductSheet> {
               ),
               ?_marginWarning(_buyPrice.text, _sellPrice.text),
               const SizedBox(height: AppShape.cardGap),
-              _label('LOW-STOCK ALERT AT'),
+              // Shown, not editable: stock moves through sales and their
+              // events, never by typing a new total here.
+              _label('CURRENT STOCK'),
+              Text(
+                '${widget.product.stock} ${widget.product.unit}',
+                key: const Key('edit-current-stock'),
+                style: AppText.cardTitle,
+              ),
+              const SizedBox(height: 2),
+              Text('Goes down as you record sales.', style: AppText.caption),
+              const SizedBox(height: AppShape.cardGap),
+              _label('ALERT ME WHEN STOCK FALLS TO'),
               FilledInput(
-                hint: '10',
+                hint: '${Product.defaultLowStockAlert}',
                 controller: _threshold,
                 digitsOnly: true,
                 textInputAction: TextInputAction.done,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Marked LOW on Products and Home once stock is at or below '
+                'this number.',
+                style: AppText.caption,
               ),
               const SizedBox(height: 22),
               PrimaryButton(

@@ -12,6 +12,14 @@ enum ExpenseCategory { delivery, stock, rent, transport, other }
 enum CreditStatus { owed, paid }
 
 class Product {
+  /// The low-stock alert a newly added product starts with.
+  ///
+  /// Set explicitly when a product is created — locally and in what is
+  /// pushed — rather than by changing the column defaults (10, here, in
+  /// SQLite and on the server). Those still describe rows written before
+  /// this existed, and they are left exactly as stored.
+  static const defaultLowStockAlert = 3;
+
   const Product({
     required this.id,
     required this.name,
