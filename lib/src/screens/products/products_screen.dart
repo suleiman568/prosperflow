@@ -5,6 +5,7 @@ import '../../data/models.dart';
 import '../../theme/tokens.dart';
 import '../../utils/haptics.dart';
 import '../../utils/naira.dart';
+import '../../utils/units.dart';
 import '../../widgets/app_card.dart';
 import '../../widgets/discard_dialog.dart';
 import '../../widgets/app_tab_bar.dart';
@@ -98,7 +99,8 @@ class _ProductsScreenState extends State<ProductsScreen> {
           AppHaptics.success();
           showAppToast(
             context,
-            '✅ Added $quantity ${product.unit}. Stock is now $total.',
+            '✅ Added $quantity ${unitFor(quantity, product.unit)}. '
+            'Stock is now $total.',
           );
         },
       ),

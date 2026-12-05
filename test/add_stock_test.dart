@@ -9,7 +9,9 @@ import 'package:prosperflow/src/data/db/app_database.dart';
 import 'package:prosperflow/src/data/drift_store.dart';
 import 'package:prosperflow/src/data/memory_store.dart';
 import 'package:prosperflow/src/data/models.dart';
+import 'package:prosperflow/src/export/history_export.dart';
 import 'package:prosperflow/src/screens/products/products_screen.dart';
+import 'package:prosperflow/src/utils/units.dart';
 import 'package:prosperflow/src/widgets/primary_button.dart';
 
 import 'helpers.dart';
@@ -105,15 +107,13 @@ void main() {
       await expectLater(store.addStock(palm.id, 5), throwsStateError);
     });
 
-    test(
-      'leaves Reports, exports and today\'s takings exactly as they were',
-      () async {
-        final before = await _books(store);
-        final palm = await palmRow();
-        await store.addStock(palm.id, 12);
-        expect(await _books(store), before);
-      },
-    );
+    test('leaves Reports, History, all exports and today\'s takings exactly as '
+        'they were', () async {
+      final before = await _books(store);
+      final palm = await palmRow();
+      await store.addStock(palm.id, 12);
+      expect(await _books(store), before);
+    });
   });
 
   group('MemoryStore.addStock', () {
@@ -131,7 +131,8 @@ void main() {
       await expectLater(store.addStock(palm.id, 1), throwsStateError);
     });
 
-    test('leaves Reports, exports and today\'s takings as they were', () async {
+    test('leaves Reports, History, all exports and today\'s takings as they '
+        'were', () async {
       final store = fixtureStore();
       final before = await _books(store);
       await store.addStock(palm.id, 12);
@@ -165,6 +166,35 @@ void main() {
     addTearDown(phone.dispose);
     await phone.sync();
     expect((await phone.products()).single.stock, 16);
+  });
+
+  group('unitFor: singular for 1, the unit as typed otherwise', () {
+    const cases = {
+      'bottles': 'bottle',
+      'bags': 'bag',
+      'tubers': 'tuber',
+      'packs': 'pack',
+      'pieces': 'piece',
+      'boxes': 'box',
+      'dishes': 'dish',
+      'batteries': 'battery',
+      'Bottles': 'Bottle',
+      // Not English plurals, or not plurals at all: left as typed.
+      'jarka': 'jarka',
+      'kg': 'kg',
+      'glass': 'glass',
+      'bus': 'bus',
+      'litres (25L)': 'litres (25L)',
+      '': '',
+    };
+    for (final MapEntry(key: unit, value: one) in cases.entries) {
+      test('"$unit"', () {
+        expect(unitFor(1, unit), one);
+        for (final n in [0, 2, 12, 100]) {
+          expect(unitFor(n, unit), unit, reason: '$n keeps it as typed');
+        }
+      });
+    }
   });
 
   group('Add stock UI', () {
@@ -232,6 +262,17 @@ void main() {
         (p) => p.id == palm.id,
       );
       expect(row.stock, 54);
+    });
+
+    testWidgets('adding 1 says "1 bottle"', (tester) async {
+      await pump(tester);
+      await openAddStock(tester);
+
+      await tester.enterText(inSheet(find.byType(TextField)), '1');
+      await tester.tap(find.widgetWithText(PrimaryButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('✅ Added 1 bottle. Stock is now 43.'), findsOneWidget);
     });
 
     testWidgets('adding stock clears LOW on the card', (tester) async {
@@ -348,8 +389,8 @@ void main() {
   });
 }
 
-/// Every figure Reports, report exports and today's takings show, as one
-/// comparable string.
+/// Every figure Reports, report exports, today's takings, History and
+/// History's PDF/CSV exports show, as one comparable string.
 Future<String> _books(DataStore store) async {
   final out = StringBuffer();
   for (final period in ReportPeriod.values) {
@@ -370,6 +411,36 @@ Future<String> _books(DataStore store) async {
   out.writeln('today revenue=${today.revenue} profit=${today.profit}');
   final stats = await store.watchTodayStats().first;
   out.writeln('stats ${stats.total}/${stats.count}');
+
+  // History, for every range, and what it exports.
+  for (final preset in HistoryPreset.values) {
+    final filter = HistoryFilter(range: PresetRange(preset));
+    final page = await store.watchHistory(filter, limit: 1 << 20).first;
+    final days = [
+      for (final d in page.days)
+        '${d.day}:${d.moneyIn}/${d.moneyOut}/${d.creditOwed}',
+    ];
+    out.writeln('history $preset rows=${page.items.length} days=$days');
+    final export = await collectHistoryExport(
+      store,
+      filter: filter,
+      window: page.window,
+      businessName: 'Ada Stores',
+      rangeLabel: 'test',
+      generatedAt: DateTime(2026),
+    );
+    out.writeln(
+      'history export $preset sales=${export.sales} '
+      'expenses=${export.expenses} owed=${export.creditOwed} '
+      'rows=${export.salesCount}+${export.expensesCount}',
+    );
+    final csv = await buildHistoryCsv(
+      store,
+      filter: filter,
+      window: page.window,
+    );
+    out.writeln('history csv $preset ${base64Encode(csv)}');
+  }
   return out.toString();
 }
 
