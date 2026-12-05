@@ -235,6 +235,7 @@ class DriftStore implements DataStore {
               stock: 0,
               buyPrice: buyPrice,
               sellPrice: sellPrice,
+              lowStockThreshold: const Value(Product.defaultLowStockAlert),
               updatedAt: now,
             ),
           );
@@ -267,6 +268,9 @@ class DriftStore implements DataStore {
         'unit': unit,
         'buy_price': buyPrice,
         'sell_price': sellPrice,
+        // Sent, not left to the server's column default (10): the pull that
+        // follows the push would otherwise bring 10 back over the 3 set here.
+        'low_stock_threshold': Product.defaultLowStockAlert,
         'updated_at': now.toIso8601String(),
       });
       await recomputeStock(id);
