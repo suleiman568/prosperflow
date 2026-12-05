@@ -641,6 +641,7 @@ class _EditProductSheetState extends State<_EditProductSheet> {
   Widget build(BuildContext context) {
     return DiscardGuard(
       isDirty: () => _isDirty,
+      busy: () => _saving,
       child: Padding(
         padding: EdgeInsets.only(
           left: 20,
@@ -803,6 +804,7 @@ class _AddStockSheetState extends State<_AddStockSheet> {
     final product = widget.product;
     return DiscardGuard(
       isDirty: () => _quantity.text.trim().isNotEmpty,
+      busy: () => _saving,
       child: Padding(
         padding: EdgeInsets.only(
           left: 20,

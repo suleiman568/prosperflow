@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/native.dart';
@@ -363,6 +364,74 @@ void main() {
       );
     });
 
+    group('Back pressed while saving', () {
+      // Back during a save must not open the discard dialog: the save's own
+      // close would shut that dialog instead of the sheet, leaving the sheet
+      // stuck with its button spinning though the save went through.
+      Future<void> pressBackMidSave(
+        WidgetTester tester,
+        _GatedStore store, {
+        String button = 'Save',
+      }) async {
+        await tester.tap(find.widgetWithText(PrimaryButton, button));
+        await tester.pump();
+        await tester.binding.handlePopRoute();
+        await tester.pump();
+        expect(
+          find.text('Discard changes?'),
+          findsNothing,
+          reason: 'nothing to discard while a save is in flight',
+        );
+        store.gate.complete();
+        await tester.pumpAndSettle();
+        expect(find.byType(BottomSheet), findsNothing, reason: 'sheet closed');
+        expect(find.byType(AlertDialog), findsNothing);
+      }
+
+      testWidgets('Add stock closes once saved, nothing left behind', (
+        tester,
+      ) async {
+        final store = _GatedStore(products: fixtureProducts);
+        await pump(tester, store);
+        await openAddStock(tester);
+        await tester.enterText(inSheet(find.byType(TextField)), '12');
+
+        await pressBackMidSave(tester, store);
+
+        expect(
+          find.text('✅ Added 12 bottles. Stock is now 54.'),
+          findsOneWidget,
+        );
+      });
+
+      testWidgets('Edit Product closes once saved, nothing left behind', (
+        tester,
+      ) async {
+        final store = _GatedStore(products: fixtureProducts);
+        await pump(tester, store);
+        await tester.tap(find.byIcon(Icons.more_vert).first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Edit'));
+        await tester.pumpAndSettle();
+        await tester.enterText(inSheet(find.byType(TextField)).at(3), '9500');
+
+        await pressBackMidSave(tester, store, button: 'Save Changes');
+
+        expect(find.text('✅ Palm Oil (25L) updated'), findsOneWidget);
+      });
+
+      testWidgets('Back still asks before discarding when not saving', (
+        tester,
+      ) async {
+        await pump(tester);
+        await openAddStock(tester);
+        await tester.enterText(inSheet(find.byType(TextField)), '12');
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.text('Discard changes?'), findsOneWidget);
+      });
+    });
+
     testWidgets('a failed save keeps the sheet and what was typed', (
       tester,
     ) async {
@@ -456,6 +525,39 @@ class _SlowStore extends MemoryStore {
     calls++;
     await Future<void>.delayed(const Duration(milliseconds: 50));
     return super.addStock(productId, quantity);
+  }
+}
+
+/// Saves only when the test opens [gate], so something can happen mid-save.
+class _GatedStore extends MemoryStore {
+  _GatedStore({super.products});
+
+  final gate = Completer<void>();
+
+  @override
+  Future<int> addStock(String productId, int quantity) async {
+    await gate.future;
+    return super.addStock(productId, quantity);
+  }
+
+  @override
+  Future<void> updateProduct({
+    required String id,
+    required String name,
+    required String unit,
+    required int buyPrice,
+    required int sellPrice,
+    required int lowStockThreshold,
+  }) async {
+    await gate.future;
+    return super.updateProduct(
+      id: id,
+      name: name,
+      unit: unit,
+      buyPrice: buyPrice,
+      sellPrice: sellPrice,
+      lowStockThreshold: lowStockThreshold,
+    );
   }
 }
 
