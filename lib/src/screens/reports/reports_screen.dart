@@ -21,8 +21,10 @@ import '../../widgets/header_back_button.dart';
 import '../../widgets/money_text.dart';
 import '../../widgets/screen_title.dart';
 import '../../widgets/app_toast.dart';
+import '../../widgets/export_sheet.dart';
 import '../../widgets/restoring_state.dart';
 import '../../widgets/sync_widgets.dart';
+import '../history/history_screen.dart';
 
 /// Screen 6 — Reports.
 ///
@@ -89,61 +91,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
       showAppToast(context, '⏳ Still restoring — export when it has finished');
       return;
     }
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: AppColors.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
-              child: Text('Export report', style: AppText.screenTitle),
-            ),
-            ListTile(
-              leading: const Icon(
-                Icons.picture_as_pdf_rounded,
-                color: AppColors.negative,
-              ),
-              title: Text(
-                'PDF report',
-                style: AppText.style(
-                  FontWeight.w700,
-                  14,
-                  AppColors.textPrimary,
-                ),
-              ),
-              onTap: () {
-                Navigator.of(sheetContext).pop();
-                _export(pdf: true);
-              },
-            ),
-            ListTile(
-              leading: const Icon(
-                Icons.table_chart_rounded,
-                color: AppColors.positive,
-              ),
-              title: Text(
-                'CSV spreadsheet',
-                style: AppText.style(
-                  FontWeight.w700,
-                  14,
-                  AppColors.textPrimary,
-                ),
-              ),
-              onTap: () {
-                Navigator.of(sheetContext).pop();
-                _export(pdf: false);
-              },
-            ),
-            const SizedBox(height: AppShape.gapSm),
-          ],
-        ),
-      ),
+    showExportSheet(
+      context,
+      onPdf: () => _export(pdf: true),
+      onCsv: () => _export(pdf: false),
     );
   }
 
@@ -343,8 +294,36 @@ class _ReportsScreenState extends State<ReportsScreen> {
           ),
         ],
         const SizedBox(height: AppShape.cardGap),
-        Text('Sales History for Today', style: AppText.sectionHeading),
-        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Sales History for Today',
+                style: AppText.sectionHeading,
+              ),
+            ),
+            // Today's sales, and every day before it, in full.
+            TextButton(
+              onPressed: () =>
+                  Navigator.of(context).pushNamed(HistoryScreen.route),
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                minimumSize: const Size(44, 44),
+              ),
+              child: Text(
+                'See all',
+                semanticsLabel: 'See all history',
+                style: AppText.style(
+                  FontWeight.w700,
+                  13,
+                  AppColors.textPrimary,
+                ),
+              ),
+            ),
+          ],
+        ),
+        // The link's 44dp touch target already adds the space this gap gave.
+        const SizedBox(height: 2),
         const _SalesHistorySection(),
       ],
     );

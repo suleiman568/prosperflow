@@ -7,6 +7,35 @@ const _months = [
   'September', 'October', 'November', 'December', //
 ];
 
+const _shortWeekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const _shortMonths = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct',
+  'Nov', 'Dec', //
+];
+
+/// "Today" / "Yesterday" / "Mon, 30 Nov" — History day headers. The year is
+/// added only when it is not this year ("Tue, 30 Dec 2025"), so a long
+/// history stays unambiguous without every header carrying it.
+String formatHistoryDay(DateTime day, {DateTime? now}) {
+  final clock = now ?? DateTime.now();
+  final today = DateTime(clock.year, clock.month, clock.day);
+  final d = DateTime(day.year, day.month, day.day);
+  if (d == today) return 'Today';
+  if (d == DateTime(today.year, today.month, today.day - 1)) {
+    return 'Yesterday';
+  }
+  final label =
+      '${_shortWeekdays[d.weekday - 1]}, ${d.day} ${_shortMonths[d.month - 1]}';
+  return d.year == today.year ? label : '$label ${d.year}';
+}
+
+/// "30 Nov", or "30 Dec 2025" when not this year — compact dates for the
+/// History date-range chip.
+String formatShortDate(DateTime d, {DateTime? now}) {
+  final label = '${d.day} ${_shortMonths[d.month - 1]}';
+  return d.year == (now ?? DateTime.now()).year ? label : '$label ${d.year}';
+}
+
 /// "Tuesday, 7 July 2026" — greeting/date format from the handoff.
 String formatFullDate(DateTime d) =>
     '${_weekdays[d.weekday - 1]}, ${d.day} ${_months[d.month - 1]} ${d.year}';

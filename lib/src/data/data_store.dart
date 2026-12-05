@@ -121,6 +121,18 @@ abstract class DataStore {
   /// any other update). Past sales referencing it stay intact in reports.
   Future<void> deleteProduct(String id);
 
+  /// Puts [quantity] more of a product into stock — a restock — and returns
+  /// the product's stock afterwards.
+  ///
+  /// Recorded as an event (a stock adjustment), never as a new total, so it
+  /// merges with sales made on other devices; the product's stock is then
+  /// re-derived from its events. Not a sale and not an expense: History and
+  /// Reports do not change.
+  ///
+  /// Throws [ArgumentError] unless [quantity] is at least 1, and
+  /// [StateError] for a product that is unknown or deleted.
+  Future<int> addStock(String productId, int quantity);
+
   Stream<SalesStats> watchTodayStats();
 
   /// Rolling last-7-days window.
@@ -173,6 +185,214 @@ abstract class DataStore {
   /// One-shot snapshot of everything a PDF/CSV export needs for [period].
   /// Read-only; matches what the Reports screen shows for the same period.
   Future<ExportBundle> exportBundle(ReportPeriod period);
+
+  /// Sales and expenses interleaved newest first — the first [limit] of
+  /// them under [filter] — with whole-day In/Out totals for every day those
+  /// rows fall on.
+  ///
+  /// Re-emits whenever anything it reads changes. The History screen raises
+  /// [limit] as the trader scrolls, so only what has been scrolled to is ever
+  /// read.
+  Stream<HistoryPage> watchHistory(HistoryFilter filter, {required int limit});
+
+  /// One slice of History for an export: up to [limit] rows under [filter]
+  /// within [window], newest first, starting [after] a row already read.
+  /// Each slice carries the totals of the days its rows fall on.
+  ///
+  /// [window] is passed in, not worked out from the filter, so every slice
+  /// of one export covers the same dates.
+  Future<HistoryPage> historySlice(
+    HistoryFilter filter, {
+    required HistoryWindow window,
+    required int limit,
+    HistoryCursor? after,
+  });
+}
+
+/// Everything [filter] shows within [window], [chunkSize] rows at a time,
+/// so a long range is never read in one go.
+///
+/// A day that spans two chunks arrives in both, with the same totals.
+Stream<HistoryPage> historyChunks(
+  DataStore store,
+  HistoryFilter filter, {
+  required HistoryWindow window,
+  int chunkSize = 500,
+}) async* {
+  HistoryCursor? after;
+  while (true) {
+    final slice = await store.historySlice(
+      filter,
+      window: window,
+      limit: chunkSize,
+      after: after,
+    );
+    if (slice.items.isNotEmpty) yield slice;
+    if (!slice.hasMore || slice.items.isEmpty) return;
+    final next = HistoryCursor.after(slice.items.last);
+    // A chunk that ends where the last one did would be asked for again and
+    // again: an export that never finishes, and a spinner that never stops.
+    // Fail instead, so the trader is told and can try again.
+    if (after != null && next.at == after.at && next.id == after.id) {
+      throw StateError(
+        'History export stopped advancing at ${next.at} (${next.id})',
+      );
+    }
+    after = next;
+  }
+}
+
+/// Local midnight of the day [at] falls on.
+DateTime localDay(DateTime at) => DateTime(at.year, at.month, at.day);
+
+/// What [range] covers at [now].
+///
+/// This week and This month take their start from [periodStart] — Reports'
+/// own function — and exclude it the way Reports does, so the two screens
+/// cannot disagree about where a period begins.
+HistoryWindow resolveHistoryRange(HistoryRange range, DateTime now) {
+  final today = startOfToday(now);
+  DateTime dayAfter(DateTime d) => DateTime(d.year, d.month, d.day + 1);
+  return switch (range) {
+    PresetRange(preset: HistoryPreset.today) => HistoryWindow(
+      start: today,
+      end: dayAfter(today),
+    ),
+    PresetRange(preset: HistoryPreset.yesterday) => HistoryWindow(
+      start: DateTime(today.year, today.month, today.day - 1),
+      end: today,
+    ),
+    PresetRange(preset: HistoryPreset.thisWeek) => HistoryWindow(
+      start: periodStart(ReportPeriod.week, now),
+      startInclusive: false,
+    ),
+    PresetRange(preset: HistoryPreset.thisMonth) => HistoryWindow(
+      start: periodStart(ReportPeriod.month, now),
+      startInclusive: false,
+    ),
+    PresetRange(preset: HistoryPreset.allTime) => const HistoryWindow(),
+    CustomRange(:final first, :final last) => HistoryWindow(
+      start: first,
+      end: dayAfter(last),
+    ),
+  };
+}
+
+/// History order: newest first, ties broken by id so a page boundary never
+/// shuffles rows between loads. Shared so both stores order identically.
+///
+/// A total order because ids are UUIDs, unique across sales and expenses
+/// alike. Exports walk History by this order a chunk at a time, so two rows
+/// sharing a time *and* an id would make the order ambiguous at a chunk
+/// boundary.
+int compareHistoryItems(HistoryItem a, HistoryItem b) {
+  final byTime = b.at.compareTo(a.at);
+  return byTime != 0 ? byTime : b.id.compareTo(a.id);
+}
+
+/// Whether a sale passes [method], bucketed the way [buildReport] buckets
+/// payments: a collected credit is cash.
+bool saleMatchesMethod(
+  PaymentMethod saleMethod,
+  PaymentMethod? method, {
+  required bool creditCollected,
+}) {
+  if (method == null) return true;
+  final bucket = saleMethod == PaymentMethod.credit && creditCollected
+      ? PaymentMethod.cash
+      : saleMethod;
+  return bucket == method;
+}
+
+/// History for an in-memory ledger: the web preview and tests.
+///
+/// DriftStore does the same in SQL. Kept as a separate implementation on
+/// purpose — the store parity tests run one scenario through both and
+/// require identical pages, which is how the SQL is checked.
+HistoryPage buildHistoryPage({
+  required List<Sale> sales,
+  required List<Expense> expenses,
+  required Set<String> paidCreditSaleIds,
+  required HistoryFilter filter,
+  required int limit,
+  Set<String> unsyncedIds = const {},
+  DateTime? now,
+  HistoryWindow? window,
+  HistoryCursor? after,
+}) {
+  window ??= resolveHistoryRange(filter.range, now ?? DateTime.now());
+  final matching = <HistoryItem>[
+    if (filter.includesSales)
+      for (final sale in sales)
+        if (window.contains(sale.soldAt) &&
+            saleMatchesMethod(
+              sale.method,
+              filter.method,
+              creditCollected: paidCreditSaleIds.contains(sale.id),
+            ))
+          HistorySale(
+            sale: sale,
+            creditCollected:
+                sale.method == PaymentMethod.credit &&
+                paidCreditSaleIds.contains(sale.id),
+            synced: !unsyncedIds.contains(sale.id),
+          ),
+    if (filter.includesExpenses)
+      for (final expense in expenses)
+        if (window.contains(expense.spentOn))
+          HistoryExpense(
+            expense: expense,
+            synced: !unsyncedIds.contains(expense.id),
+          ),
+  ]..sort(compareHistoryItems);
+
+  // Rows already read by an earlier chunk are skipped; their days' totals
+  // still come from every matching row.
+  final unread = after == null
+      ? matching
+      : matching.where((i) => _isAfter(after, i)).toList();
+  final items = unread.take(limit).toList();
+  final covered = {for (final item in items) localDay(item.at)};
+
+  // Totals over every matching row on a covered day, not just the loaded
+  // ones: a day split by the page boundary still shows its whole total.
+  final moneyIn = <DateTime, int>{};
+  final moneyOut = <DateTime, int>{};
+  final creditOwed = <DateTime, int>{};
+  for (final item in matching) {
+    final day = localDay(item.at);
+    if (!covered.contains(day)) continue;
+    switch (item) {
+      case HistorySale():
+        moneyIn[day] = (moneyIn[day] ?? 0) + item.amount;
+        if (item.sale.method == PaymentMethod.credit && !item.creditCollected) {
+          creditOwed[day] = (creditOwed[day] ?? 0) + item.amount;
+        }
+      case HistoryExpense():
+        moneyOut[day] = (moneyOut[day] ?? 0) + item.amount;
+    }
+  }
+
+  return HistoryPage(
+    items: items,
+    days: [
+      for (final day in covered.toList()..sort((a, b) => b.compareTo(a)))
+        HistoryDay(
+          day: day,
+          moneyIn: moneyIn[day] ?? 0,
+          moneyOut: moneyOut[day] ?? 0,
+          creditOwed: creditOwed[day] ?? 0,
+        ),
+    ],
+    hasMore: unread.length > items.length,
+    window: window,
+  );
+}
+
+/// Whether [item] comes after [cursor] in History's order.
+bool _isAfter(HistoryCursor cursor, HistoryItem item) {
+  final byTime = cursor.at.compareTo(item.at);
+  return byTime != 0 ? byTime > 0 : cursor.id.compareTo(item.id) > 0;
 }
 
 DateTime startOfToday(DateTime now) => DateTime(now.year, now.month, now.day);

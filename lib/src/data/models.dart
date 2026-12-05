@@ -12,6 +12,14 @@ enum ExpenseCategory { delivery, stock, rent, transport, other }
 enum CreditStatus { owed, paid }
 
 class Product {
+  /// The low-stock alert a newly added product starts with.
+  ///
+  /// Set explicitly when a product is created — locally and in what is
+  /// pushed — rather than by changing the column defaults (10, here, in
+  /// SQLite and on the server). Those still describe rows written before
+  /// this existed, and they are left exactly as stored.
+  static const defaultLowStockAlert = 3;
+
   const Product({
     required this.id,
     required this.name,
@@ -239,4 +247,245 @@ class TopProduct {
 
   /// Fraction of period sales revenue, 0..1.
   final double share;
+}
+
+/// Which rows the History screen shows.
+enum HistoryType { all, sales, expenses }
+
+/// The quick date choices on History.
+///
+/// This week and This month are Reports' own periods — the last 7 and 30
+/// days counted back from now, not calendar weeks — so History and Reports
+/// give the same figure for the same choice. Their oldest day is partial.
+enum HistoryPreset { today, yesterday, thisWeek, thisMonth, allTime }
+
+/// The dates History shows. Kept as a choice rather than fixed dates, so a
+/// rolling choice is worked out afresh each time the list loads, exactly as
+/// Reports works out its periods.
+sealed class HistoryRange {
+  const HistoryRange();
+
+  static const allTime = PresetRange(HistoryPreset.allTime);
+}
+
+final class PresetRange extends HistoryRange {
+  const PresetRange(this.preset);
+
+  final HistoryPreset preset;
+
+  @override
+  bool operator ==(Object other) =>
+      other is PresetRange && other.preset == preset;
+
+  @override
+  int get hashCode => preset.hashCode;
+
+  @override
+  String toString() => 'PresetRange(${preset.name})';
+}
+
+/// Whole days, [first] to [last] inclusive.
+final class CustomRange extends HistoryRange {
+  CustomRange(DateTime first, DateTime last)
+    : first = DateTime(first.year, first.month, first.day),
+      last = DateTime(last.year, last.month, last.day);
+
+  final DateTime first;
+  final DateTime last;
+
+  @override
+  bool operator ==(Object other) =>
+      other is CustomRange && other.first == first && other.last == last;
+
+  @override
+  int get hashCode => Object.hash(first, last);
+
+  @override
+  String toString() => 'CustomRange($first – $last)';
+}
+
+/// A resolved range: what is in it, as instants.
+class HistoryWindow {
+  const HistoryWindow({this.start, this.startInclusive = true, this.end});
+
+  /// Null: no lower bound.
+  final DateTime? start;
+
+  /// Day-aligned ranges include their first instant. Rolling ones (This
+  /// week, This month) exclude it, as Reports does.
+  final bool startInclusive;
+
+  /// Exclusive. Null: no upper bound.
+  final DateTime? end;
+
+  bool contains(DateTime at) {
+    final start = this.start;
+    final end = this.end;
+    if (start != null &&
+        (startInclusive ? at.isBefore(start) : !at.isAfter(start))) {
+      return false;
+    }
+    return end == null || at.isBefore(end);
+  }
+}
+
+class HistoryFilter {
+  const HistoryFilter({
+    this.type = HistoryType.all,
+    this.method,
+    this.range = HistoryRange.allTime,
+  });
+
+  final HistoryType type;
+
+  /// Sales only. Expenses carry no payment method, so choosing one hides
+  /// them.
+  ///
+  /// Matched the way Reports buckets payments: a credit that has been
+  /// collected counts as cash, and only uncollected credit counts as credit.
+  /// Filtering any other way would give History a Cash total that disagrees
+  /// with the Cash line on Reports for the same sales.
+  final PaymentMethod? method;
+
+  final HistoryRange range;
+
+  bool get includesSales => type != HistoryType.expenses;
+  bool get includesExpenses => type != HistoryType.sales && method == null;
+
+  HistoryFilter copyWith({
+    HistoryType? type,
+    PaymentMethod? Function()? method,
+    HistoryRange? range,
+  }) => HistoryFilter(
+    type: type ?? this.type,
+    method: method != null ? method() : this.method,
+    range: range ?? this.range,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is HistoryFilter &&
+      other.type == type &&
+      other.method == method &&
+      other.range == range;
+
+  @override
+  int get hashCode => Object.hash(type, method, range);
+
+  @override
+  String toString() => 'HistoryFilter($type, $method, $range)';
+}
+
+/// One row of History: a sale or an expense.
+sealed class HistoryItem {
+  const HistoryItem({required this.synced});
+
+  String get id;
+  DateTime get at;
+
+  /// Always positive; whether it is money in or out is the subtype.
+  int get amount;
+
+  /// False until this row — and for a credit sale, its credit — has reached
+  /// the server.
+  final bool synced;
+}
+
+final class HistorySale extends HistoryItem {
+  const HistorySale({
+    required this.sale,
+    required this.creditCollected,
+    required super.synced,
+  });
+
+  final Sale sale;
+
+  /// For a credit sale, whether the credit has been collected. Always false
+  /// for any other payment method.
+  final bool creditCollected;
+
+  @override
+  String get id => sale.id;
+
+  @override
+  DateTime get at => sale.soldAt;
+
+  @override
+  int get amount => sale.total;
+}
+
+final class HistoryExpense extends HistoryItem {
+  const HistoryExpense({required this.expense, required super.synced});
+
+  final Expense expense;
+
+  @override
+  String get id => expense.id;
+
+  @override
+  DateTime get at => expense.spentOn;
+
+  @override
+  int get amount => expense.amount;
+}
+
+/// A day header on History.
+class HistoryDay {
+  const HistoryDay({
+    required this.day,
+    required this.moneyIn,
+    required this.moneyOut,
+    required this.creditOwed,
+  });
+
+  /// Local midnight.
+  final DateTime day;
+
+  /// Sales for the whole day under the current filter — including rows not
+  /// loaded yet, so a day split across two pages still shows its full total.
+  final int moneyIn;
+
+  /// Expenses for the whole day under the current filter.
+  final int moneyOut;
+
+  /// The part of [moneyIn] sold on credit and not yet collected, so a sales
+  /// total is never read as cash in hand. Counted the way Reports counts its
+  /// Credit line: a credit sale whose credit row has not arrived yet is
+  /// still owed.
+  final int creditOwed;
+}
+
+/// A position in History's order: everything after it is older, or the
+/// same instant with a lower id. How an export walks a long range a chunk
+/// at a time.
+class HistoryCursor {
+  const HistoryCursor(this.at, this.id);
+
+  HistoryCursor.after(HistoryItem item) : at = item.at, id = item.id;
+
+  final DateTime at;
+  final String id;
+}
+
+/// The first slice of History, newest first.
+class HistoryPage {
+  const HistoryPage({
+    required this.items,
+    required this.days,
+    required this.hasMore,
+    this.window = const HistoryWindow(),
+  });
+
+  /// The dates this page was worked out for. An export reuses it, so a
+  /// rolling range exports exactly the rows on screen rather than a window
+  /// that has moved on since.
+  final HistoryWindow window;
+
+  final List<HistoryItem> items;
+
+  /// One per day that has at least one item in [items], newest first.
+  final List<HistoryDay> days;
+
+  /// Whether rows exist beyond [items].
+  final bool hasMore;
 }

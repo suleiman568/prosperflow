@@ -114,6 +114,7 @@ class MemoryStore implements DataStore {
         stock: stock,
         buyPrice: buyPrice,
         sellPrice: sellPrice,
+        lowStockThreshold: Product.defaultLowStockAlert,
       ),
     );
     _notify();
@@ -147,6 +148,29 @@ class MemoryStore implements DataStore {
   Future<void> deleteProduct(String id) async {
     _deletedIds.add(id);
     _notify();
+  }
+
+  @override
+  Future<int> addStock(String productId, int quantity) async {
+    if (quantity < 1) {
+      throw ArgumentError.value(quantity, 'quantity', 'must be 1 or more');
+    }
+    final index = _products.indexWhere((p) => p.id == productId);
+    if (index == -1 || _deletedIds.contains(productId)) {
+      throw StateError('No product $productId to add stock to');
+    }
+    final p = _products[index];
+    _products[index] = Product(
+      id: p.id,
+      name: p.name,
+      unit: p.unit,
+      stock: p.stock + quantity,
+      buyPrice: p.buyPrice,
+      sellPrice: p.sellPrice,
+      lowStockThreshold: p.lowStockThreshold,
+    );
+    _notify();
+    return _products[index].stock;
   }
 
   SalesStats _statsSince(DateTime since) {
@@ -309,6 +333,44 @@ class MemoryStore implements DataStore {
         },
         now: DateTime.now(),
       );
+
+  @override
+  Stream<HistoryPage> watchHistory(
+    HistoryFilter filter, {
+    required int limit,
+  }) => _watch(
+    () => buildHistoryPage(
+      sales: _salesWithCurrentNames,
+      expenses: List.of(_expenses),
+      paidCreditSaleIds: {
+        for (final c in _credits)
+          if (c.status == CreditStatus.paid) c.saleId,
+      },
+      filter: filter,
+      limit: limit,
+      // Nothing here syncs: the web preview reports itself backed up, and
+      // its rows say the same.
+    ),
+  );
+
+  @override
+  Future<HistoryPage> historySlice(
+    HistoryFilter filter, {
+    required HistoryWindow window,
+    required int limit,
+    HistoryCursor? after,
+  }) async => buildHistoryPage(
+    sales: _salesWithCurrentNames,
+    expenses: List.of(_expenses),
+    paidCreditSaleIds: {
+      for (final c in _credits)
+        if (c.status == CreditStatus.paid) c.saleId,
+    },
+    filter: filter,
+    limit: limit,
+    window: window,
+    after: after,
+  );
 
   @override
   Stream<ReportData> watchReport(ReportPeriod period) => _watch(() {
