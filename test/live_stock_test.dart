@@ -87,8 +87,7 @@ void main() {
       var now = await live.until((p) => p.single.stock == 3);
       expect(now.single.isLow, isTrue, reason: '3 is at the alert of 3');
 
-      // A restock. The app has no restock screen: added stock only ever
-      // arrives by sync, so it lands here the way it would on a phone.
+      // A restock made on another device arrives by sync.
       await engine.syncNow(); // push what's queued first
       server.put('stock_adjustment', {
         'id': 'restock-1',
@@ -113,6 +112,22 @@ void main() {
       now = await live.until((p) => p.single.lowStockThreshold == 15);
       expect(now.single.stock, 13);
       expect(now.single.isLow, isTrue);
+
+      // Stock added on this phone, from the Add stock sheet, clears it…
+      final total = await store.addStock(id, 12);
+      expect(total, 25);
+      now = await live.until((p) => p.single.stock == 25);
+      expect(now.single.isLow, isFalse);
+
+      // …and the next sale counts down from the new total.
+      await store.recordSale(
+        productId: id,
+        qty: 11,
+        method: PaymentMethod.cash,
+        fulfilment: Fulfilment.walkIn,
+      );
+      now = await live.until((p) => p.single.stock == 14);
+      expect(now.single.isLow, isTrue, reason: '14 is under the alert of 15');
     });
   }
 }

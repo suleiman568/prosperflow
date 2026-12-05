@@ -160,12 +160,14 @@ void main() {
       await tester.pump();
       await openEdit(tester);
 
-      expect(find.text('CURRENT STOCK'), findsOneWidget);
       expect(
         tester.widget<Text>(find.byKey(const Key('edit-current-stock'))).data,
-        '42 bottles',
+        'Current stock: 42 bottles',
       );
-      expect(find.text('Goes down as you record sales.'), findsOneWidget);
+      expect(
+        find.text('Sales take it down. Use Add stock to put more in.'),
+        findsOneWidget,
+      );
       // Name, unit, buy, sell, alert — nothing to type a stock into.
       expect(sheetFields(), findsNWidgets(5));
       for (final field in sheetFields().evaluate()) {
@@ -186,7 +188,7 @@ void main() {
       await openEdit(tester);
 
       expect(find.text('LOW-STOCK ALERT AT'), findsNothing);
-      expect(find.text('ALERT ME WHEN STOCK FALLS TO'), findsOneWidget);
+      expect(find.text('Alert me when stock falls to'), findsOneWidget);
       expect(
         find.text(
           'Marked LOW on Products and Home once stock is at or below '
