@@ -150,6 +150,29 @@ class MemoryStore implements DataStore {
     _notify();
   }
 
+  @override
+  Future<int> addStock(String productId, int quantity) async {
+    if (quantity < 1) {
+      throw ArgumentError.value(quantity, 'quantity', 'must be 1 or more');
+    }
+    final index = _products.indexWhere((p) => p.id == productId);
+    if (index == -1 || _deletedIds.contains(productId)) {
+      throw StateError('No product $productId to add stock to');
+    }
+    final p = _products[index];
+    _products[index] = Product(
+      id: p.id,
+      name: p.name,
+      unit: p.unit,
+      stock: p.stock + quantity,
+      buyPrice: p.buyPrice,
+      sellPrice: p.sellPrice,
+      lowStockThreshold: p.lowStockThreshold,
+    );
+    _notify();
+    return _products[index].stock;
+  }
+
   SalesStats _statsSince(DateTime since) {
     var total = 0;
     var count = 0;
