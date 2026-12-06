@@ -10,5 +10,17 @@
         ]
       }
     ]
+  },
+  "extraKnownMarketplaces": {
+    "graphify": {
+      "source": {
+        "source": "github",
+        "repo": "Graphify-Labs/graphify",
+        "ref": "v0.9.127"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "graphify@graphify": true
   }
 }
