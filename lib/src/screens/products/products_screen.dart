@@ -5,6 +5,7 @@ import '../../data/models.dart';
 import '../../theme/tokens.dart';
 import '../../utils/haptics.dart';
 import '../../utils/naira.dart';
+import '../../utils/units.dart';
 import '../../widgets/app_card.dart';
 import '../../widgets/discard_dialog.dart';
 import '../../widgets/app_tab_bar.dart';
@@ -77,6 +78,33 @@ class _ProductsScreenState extends State<ProductsScreen> {
     if (!mounted) return;
     AppHaptics.warning();
     showAppToast(context, '✅ ${product.name} deleted');
+  }
+
+  void _openAddStock(Product product) {
+    final store = AppScope.of(context);
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      // enableDrag off so a drag-dismiss can't bypass the DiscardGuard.
+      enableDrag: false,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (sheetContext) => _AddStockSheet(
+        product: product,
+        onSave: (quantity) async {
+          final total = await store.addStock(product.id, quantity);
+          if (!mounted) return;
+          AppHaptics.success();
+          showAppToast(
+            context,
+            '✅ Added $quantity ${unitFor(quantity, product.unit)}. '
+            'Stock is now $total.',
+          );
+        },
+      ),
+    );
   }
 
   void _openEditProduct(Product product) {
@@ -167,6 +195,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
                                 'It will be removed from your products. '
                                 'Past sales are not affected.',
                             onDelete: () => _deleteProduct(products[index]),
+                            onAddStock: () => _openAddStock(products[index]),
                             onEdit: () => _openEditProduct(products[index]),
                           ),
                         ),
@@ -522,8 +551,9 @@ typedef _SaveProduct =
       int lowStockThreshold,
     );
 
-/// Edit sheet for an existing product. Stock is deliberately absent — it
-/// changes through sales; prices/name/unit/threshold change here. Edits
+/// Edit sheet for an existing product. Stock is shown but not editable — it
+/// changes through sales and Add stock; prices/name/unit/threshold change
+/// here. Edits
 /// never touch past sales (their price/cost snapshots are frozen).
 class _EditProductSheet extends StatefulWidget {
   const _EditProductSheet({required this.product, required this.onSave});
@@ -611,6 +641,7 @@ class _EditProductSheetState extends State<_EditProductSheet> {
   Widget build(BuildContext context) {
     return DiscardGuard(
       isDirty: () => _isDirty,
+      busy: () => _saving,
       child: Padding(
         padding: EdgeInsets.only(
           left: 20,
@@ -681,12 +712,31 @@ class _EditProductSheetState extends State<_EditProductSheet> {
               ),
               ?_marginWarning(_buyPrice.text, _sellPrice.text),
               const SizedBox(height: AppShape.cardGap),
-              _label('LOW-STOCK ALERT AT'),
+              // Shown, not editable: stock moves through sales and Add stock,
+              // both events, never by typing a new total here.
+              Text(
+                'Current stock: ${widget.product.stock} ${widget.product.unit}',
+                key: const Key('edit-current-stock'),
+                style: AppText.cardTitle,
+              ),
+              const SizedBox(height: 2),
+              Text(
+                'Sales take it down. Use Add stock to put more in.',
+                style: AppText.caption,
+              ),
+              const SizedBox(height: AppShape.cardGap),
+              _label('Alert me when stock falls to'),
               FilledInput(
-                hint: '10',
+                hint: '${Product.defaultLowStockAlert}',
                 controller: _threshold,
                 digitsOnly: true,
                 textInputAction: TextInputAction.done,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Marked LOW on Products and Home once stock is at or below '
+                'this number.',
+                style: AppText.caption,
               ),
               const SizedBox(height: 22),
               PrimaryButton(
@@ -694,6 +744,103 @@ class _EditProductSheetState extends State<_EditProductSheet> {
                 busy: _saving,
                 onPressed: _submit,
               ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// "Add stock" sheet: one whole number, 1 or more, added to the product's
+/// stock as a restock. The new total comes back from the store, so the
+/// confirmation states what was actually saved.
+class _AddStockSheet extends StatefulWidget {
+  const _AddStockSheet({required this.product, required this.onSave});
+
+  final Product product;
+  final Future<void> Function(int quantity) onSave;
+
+  @override
+  State<_AddStockSheet> createState() => _AddStockSheetState();
+}
+
+class _AddStockSheetState extends State<_AddStockSheet> {
+  final _quantity = TextEditingController();
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _quantity.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    // A second tap while the first save is in flight would add the stock
+    // twice, so it is ignored rather than queued.
+    if (_saving) return;
+    final quantity = int.tryParse(_quantity.text.trim());
+    if (quantity == null || quantity < 1) {
+      showAppToast(context, "⚠ Enter how many you're adding — 1 or more");
+      return;
+    }
+    setState(() => _saving = true);
+    final navigator = Navigator.of(context);
+    try {
+      await widget.onSave(quantity);
+    } catch (_) {
+      // Keep the sheet open with the number still typed, and free the button.
+      if (mounted) {
+        setState(() => _saving = false);
+        showAppToast(context, '⚠ Could not add stock — please try again');
+      }
+      return;
+    }
+    navigator.pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final product = widget.product;
+    return DiscardGuard(
+      isDirty: () => _quantity.text.trim().isNotEmpty,
+      busy: () => _saving,
+      child: Padding(
+        padding: EdgeInsets.only(
+          left: 20,
+          right: 20,
+          top: 18,
+          bottom: MediaQuery.of(context).viewInsets.bottom + 20,
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Add stock', style: AppText.screenTitle),
+              const SizedBox(height: AppShape.gapLg),
+              Text(product.name, style: AppText.cardTitle),
+              const SizedBox(height: 2),
+              Text(
+                'Current stock: ${product.stock} ${product.unit}',
+                style: AppText.cardMeta,
+              ),
+              const SizedBox(height: AppShape.cardGap),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text(
+                  'How many are you adding?',
+                  style: AppText.fieldLabel,
+                ),
+              ),
+              FilledInput(
+                hint: '12',
+                controller: _quantity,
+                digitsOnly: true,
+                textInputAction: TextInputAction.done,
+              ),
+              const SizedBox(height: 22),
+              PrimaryButton(label: 'Save', busy: _saving, onPressed: _submit),
             ],
           ),
         ),

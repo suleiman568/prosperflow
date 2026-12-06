@@ -53,7 +53,11 @@ class Products extends Table {
   Set<Column> get primaryKey => {id};
 }
 
+// v7: History reads sales newest-first a page at a time and totals them by
+// day. Without this every page is a full table scan, which a low-end tablet
+// with a few years of trading feels on every scroll.
 @DataClassName('SaleRow')
+@TableIndex(name: 'sales_sold_at', columns: {#soldAt})
 class Sales extends Table {
   TextColumn get id => text()();
   TextColumn get productId => text()();
@@ -81,7 +85,9 @@ class Sales extends Table {
   Set<Column> get primaryKey => {id};
 }
 
+// v7: the same, for the expenses History interleaves with sales.
 @DataClassName('ExpenseRow')
+@TableIndex(name: 'expenses_spent_on', columns: {#spentOn})
 class Expenses extends Table {
   TextColumn get id => text()();
   TextColumn get description => text()();
@@ -171,7 +177,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 7;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -242,6 +248,14 @@ class AppDatabase extends _$AppDatabase {
             ),
           );
         }
+      }
+      if (from < 7) {
+        // v7: date indexes for History. Fresh installs get them from
+        // createAll; an upgrade has to add them, or the device that has been
+        // trading longest — the one with the most rows — is the one left
+        // scanning every table on every page.
+        await m.createIndex(salesSoldAt);
+        await m.createIndex(expensesSpentOn);
       }
     },
   );

@@ -235,6 +235,7 @@ class DriftStore implements DataStore {
               stock: 0,
               buyPrice: buyPrice,
               sellPrice: sellPrice,
+              lowStockThreshold: const Value(Product.defaultLowStockAlert),
               updatedAt: now,
             ),
           );
@@ -267,6 +268,9 @@ class DriftStore implements DataStore {
         'unit': unit,
         'buy_price': buyPrice,
         'sell_price': sellPrice,
+        // Sent, not left to the server's column default (10): the pull that
+        // follows the push would otherwise bring 10 back over the 3 set here.
+        'low_stock_threshold': Product.defaultLowStockAlert,
         'updated_at': now.toIso8601String(),
       });
       await recomputeStock(id);
@@ -323,6 +327,50 @@ class DriftStore implements DataStore {
         'deleted': true,
         'updated_at': now.toIso8601String(),
       });
+    });
+  }
+
+  @override
+  Future<int> addStock(String productId, int quantity) async {
+    if (quantity < 1) {
+      throw ArgumentError.value(quantity, 'quantity', 'must be 1 or more');
+    }
+    return db.transaction(() async {
+      final product =
+          await (db.select(
+                db.products,
+              )..where((p) => p.id.equals(productId) & p.deleted.equals(false)))
+              .getSingleOrNull();
+      if (product == null) {
+        throw StateError('No product $productId to add stock to');
+      }
+      final id = _uuid.v4();
+      final now = DateTime.now();
+      // Stored exactly as a product's opening stock is — an event — and
+      // pushed as one. The total it leaves behind stays on this device.
+      await db
+          .into(db.stockAdjustments)
+          .insert(
+            StockAdjustmentsCompanion.insert(
+              id: id,
+              productId: productId,
+              delta: quantity,
+              reason: 'restock',
+              createdAt: now,
+            ),
+          );
+      await _appendOutbox('stock_adjustment', id, 'create', {
+        'id': id,
+        'product_id': productId,
+        'delta': quantity,
+        'reason': 'restock',
+        'created_at': now.toIso8601String(),
+      });
+      await recomputeStock(productId);
+      final after = await (db.select(
+        db.products,
+      )..where((p) => p.id.equals(productId))).getSingle();
+      return after.stock;
     });
   }
 
@@ -579,6 +627,292 @@ class DriftStore implements DataStore {
       paidCreditSaleIds: {for (final c in paidRows) c.saleId},
       now: now,
     );
+  }
+
+  // --------------------------------------------------------------- history
+
+  @override
+  Stream<HistoryPage> watchHistory(HistoryFilter filter, {required int limit}) {
+    final tick = db.customSelect(
+      'SELECT 1',
+      readsFrom: {db.sales, db.expenses, db.credits, db.products},
+    );
+    return tick.watch().asyncMap((_) => _computeHistory(filter, limit));
+  }
+
+  @override
+  Future<HistoryPage> historySlice(
+    HistoryFilter filter, {
+    required HistoryWindow window,
+    required int limit,
+    HistoryCursor? after,
+  }) => _computeHistory(filter, limit, window: window, after: after);
+
+  /// Rows after [cursor] in History's order, as a condition on [at]/[id]:
+  /// older, or the same second with a lower id — matching
+  /// [compareHistoryItems], so chunks neither skip nor repeat a row.
+  static (String, List<Variable<Object>>) _historyAfter(
+    String at,
+    String id,
+    HistoryCursor? cursor,
+  ) {
+    if (cursor == null) return ('1', const []);
+    return (
+      '($at < ? OR ($at = ? AND $id < ?))',
+      [
+        Variable<DateTime>(cursor.at),
+        Variable<DateTime>(cursor.at),
+        Variable<String>(cursor.id),
+      ],
+    );
+  }
+
+  /// The sales condition shared by every History query, so the rows listed
+  /// and the day totals above them can never filter differently. Expects
+  /// `sales s` and a left-joined `credits c` in scope.
+  ///
+  /// Payment methods bucket the way Reports does: a collected credit is cash.
+  /// A credit sale with no credit row yet — possible mid-restore, since sales
+  /// are pulled before credits — counts as uncollected, which is also how
+  /// Reports treats it.
+  static (String, List<Variable<Object>>) _historySaleFilter(
+    PaymentMethod? method,
+  ) {
+    final credit = Variable<String>(PaymentMethod.credit.name);
+    final paid = Variable<String>(CreditStatus.paid.name);
+    return switch (method) {
+      null => ('1', const []),
+      PaymentMethod.cash => (
+        '(s.method = ? OR (s.method = ? AND c.status = ?))',
+        [Variable<String>(PaymentMethod.cash.name), credit, paid],
+      ),
+      PaymentMethod.credit => (
+        '(s.method = ? AND COALESCE(c.status, ?) <> ?)',
+        [credit, Variable<String>(CreditStatus.owed.name), paid],
+      ),
+      final other => ('s.method = ?', [Variable<String>(other.name)]),
+    };
+  }
+
+  /// [window] as a condition on [column], with its bound values.
+  ///
+  /// Bounds are bound as DateTime variables, exactly as Reports binds its
+  /// period start, so a rolling start truncates to the same second on both.
+  static (String, List<Variable<Object>>) _historyRangeCondition(
+    String column,
+    HistoryWindow window,
+  ) {
+    final start = window.start;
+    final end = window.end;
+    return (
+      [
+        if (start != null) '$column ${window.startInclusive ? '>=' : '>'} ?',
+        if (end != null) '$column < ?',
+        '1',
+      ].join(' AND '),
+      [
+        if (start != null) Variable<DateTime>(start),
+        if (end != null) Variable<DateTime>(end),
+      ],
+    );
+  }
+
+  Future<HistoryPage> _computeHistory(
+    HistoryFilter filter,
+    int limit, {
+    HistoryWindow? window,
+    HistoryCursor? after,
+  }) async {
+    // Worked out per load, so This week keeps meaning the last seven days
+    // however long the screen stays open — as Reports does. An export
+    // passes its window in, so all of its chunks share one.
+    window ??= resolveHistoryRange(filter.range, DateTime.now());
+    final (methodWhere, methodVars) = _historySaleFilter(filter.method);
+    final (saleRange, saleRangeVars) = _historyRangeCondition(
+      's.sold_at',
+      window,
+    );
+    // One condition per side, used by the rows and by every total, so what
+    // is listed and what is added up can never disagree.
+    final saleWhere = '$methodWhere AND $saleRange';
+    final saleVars = [...methodVars, ...saleRangeVars];
+    final (expenseWhere, expenseVars) = _historyRangeCondition(
+      'e.spent_on',
+      window,
+    );
+    final (saleAfter, saleAfterVars) = _historyAfter(
+      's.sold_at',
+      's.id',
+      after,
+    );
+    final (expenseAfter, expenseAfterVars) = _historyAfter(
+      'e.spent_on',
+      'e.id',
+      after,
+    );
+    final items = <HistoryItem>[];
+
+    // Each side reads at most limit + 1 rows, newest first, straight off its
+    // date index; the merge below keeps the newest [limit] of the two. The
+    // extra row is how [HistoryPage.hasMore] is known without a count.
+    if (filter.includesSales) {
+      final rows = await db
+          .customSelect(
+            'SELECT s.*, p.name AS product_name, '
+            'c.status AS credit_status, c.synced AS credit_synced '
+            'FROM sales s '
+            'LEFT JOIN products p ON p.id = s.product_id '
+            'LEFT JOIN credits c ON c.sale_id = s.id '
+            'WHERE $saleWhere AND $saleAfter '
+            'ORDER BY s.sold_at DESC, s.id DESC '
+            'LIMIT ?',
+            variables: [
+              ...saleVars,
+              ...saleAfterVars,
+              Variable<int>(limit + 1),
+            ],
+          )
+          .get();
+      for (final row in rows) {
+        final sale = db.sales.map(row.data);
+        // Unfiltered join, like every other sales read: a sale of a
+        // soft-deleted product keeps its name.
+        final name = row.read<String?>('product_name');
+        final creditSynced = row.read<int?>('credit_synced');
+        items.add(
+          HistorySale(
+            sale: _sale(sale, {sale.productId: ?name}),
+            creditCollected:
+                sale.method == PaymentMethod.credit &&
+                row.read<String?>('credit_status') == CreditStatus.paid.name,
+            // A collected credit is a change to the credit row, not the sale:
+            // until that reaches the server too, the row is not fully synced.
+            synced: sale.synced && (creditSynced == null || creditSynced != 0),
+          ),
+        );
+      }
+    }
+
+    if (filter.includesExpenses) {
+      final rows = await db
+          .customSelect(
+            'SELECT e.* FROM expenses e '
+            'WHERE e.deleted = 0 AND $expenseWhere AND $expenseAfter '
+            'ORDER BY e.spent_on DESC, e.id DESC '
+            'LIMIT ?',
+            variables: [
+              ...expenseVars,
+              ...expenseAfterVars,
+              Variable<int>(limit + 1),
+            ],
+          )
+          .get();
+      for (final row in rows) {
+        final expense = db.expenses.map(row.data);
+        items.add(
+          HistoryExpense(expense: _expense(expense), synced: expense.synced),
+        );
+      }
+    }
+
+    items.sort(compareHistoryItems);
+    final page = items.take(limit).toList();
+
+    return HistoryPage(
+      items: page,
+      days: await _historyDayTotals(
+        {for (final item in page) localDay(item.at)},
+        filter,
+        (saleWhere, saleVars),
+        (expenseWhere, expenseVars),
+      ),
+      hasMore: items.length > limit,
+      window: window,
+    );
+  }
+
+  /// Per-day totals for [covered], newest first, summed in SQL.
+  ///
+  /// Each covers the day as far as the filter reaches: the whole day, or
+  /// for the first day of a rolling range only the part inside it.
+  ///
+  /// Day boundaries are computed here and passed in rather than left to
+  /// SQLite's `localtime`. Both would normally agree, but the totals must
+  /// reconcile with Reports, whose "today" is Dart's — so Dart decides where
+  /// every day starts, and the database only adds up what falls inside.
+  Future<List<HistoryDay>> _historyDayTotals(
+    Set<DateTime> covered,
+    HistoryFilter filter,
+    (String, List<Variable<Object>>) sales,
+    (String, List<Variable<Object>>) expenses,
+  ) async {
+    final (saleWhere, saleVars) = sales;
+    final (expenseWhere, expenseVars) = expenses;
+    final days = covered.toList()..sort((a, b) => b.compareTo(a));
+    final moneyIn = filter.includesSales
+        ? '(SELECT COALESCE(SUM(s.total), 0) FROM sales s '
+              'LEFT JOIN credits c ON c.sale_id = s.id '
+              'WHERE s.sold_at >= days.day_start '
+              'AND s.sold_at < days.day_end AND $saleWhere)'
+        : '0';
+    // The same sales as money_in, narrowed to credit still owed — the same
+    // rule as the Credit owed filter and Reports' Credit line.
+    final creditOwed = filter.includesSales
+        ? '(SELECT COALESCE(SUM(s.total), 0) FROM sales s '
+              'LEFT JOIN credits c ON c.sale_id = s.id '
+              'WHERE s.sold_at >= days.day_start '
+              'AND s.sold_at < days.day_end AND $saleWhere '
+              'AND s.method = ? AND COALESCE(c.status, ?) <> ?)'
+        : '0';
+    final moneyOut = filter.includesExpenses
+        ? '(SELECT COALESCE(SUM(e.amount), 0) FROM expenses e '
+              'WHERE e.deleted = 0 AND e.spent_on >= days.day_start '
+              'AND e.spent_on < days.day_end AND $expenseWhere)'
+        : '0';
+
+    final totals = <HistoryDay>[];
+    // Chunked so a long scroll can't exceed SQLite's bound-parameter limit.
+    const chunkSize = 100;
+    for (var start = 0; start < days.length; start += chunkSize) {
+      final chunk = days.skip(start).take(chunkSize).toList();
+      final rows = await db
+          .customSelect(
+            'WITH days(i, day_start, day_end) AS '
+            '(VALUES ${List.filled(chunk.length, '(?, ?, ?)').join(', ')}) '
+            'SELECT i, $moneyIn AS money_in, $moneyOut AS money_out, '
+            '$creditOwed AS credit_owed '
+            'FROM days ORDER BY i',
+            variables: [
+              for (final (i, day) in chunk.indexed) ...[
+                Variable<int>(i),
+                Variable<DateTime>(day),
+                Variable<DateTime>(DateTime(day.year, day.month, day.day + 1)),
+              ],
+              // In the order their placeholders appear: money_in's filter,
+              // money_out's, then credit_owed's filter and its credit test.
+              if (filter.includesSales) ...saleVars,
+              if (filter.includesExpenses) ...expenseVars,
+              if (filter.includesSales) ...[
+                ...saleVars,
+                Variable<String>(PaymentMethod.credit.name),
+                Variable<String>(CreditStatus.owed.name),
+                Variable<String>(CreditStatus.paid.name),
+              ],
+            ],
+          )
+          .get();
+      for (final row in rows) {
+        totals.add(
+          HistoryDay(
+            day: chunk[row.read<int>('i')],
+            moneyIn: row.read<int>('money_in'),
+            moneyOut: row.read<int>('money_out'),
+            creditOwed: row.read<int>('credit_owed'),
+          ),
+        );
+      }
+    }
+    return totals;
   }
 
   @override
