@@ -33,7 +33,7 @@ void main() {
   });
 
   group('server-wide: the schema does not match the app', () {
-    for (final code in ['42703', 'PGRST204']) {
+    for (final code in ['42703', 'PGRST204', '42P01', 'PGRST205']) {
       test('$code is server-wide, never permanent', () {
         final c = pg(code);
         expect(c.kind, SyncErrorKind.serverWide);

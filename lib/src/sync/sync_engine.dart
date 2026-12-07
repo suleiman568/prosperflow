@@ -379,11 +379,19 @@ class DriftSyncEngine implements SyncEngine {
       pushedSales = push.pushedSales;
       _reportPush(push);
 
+      // A dropped connection stops the push, and the pull would only fail the
+      // same way and report it a second time. Leave both to the retry.
+      if (push.stop != null) {
+        _scheduleRetry();
+        return SyncResult(pushedSales: pushedSales, failed: true);
+      }
+
       // Pull after pushing, never before: local work is the trader's most
       // recent intent, and pushing it first means the rows coming back already
-      // reflect it instead of contradicting it. Pulled whatever the push did:
-      // a refused row is no reason for this phone to stop hearing from the
-      // others, and rows still unsynced here are never overwritten by a pull.
+      // reflect it instead of contradicting it. Pulled whatever else the push
+      // did: a refused row is no reason for this phone to stop hearing from
+      // the others, and rows still unsynced here are never overwritten by a
+      // pull.
       final pulledRows = await _pull(trader);
 
       if (push.leftToRetry) {

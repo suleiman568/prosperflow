@@ -53,6 +53,17 @@ class _ScriptedBackend implements SyncBackend {
   }
 }
 
+class _FailingPullBackend extends _ScriptedBackend {
+  _FailingPullBackend() : super((e, p) => null);
+
+  @override
+  Future<PullPage> fetchSince(
+    String entity,
+    PullCursor? cursor, {
+    int limit = 200,
+  }) async => throw http.ClientException('connection reset');
+}
+
 class _Reporter implements ErrorReporter {
   final issues = <(String, Map<String, String>)>[];
 
@@ -233,7 +244,7 @@ void main() {
   });
 
   group('a server-wide failure', () {
-    for (final code in ['42703', 'PGRST204']) {
+    for (final code in ['42703', 'PGRST204', '42P01', 'PGRST205']) {
       test('$code sets nothing aside, even on a single row', () async {
         final only = await sell();
         final backend = _ScriptedBackend((e, p) => pg(code));
@@ -390,8 +401,8 @@ void main() {
   });
 
   group('a temporary error', () {
-    test('stops the push without setting anything aside; the pull still '
-        'runs', () async {
+    test('stops the push without setting anything aside, skips the pull, '
+        'and is reported once', () async {
       await sell();
       await sell();
       final backend = _ScriptedBackend(
@@ -406,7 +417,18 @@ void main() {
         (await outbox()).map((r) => (r.status, r.attempts)),
         everyElement((OutboxStatus.pending, 0)),
       );
-      expect(backend.pulls, 1);
+      expect(backend.pulls, 0, reason: 'the pull would only fail the same way');
+      expect(reporter.issues.map((i) => i.$1), ['sync_failed']);
+    });
+
+    test('a network failure while pulling is still reported, once', () async {
+      // Nothing to push: the push cannot have stopped, so the pull runs and
+      // its own failure is the one report.
+      final backend = _FailingPullBackend();
+
+      final result = await start(backend).syncNow();
+
+      expect(result.failed, isTrue);
       expect(reporter.issues.map((i) => i.$1), ['sync_failed']);
     });
   });

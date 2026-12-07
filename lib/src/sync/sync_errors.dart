@@ -46,9 +46,10 @@ class SyncErrorClass {
 
 /// Codes that mean the server's schema does not match the app: a column the
 /// app sends does not exist (Postgres `42703`, or PostgREST's schema cache not
-/// knowing it, `PGRST204`). Every row of that table would fail the same way,
-/// so these are server-wide even when only one row has hit them so far.
-const serverWideCodes = {'42703', 'PGRST204'};
+/// knowing it, `PGRST204`), or a table does not (`42P01`, `PGRST205`). Every
+/// row of that table would fail the same way, so these are server-wide even
+/// when only one row has hit them so far.
+const serverWideCodes = {'42703', 'PGRST204', '42P01', 'PGRST205'};
 
 /// PostgREST codes for a missing or expired login. The client refreshes the
 /// session on its own, so the next attempt normally goes through.
