@@ -8,6 +8,7 @@ import '../utils/streams.dart';
 import '../data/drift_store.dart';
 import '../telemetry/error_reporter.dart';
 import 'sync_backend.dart';
+import 'sync_errors.dart';
 import 'pull_ingest.dart';
 
 /// What the sync UI needs to render the design's offline states (§6):
@@ -20,6 +21,8 @@ class SyncState {
     this.lastSyncAt,
     this.restoring = false,
     this.restoredRows = 0,
+    this.stuckSales = 0,
+    this.stuckTotal = 0,
   });
 
   final bool online;
@@ -27,8 +30,16 @@ class SyncState {
   /// Sales waiting to sync — the number the trader sees ("🕓 3 sales…").
   final int pendingSales;
 
-  /// All queued mutations (sales, stock updates, expenses, credits).
+  /// All queued mutations (sales, stock updates, expenses, credits) still
+  /// waiting their turn. Excludes what has been set aside as stuck.
   final int pendingTotal;
+
+  /// Sales the server refused, or that wait on something it refused. They are
+  /// safe on this phone but will not sync until the trader retries them.
+  final int stuckSales;
+
+  /// Every set-aside mutation: stuck rows and the rows blocked behind them.
+  final int stuckTotal;
 
   final DateTime? lastSyncAt;
 
@@ -51,6 +62,8 @@ class SyncState {
   final int restoredRows;
 
   bool get hasPending => pendingTotal > 0;
+
+  bool get hasStuck => stuckTotal > 0;
 }
 
 class SyncResult {
@@ -58,6 +71,7 @@ class SyncResult {
     required this.pushedSales,
     this.pulledRows = 0,
     this.failed = false,
+    this.setAside = 0,
   });
 
   final int pushedSales;
@@ -66,7 +80,13 @@ class SyncResult {
   /// device that has been away, zero on a routine sync.
   final int pulledRows;
 
+  /// Something is left to retry: the push stopped early, or the pull failed.
+  /// Rows set aside as stuck do not count — retrying on a timer cannot help
+  /// them, and everything else went through.
   final bool failed;
+
+  /// Rows this run set aside (stuck, or blocked behind a stuck row).
+  final int setAside;
 }
 
 /// The app's sync surface. [DriftSyncEngine] is production; [NoopSyncEngine]
@@ -90,6 +110,10 @@ abstract class SyncEngine {
   /// Pass [nothingToRestore] when the account was just created, which is the
   /// one case where an empty ledger is known to be the whole truth.
   Future<void> refreshRestoreState({bool nothingToRestore = false});
+
+  /// Puts set-aside rows back in the queue and syncs. With [seq], only that
+  /// stuck row and the rows blocked behind it; without, every set-aside row.
+  Future<SyncResult> retryStuck({int? seq});
 
   void dispose();
 }
@@ -118,11 +142,24 @@ class DriftSyncEngine implements SyncEngine {
     _outboxSub = _db
         .customSelect('SELECT 1', readsFrom: {_db.outbox})
         .watch()
-        .listen((_) => _onOutboxChanged(writeDebounce));
+        .listen((_) => unawaited(_onOutboxChanged(writeDebounce)));
   }
 
   static const _batchSize = 100;
   static const _maxBackoff = Duration(minutes: 10);
+
+  /// The same permanent or unknown failure (code and entity) on this many rows
+  /// in a row is not about the rows: it is treated as server-wide.
+  static const _serverWideRun = 3;
+
+  /// A row failing with an error nobody could classify is set aside only after
+  /// this many counted attempts…
+  static const _unknownAttemptLimit = 5;
+
+  /// …where attempts closer together than this count once. Five counted
+  /// attempts therefore span at least a day, so a bad hour does not bury a
+  /// sale.
+  static const _unknownAttemptSpacing = Duration(hours: 6);
   static const _pullPageSize = 200;
 
   /// Entities are pulled in this order so a row never lands before what it
@@ -154,6 +191,14 @@ class DriftSyncEngine implements SyncEngine {
   DateTime? _lastSyncAt;
   int _pendingSales = 0;
   int _pendingTotal = 0;
+  int _stuckSales = 0;
+  int _stuckTotal = 0;
+
+  /// Highest outbox seq seen by the watcher. Only a new row — something the
+  /// trader did — starts a sync. The engine's own bookkeeping writes (deleting
+  /// pushed rows, recording a failure) must not, or a failing row would be
+  /// retried every debounce instead of on the backoff.
+  int? _highestSeqSeen;
   bool _flushing = false;
   bool _restoring = false;
   int _restoredRows = 0;
@@ -189,6 +234,8 @@ class DriftSyncEngine implements SyncEngine {
     lastSyncAt: _lastSyncAt,
     restoring: _restoring,
     restoredRows: _restoredRows,
+    stuckSales: _stuckSales,
+    stuckTotal: _stuckTotal,
   );
 
   @override
@@ -208,9 +255,21 @@ class DriftSyncEngine implements SyncEngine {
 
   Future<void> _refreshPending() async {
     final rows = await _db.select(_db.outbox).get();
-    _pendingTotal = rows.length;
-    _pendingSales = rows.where((r) => r.entity == 'sale').length;
+    final waiting = rows.where((r) => r.status == OutboxStatus.pending);
+    final setAside = rows.where((r) => r.status != OutboxStatus.pending);
+    _pendingTotal = waiting.length;
+    _pendingSales = waiting.where((r) => r.entity == 'sale').length;
+    _stuckTotal = setAside.length;
+    _stuckSales = setAside.where((r) => r.entity == 'sale').length;
     _emit();
+  }
+
+  Future<int> _maxSeq() async {
+    final max = _db.outbox.seq.max();
+    final row = await (_db.selectOnly(
+      _db.outbox,
+    )..addColumns([max])).getSingle();
+    return row.read(max) ?? 0;
   }
 
   void _onConnectivity(bool online) {
@@ -221,8 +280,13 @@ class DriftSyncEngine implements SyncEngine {
     if (online) unawaited(syncNow());
   }
 
-  void _onOutboxChanged(Duration debounce) {
+  Future<void> _onOutboxChanged(Duration debounce) async {
     unawaited(_refreshPending());
+    final highest = await _maxSeq();
+    final seen = _highestSeqSeen;
+    _highestSeqSeen = seen == null || highest > seen ? highest : seen;
+    // The first event (on start) always counts; after that, only a new row.
+    if (seen != null && highest <= seen) return;
     if (!_online) return;
     _debounceTimer?.cancel();
     _debounceTimer = Timer(debounce, () => unawaited(syncNow()));
@@ -273,64 +337,34 @@ class DriftSyncEngine implements SyncEngine {
         return const SyncResult(pushedSales: 0, failed: false);
       }
 
-      while (true) {
-        final rows =
-            await (_db.select(_db.outbox)
-                  ..orderBy([(o) => OrderingTerm.asc(o.seq)])
-                  ..limit(_batchSize))
-                .get();
-        if (rows.isEmpty) break;
-        for (final row in rows) {
-          // Pushing now would send the previous trader's queued work under the
-          // new session, where row-level security stamps it with the wrong
-          // owner on insert and refuses it on update. The backend re-checks
-          // against its own session before sending, which is what closes the
-          // gap between this check and the row going out.
-          await _assertStillOwnedBy(trader);
-          await _backend.apply(
-            row.entity,
-            row.op,
-            jsonDecode(row.payloadJson) as Map<String, dynamic>,
-            trader: trader,
-          );
-          if (row.entity == 'sale') pushedSales++;
-          await _db.transaction(() async {
-            await _assertStillOwnedBy(trader);
-            await (_db.delete(
-              _db.outbox,
-            )..where((o) => o.seq.equals(row.seq))).go();
-            await _markSynced(row.entity, row.entityId);
-          });
-        }
-      }
+      final push = await _push(trader);
+      pushedSales = push.pushedSales;
+      _reportPush(push);
+
       // Pull after pushing, never before: local work is the trader's most
       // recent intent, and pushing it first means the rows coming back already
-      // reflect it instead of contradicting it.
+      // reflect it instead of contradicting it. Pulled whatever the push did:
+      // a refused row is no reason for this phone to stop hearing from the
+      // others, and rows still unsynced here are never overwritten by a pull.
       final pulledRows = await _pull(trader);
 
-      _lastSyncAt = DateTime.now();
-      _resetBackoff();
-      return SyncResult(pushedSales: pushedSales, pulledRows: pulledRows);
+      if (push.leftToRetry) {
+        _scheduleRetry();
+      } else {
+        _lastSyncAt = DateTime.now();
+        _resetBackoff();
+      }
+      return SyncResult(
+        pushedSales: pushedSales,
+        pulledRows: pulledRows,
+        failed: push.leftToRetry,
+        setAside: push.setAside,
+      );
     } on TraderChanged {
       // Abandoned, not failed. There is nothing here to retry — this work
       // belonged to a ledger the device no longer holds — and no backoff to
       // schedule, because the sign-in that took it over kicks its own sync.
       return SyncResult(pushedSales: pushedSales, failed: false);
-    } on WriteRefused catch (error, stackTrace) {
-      // The server is up and is refusing this write, so the retry that
-      // follows will not fix it. Reported apart from the noise of dropped
-      // connections because it means a permission problem on the server, and
-      // the trader's edit stays in the outbox until somebody notices.
-      unawaited(
-        _reporter.reportIssue(
-          'write_refused',
-          error: error,
-          stackTrace: stackTrace,
-          tags: {'table': error.table},
-        ),
-      );
-      _scheduleRetry();
-      return SyncResult(pushedSales: pushedSales, failed: true);
     } catch (error, stackTrace) {
       // Kept, not discarded. `catch (_)` threw away the type, the message and
       // the stack of every sync failure the app has ever had, and the backoff
@@ -355,6 +389,303 @@ class DriftSyncEngine implements SyncEngine {
         unawaited(syncNow());
       }
     }
+  }
+
+  /// Pushes every pending outbox row, oldest first, without letting one bad
+  /// row hold up the rest.
+  ///
+  /// A row the server refuses for a reason of its own is set aside as stuck,
+  /// with the rows that depend on it set aside as blocked, and the loop goes
+  /// on. A temporary failure (the network) or a server-wide one (the schema
+  /// does not match) stops the push: nothing is wrong with the rows, so none
+  /// is set aside. What this run decided about rows is written once, at the
+  /// end, so a run that turns out to be server-wide can drop it all.
+  Future<_PushRun> _push(String trader) async {
+    final run = _PushRun();
+
+    // What earlier runs set aside still blocks the rows that depend on it.
+    // Key → seq of the stuck row at the root of the chain.
+    final blockedBy = <String, int>{};
+    final setAside = await (_db.select(
+      _db.outbox,
+    )..where((o) => o.status.isNotValue(OutboxStatus.pending))).get();
+    for (final row in setAside) {
+      blockedBy[_ownKey(row)] = row.blockedBySeq ?? row.seq;
+    }
+    // Keys of rows deferred this run with an unknown error. Their dependents
+    // wait for them, but only for this run: nothing is recorded for them.
+    final deferred = <String, int>{};
+
+    String? lastSignature;
+    var sameInARow = 0;
+    var after = 0;
+
+    pages:
+    while (true) {
+      final rows =
+          await (_db.select(_db.outbox)
+                ..where(
+                  (o) =>
+                      o.status.equals(OutboxStatus.pending) &
+                      o.seq.isBiggerThanValue(after),
+                )
+                ..orderBy([(o) => OrderingTerm.asc(o.seq)])
+                ..limit(_batchSize))
+              .get();
+      if (rows.isEmpty) break;
+      for (final row in rows) {
+        after = row.seq;
+        final keys = _keysOf(row);
+
+        final root = keys.map((k) => blockedBy[k]).nonNulls.firstOrNull;
+        if (root != null) {
+          blockedBy[_ownKey(row)] = root;
+          run.decisions[row.seq] = _Decision.blocked(root);
+          continue;
+        }
+        final waitingOn = keys.map((k) => deferred[k]).nonNulls.firstOrNull;
+        if (waitingOn != null) {
+          deferred[_ownKey(row)] = waitingOn;
+          continue;
+        }
+
+        // Pushing now would send the previous trader's queued work under the
+        // new session, where row-level security stamps it with the wrong
+        // owner on insert and refuses it on update. The backend re-checks
+        // against its own session before sending, which is what closes the
+        // gap between this check and the row going out.
+        await _assertStillOwnedBy(trader);
+        run.attempted++;
+        try {
+          await _backend.apply(
+            row.entity,
+            row.op,
+            jsonDecode(row.payloadJson) as Map<String, dynamic>,
+            trader: trader,
+          );
+        } on TraderChanged {
+          rethrow;
+        } catch (error, stackTrace) {
+          final sorted = classifySyncError(error);
+          final failure = _Failure(row, error, stackTrace, sorted);
+          switch (sorted.kind) {
+            case SyncErrorKind.temporary:
+              run.stop = failure;
+              break pages;
+            case SyncErrorKind.serverWide:
+              run.serverWide = failure;
+              break pages;
+            case SyncErrorKind.permanent:
+            case SyncErrorKind.unknown:
+              // Checked before anything is set aside, for unknown errors as
+              // much as for permanent ones: the same failure on row after row
+              // says the server is the problem, not the rows.
+              final signature = '${sorted.code}|${row.entity}';
+              sameInARow = signature == lastSignature ? sameInARow + 1 : 1;
+              lastSignature = signature;
+              run.failures.add(failure);
+              if (sameInARow >= _serverWideRun) {
+                run.serverWide = failure;
+                break pages;
+              }
+              if (sorted.kind == SyncErrorKind.permanent ||
+                  _unknownLimitReached(row)) {
+                blockedBy[_ownKey(row)] = row.seq;
+                run.decisions[row.seq] = _Decision.stuck(failure);
+              } else {
+                deferred[_ownKey(row)] = row.seq;
+                run.decisions[row.seq] = _Decision.deferred(failure);
+              }
+          }
+          continue;
+        }
+
+        run.succeeded++;
+        lastSignature = null;
+        sameInARow = 0;
+        if (row.entity == 'sale') run.pushedSales++;
+        await _db.transaction(() async {
+          await _assertStillOwnedBy(trader);
+          await (_db.delete(
+            _db.outbox,
+          )..where((o) => o.seq.equals(row.seq))).go();
+          await _markSynced(row.entity, row.entityId);
+        });
+      }
+    }
+
+    // Every row tried, and every one refused: not the rows either.
+    if (run.serverWide == null &&
+        run.attempted >= _serverWideRun &&
+        run.succeeded == 0 &&
+        run.failures.length == run.attempted) {
+      run.serverWide = run.failures.last;
+    }
+    if (run.serverWide != null) {
+      // Undo: nothing decided this run is kept, so no row is set aside and no
+      // unknown attempt is counted for a failure that was never the row's.
+      run.decisions.clear();
+      return run;
+    }
+
+    await _recordDecisions(trader, run.decisions);
+    return run;
+  }
+
+  bool _unknownLimitReached(OutboxRow row) =>
+      _countsAsAttempt(row) && row.attempts + 1 >= _unknownAttemptLimit;
+
+  bool _countsAsAttempt(OutboxRow row) {
+    final last = row.lastAttemptAt;
+    return last == null ||
+        DateTime.now().difference(last) >= _unknownAttemptSpacing;
+  }
+
+  Future<void> _recordDecisions(
+    String trader,
+    Map<int, _Decision> decisions,
+  ) async {
+    if (decisions.isEmpty) return;
+    final rows = {
+      for (final row in await (_db.select(
+        _db.outbox,
+      )..where((o) => o.seq.isIn(decisions.keys))).get())
+        row.seq: row,
+    };
+    await _db.transaction(() async {
+      await _assertStillOwnedBy(trader);
+      final now = DateTime.now();
+      for (final MapEntry(key: seq, value: decision) in decisions.entries) {
+        final row = rows[seq];
+        if (row == null) continue;
+        final failure = decision.failure;
+        final OutboxCompanion update;
+        if (decision.blockedBySeq != null) {
+          update = OutboxCompanion(
+            status: const Value(OutboxStatus.blocked),
+            blockedBySeq: Value(decision.blockedBySeq),
+          );
+        } else if (decision.stuck) {
+          update = OutboxCompanion(
+            status: const Value(OutboxStatus.stuck),
+            attempts: Value(row.attempts + 1),
+            lastErrorCode: Value(failure!.sorted.code),
+            lastError: Value(failure.sorted.message),
+            lastAttemptAt: Value(now),
+          );
+        } else {
+          final counts = _countsAsAttempt(row);
+          update = OutboxCompanion(
+            attempts: Value(counts ? row.attempts + 1 : row.attempts),
+            lastErrorCode: Value(failure!.sorted.code),
+            lastError: Value(failure.sorted.message),
+            lastAttemptAt: counts ? Value(now) : const Value.absent(),
+          );
+        }
+        await (_db.update(
+          _db.outbox,
+        )..where((o) => o.seq.equals(seq))).write(update);
+      }
+    });
+  }
+
+  void _reportPush(_PushRun run) {
+    final serverWide = run.serverWide;
+    if (serverWide != null) {
+      unawaited(
+        _reporter.reportIssue(
+          'sync_server_wide',
+          error: serverWide.error,
+          stackTrace: serverWide.stackTrace,
+          tags: {'code': serverWide.sorted.code, 'table': _tableOf(serverWide)},
+        ),
+      );
+      return;
+    }
+    // Each stuck row once, when it is set aside — not on every sync after.
+    for (final decision in run.decisions.values) {
+      final failure = decision.failure;
+      if (!decision.stuck || failure == null) continue;
+      unawaited(
+        _reporter.reportIssue(
+          failure.error is WriteRefused ? 'write_refused' : 'write_rejected',
+          error: failure.error,
+          stackTrace: failure.stackTrace,
+          tags: {'table': _tableOf(failure), 'code': failure.sorted.code},
+        ),
+      );
+    }
+    // A failure nobody could classify, or a dropped connection: the noise
+    // `sync_failed` has always carried. Once per run.
+    final retrying =
+        run.stop ??
+        run.decisions.values
+            .where((d) => !d.stuck && d.blockedBySeq == null)
+            .map((d) => d.failure)
+            .nonNulls
+            .firstOrNull;
+    if (retrying != null) {
+      unawaited(
+        _reporter.reportIssue(
+          'sync_failed',
+          error: retrying.error,
+          stackTrace: retrying.stackTrace,
+          tags: {'restoring': '$_restoring'},
+        ),
+      );
+    }
+  }
+
+  String _tableOf(_Failure failure) {
+    final error = failure.error;
+    return error is WriteRefused ? error.table : failure.row.entity;
+  }
+
+  /// The key a row is known by, which rows depending on it refer to.
+  static String _ownKey(OutboxRow row) => '${row.entity}:${row.entityId}';
+
+  /// The row's own key and the keys of what it depends on. A row must not
+  /// reach the server ahead of anything here that has been set aside.
+  ///
+  /// The server has no foreign keys between these tables; the dependencies
+  /// are about meaning. A credit for a sale that never arrived, or a sale of a
+  /// product the server never heard of, would still be wrong.
+  static List<String> _keysOf(OutboxRow row) {
+    final keys = [_ownKey(row)];
+    switch (row.entity) {
+      case 'sale':
+      case 'stock_adjustment':
+        final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+        final product = payload['product_id'];
+        if (product != null) keys.add('product:$product');
+      case 'credit':
+        // A credit is keyed by its sale's id.
+        keys.add('sale:${row.entityId}');
+    }
+    return keys;
+  }
+
+  @override
+  Future<SyncResult> retryStuck({int? seq}) async {
+    final release = _db.update(_db.outbox)
+      ..where(
+        (o) =>
+            o.status.isNotValue(OutboxStatus.pending) &
+            (seq == null
+                ? const Constant(true)
+                : o.seq.equals(seq) | o.blockedBySeq.equals(seq)),
+      );
+    await release.write(
+      const OutboxCompanion(
+        status: Value(OutboxStatus.pending),
+        blockedBySeq: Value(null),
+        attempts: Value(0),
+        lastAttemptAt: Value(null),
+      ),
+    );
+    _resetBackoff();
+    await _refreshPending();
+    return syncNow();
   }
 
   @override
@@ -598,5 +929,66 @@ class NoopSyncEngine implements SyncEngine {
   Future<void> refreshRestoreState({bool nothingToRestore = false}) async {}
 
   @override
+  Future<SyncResult> retryStuck({int? seq}) async =>
+      const SyncResult(pushedSales: 0);
+
+  @override
   void dispose() {}
+}
+
+/// One failed push, kept with what is needed to record and report it.
+class _Failure {
+  _Failure(this.row, this.error, this.stackTrace, this.sorted);
+
+  final OutboxRow row;
+  final Object error;
+  final StackTrace stackTrace;
+  final SyncErrorClass sorted;
+}
+
+/// What a push run decided about one row.
+class _Decision {
+  _Decision.stuck(_Failure this.failure) : stuck = true, blockedBySeq = null;
+
+  _Decision.blocked(int this.blockedBySeq) : stuck = false, failure = null;
+
+  /// An unknown failure below the attempt limit: counted, left pending.
+  _Decision.deferred(_Failure this.failure)
+    : stuck = false,
+      blockedBySeq = null;
+
+  final bool stuck;
+  final int? blockedBySeq;
+  final _Failure? failure;
+}
+
+class _PushRun {
+  int pushedSales = 0;
+  int attempted = 0;
+  int succeeded = 0;
+
+  /// Permanent and unknown failures, in order.
+  final failures = <_Failure>[];
+
+  /// Seq → decision. Written to the outbox at the end of the run.
+  final decisions = <int, _Decision>{};
+
+  /// The temporary failure that stopped the push.
+  _Failure? stop;
+
+  /// The failure that showed the problem is the server's, not the rows'.
+  _Failure? serverWide;
+
+  int get setAside => decisions.values.where((d) => !d.isDeferred).length;
+
+  /// Something will need another attempt: the push stopped early, or a row
+  /// is pending with an unknown failure.
+  bool get leftToRetry =>
+      stop != null ||
+      serverWide != null ||
+      decisions.values.any((d) => d.isDeferred);
+}
+
+extension on _Decision {
+  bool get isDeferred => !stuck && blockedBySeq == null;
 }

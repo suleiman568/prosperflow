@@ -109,6 +109,10 @@ class StubSyncEngine implements SyncEngine {
   Future<void> refreshRestoreState({bool nothingToRestore = false}) async {}
 
   @override
+  Future<SyncResult> retryStuck({int? seq}) async =>
+      const SyncResult(pushedSales: 0);
+
+  @override
   void dispose() {}
 }
 
