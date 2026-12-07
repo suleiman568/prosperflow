@@ -478,4 +478,29 @@ void main() {
           'the backoff decides when to try again',
     );
   });
+
+  test('watchStuck lists stuck rows the trader can recognise', () async {
+    final refused = await sell(credit: true);
+    final backend = _ScriptedBackend(
+      (e, p) => e == 'sale' && p['id'] == refused ? pg('42501') : null,
+    );
+    final sync = start(backend);
+    await sync.syncNow();
+
+    final items = await sync.watchStuck().first;
+
+    final product = (await store.watchProducts().first).first;
+    final sale = await (db.select(
+      db.sales,
+    )..where((s) => s.id.equals(refused))).getSingle();
+    expect(items, hasLength(1), reason: 'the blocked credit is folded in');
+    final item = items.single;
+    expect(item.entity, 'sale');
+    expect(item.title, '${product.name} × 1');
+    expect(item.amount, sale.total);
+    expect(item.errorCode, '42501');
+    expect(item.blockedCount, 1);
+    // The payload keeps the exact sale time; the table stores whole seconds.
+    expect(item.at.difference(sale.soldAt).inSeconds, 0);
+  });
 }

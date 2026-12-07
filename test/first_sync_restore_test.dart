@@ -113,6 +113,9 @@ class StubSyncEngine implements SyncEngine {
       const SyncResult(pushedSales: 0);
 
   @override
+  Stream<List<StuckItem>> watchStuck() => Stream.value(const []);
+
+  @override
   void dispose() {}
 }
 

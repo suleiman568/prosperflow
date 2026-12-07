@@ -66,6 +66,41 @@ class SyncState {
   bool get hasStuck => stuckTotal > 0;
 }
 
+/// A set-aside change, as the review sheet lists it: one stuck row, with the
+/// rows blocked behind it folded into [blockedCount].
+class StuckItem {
+  const StuckItem({
+    required this.seq,
+    required this.entity,
+    required this.title,
+    required this.at,
+    required this.errorCode,
+    this.amount,
+    this.blockedCount = 0,
+  });
+
+  /// The stuck row's outbox seq; pass it to [SyncEngine.retryStuck].
+  final int seq;
+
+  /// `sale`, `credit`, `expense`, `product` or `stock_adjustment`.
+  final String entity;
+
+  /// What the trader will recognise: the product sold, the expense, etc.
+  final String title;
+
+  /// In naira, where the change has an amount.
+  final int? amount;
+
+  /// When it happened (the sale time for a sale), else when it was queued.
+  final DateTime at;
+
+  /// The code recorded with the refusal; see `stuckReason` for its wording.
+  final String errorCode;
+
+  /// Rows waiting on this one.
+  final int blockedCount;
+}
+
 class SyncResult {
   const SyncResult({
     required this.pushedSales,
@@ -114,6 +149,9 @@ abstract class SyncEngine {
   /// Puts set-aside rows back in the queue and syncs. With [seq], only that
   /// stuck row and the rows blocked behind it; without, every set-aside row.
   Future<SyncResult> retryStuck({int? seq});
+
+  /// The stuck rows, oldest first, for the review sheet.
+  Stream<List<StuckItem>> watchStuck();
 
   void dispose();
 }
@@ -666,6 +704,67 @@ class DriftSyncEngine implements SyncEngine {
   }
 
   @override
+  Stream<List<StuckItem>> watchStuck() => _db
+      .customSelect('SELECT 1', readsFrom: {_db.outbox, _db.products})
+      .watch()
+      .asyncMap((_) => _stuckItems());
+
+  Future<List<StuckItem>> _stuckItems() async {
+    final setAside =
+        await (_db.select(_db.outbox)
+              ..where((o) => o.status.isNotValue(OutboxStatus.pending))
+              ..orderBy([(o) => OrderingTerm.asc(o.seq)]))
+            .get();
+    final names = {
+      for (final p in await _db.select(_db.products).get()) p.id: p.name,
+    };
+    final items = <StuckItem>[];
+    for (final row in setAside) {
+      if (row.status != OutboxStatus.stuck) continue;
+      final p = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+      final product = names[p['product_id']] ?? 'Unknown product';
+      final (String title, int? amount, String? at) = switch (row.entity) {
+        'sale' => (
+          '$product × ${p['qty']}',
+          p['total'] as int?,
+          p['sold_at'] as String?,
+        ),
+        'credit' => (
+          'Credit: ${p['customer_name'] ?? p['product'] ?? 'customer'}',
+          p['amount'] as int?,
+          p['sold_at'] as String?,
+        ),
+        'expense' => (
+          '${p['description'] ?? 'Expense'}',
+          p['amount'] as int?,
+          p['spent_on'] as String?,
+        ),
+        'product' => (
+          '${p['name'] ?? names[row.entityId] ?? 'Product'}',
+          null,
+          null,
+        ),
+        'stock_adjustment' => ('Stock change: $product', null, null),
+        _ => (row.entity, null, null),
+      };
+      items.add(
+        StuckItem(
+          seq: row.seq,
+          entity: row.entity,
+          title: title,
+          amount: amount,
+          at:
+              (at == null ? null : DateTime.tryParse(at)?.toLocal()) ??
+              row.createdAt,
+          errorCode: row.lastErrorCode ?? '',
+          blockedCount: setAside.where((r) => r.blockedBySeq == row.seq).length,
+        ),
+      );
+    }
+    return items;
+  }
+
+  @override
   Future<SyncResult> retryStuck({int? seq}) async {
     final release = _db.update(_db.outbox)
       ..where(
@@ -931,6 +1030,9 @@ class NoopSyncEngine implements SyncEngine {
   @override
   Future<SyncResult> retryStuck({int? seq}) async =>
       const SyncResult(pushedSales: 0);
+
+  @override
+  Stream<List<StuckItem>> watchStuck() => Stream.value(const []);
 
   @override
   void dispose() {}

@@ -1,0 +1,223 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:prosperflow/src/sync/sync_engine.dart';
+import 'package:prosperflow/src/theme/tokens.dart';
+import 'package:prosperflow/src/widgets/stuck_sheet.dart';
+import 'package:prosperflow/src/widgets/sync_widgets.dart';
+
+import 'helpers.dart';
+
+/// A sync engine with stuck items to show, recording what the UI asks of it.
+class _StuckEngine implements SyncEngine {
+  _StuckEngine(this.items, {this.restoring = false, this.retryResult});
+
+  List<StuckItem> items;
+  final bool restoring;
+  final SyncResult? retryResult;
+  final retried = <int?>[];
+  final _items = StreamController<List<StuckItem>>.broadcast();
+
+  @override
+  SyncState get state => SyncState(
+    online: true,
+    pendingSales: 0,
+    pendingTotal: 0,
+    restoring: restoring,
+    stuckSales: items.where((i) => i.entity == 'sale').length,
+    stuckTotal: items.length + items.fold(0, (n, i) => n + i.blockedCount),
+  );
+
+  @override
+  Stream<SyncState> watchState() => Stream.value(state);
+
+  @override
+  Stream<List<StuckItem>> watchStuck() async* {
+    yield items;
+    yield* _items.stream;
+  }
+
+  @override
+  Future<SyncResult> retryStuck({int? seq}) async {
+    retried.add(seq);
+    final result = retryResult ?? const SyncResult(pushedSales: 1);
+    if (result.setAside == 0) {
+      items = seq == null ? [] : items.where((i) => i.seq != seq).toList();
+      _items.add(items);
+    }
+    return result;
+  }
+
+  @override
+  Future<SyncResult> syncNow() async => const SyncResult(pushedSales: 0);
+
+  @override
+  Future<void> refreshRestoreState({bool nothingToRestore = false}) async {}
+
+  @override
+  void dispose() => _items.close();
+}
+
+StuckItem sale(int seq, {String code = '42501', int blocked = 0}) => StuckItem(
+  seq: seq,
+  entity: 'sale',
+  title: 'Palm Oil (25L) × 2',
+  amount: 18400,
+  at: DateTime.now().subtract(const Duration(hours: 3)),
+  errorCode: code,
+  blockedCount: blocked,
+);
+
+Future<_StuckEngine> _pumpRow(WidgetTester tester, _StuckEngine engine) async {
+  usePhoneSurface(tester);
+  await pumpWithStore(
+    tester,
+    Scaffold(body: SyncStatusRow(state: engine.state)),
+    sync: engine,
+  );
+  await tester.pumpAndSettle();
+  return engine;
+}
+
+void main() {
+  group('stuckReason', () {
+    test('permission refusals', () {
+      for (final code in ['write_refused', '42501']) {
+        expect(stuckReason(code), contains("doesn't have permission"));
+      }
+    });
+
+    test('rejected values', () {
+      for (final code in ['23514', '23502', '22P02']) {
+        expect(stuckReason(code), 'The server rejected this value.');
+      }
+    });
+
+    test('anything else', () {
+      expect(stuckReason('StateError'), contains("didn't say why"));
+      expect(stuckReason(''), contains("didn't say why"));
+    });
+  });
+
+  group('the sync row', () {
+    testWidgets('warns about stuck sales and offers to review them', (
+      tester,
+    ) async {
+      await _pumpRow(tester, _StuckEngine([sale(7)]));
+
+      final text = find.text(
+        "⚠ 1 sale couldn't be saved to your account. Tap to review.",
+      );
+      expect(text, findsOneWidget);
+      expect(
+        tester.widget<Text>(text).style?.color,
+        AppColors.credit,
+        reason: 'a warning colour, not the calm gray of "waiting"',
+      );
+    });
+
+    testWidgets('a restore still comes first', (tester) async {
+      await _pumpRow(tester, _StuckEngine([sale(7)], restoring: true));
+
+      expect(find.textContaining("couldn't be saved"), findsNothing);
+      expect(find.textContaining('Restoring your data'), findsOneWidget);
+    });
+
+    testWidgets('tapping it opens the review sheet', (tester) async {
+      await _pumpRow(tester, _StuckEngine([sale(7, blocked: 1)]));
+
+      await tester.tap(find.textContaining("couldn't be saved"));
+      await tester.pumpAndSettle();
+
+      expect(find.text("Couldn't save to your account"), findsOneWidget);
+      expect(find.text('Palm Oil (25L) × 2'), findsOneWidget);
+      expect(find.textContaining('₦18,400'), findsOneWidget);
+      expect(find.textContaining("doesn't have permission"), findsOneWidget);
+      expect(find.text('+ 1 change waiting on it'), findsOneWidget);
+    });
+  });
+
+  group('the review sheet', () {
+    Future<_StuckEngine> openSheet(
+      WidgetTester tester,
+      _StuckEngine engine,
+    ) async {
+      usePhoneSurface(tester);
+      await pumpWithStore(
+        tester,
+        Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showStuckSheet(context),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+        sync: engine,
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      return engine;
+    }
+
+    testWidgets('offers Retry only — nothing that discards a change', (
+      tester,
+    ) async {
+      await openSheet(tester, _StuckEngine([sale(7)]));
+
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.textContaining('Keep'), findsNothing);
+      expect(find.textContaining('Delete'), findsNothing);
+      expect(find.textContaining('Discard'), findsNothing);
+      expect(find.text('Retry all'), findsNothing, reason: 'only one item');
+    });
+
+    testWidgets('Retry sends that item back and confirms', (tester) async {
+      final engine = await openSheet(tester, _StuckEngine([sale(7)]));
+
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(engine.retried, [7]);
+      expect(find.text('✅ Saved to your account'), findsOneWidget);
+      expect(
+        find.text('✅ Nothing waiting — everything is saved.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a retry the server refuses again says so', (tester) async {
+      final engine = await openSheet(
+        tester,
+        _StuckEngine([
+          sale(7),
+        ], retryResult: const SyncResult(pushedSales: 0, setAside: 1)),
+      );
+
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(engine.retried, [7]);
+      expect(
+        find.text("⚠ Still couldn't save — the server refused it"),
+        findsOneWidget,
+      );
+      expect(find.text('Palm Oil (25L) × 2'), findsOneWidget);
+    });
+
+    testWidgets('Retry all releases every item', (tester) async {
+      final engine = await openSheet(
+        tester,
+        _StuckEngine([sale(7), sale(9, code: '23514')]),
+      );
+
+      expect(find.text('The server rejected this value.'), findsOneWidget);
+      await tester.tap(find.text('Retry all'));
+      await tester.pumpAndSettle();
+
+      expect(engine.retried, [null]);
+    });
+  });
+}
