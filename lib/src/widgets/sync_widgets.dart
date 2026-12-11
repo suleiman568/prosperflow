@@ -219,8 +219,19 @@ Future<void> runManualSync(BuildContext context) async {
   }
   final result = await engine.syncNow();
   if (!context.mounted) return;
+  // A sync can succeed while setting changes aside, and changes set aside
+  // earlier stay put: neither is a complete backup.
+  final stuck = engine.state.stuckTotal > 0
+      ? engine.state.stuckTotal
+      : result.setAside;
   if (result.failed) {
     showAppToast(context, '⚠ Backup didn\'t finish — will retry shortly');
+  } else if (stuck > 0) {
+    showAppToast(
+      context,
+      "⚠ ${countNoun(stuck, 'change')} couldn't be saved — "
+      'tap the warning to review',
+    );
   } else if (result.pushedSales > 0) {
     final n = result.pushedSales;
     showAppToast(context, '✅ ${countNoun(n, 'sale')} backed up');

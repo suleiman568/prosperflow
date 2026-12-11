@@ -18,7 +18,11 @@ class _StuckEngine implements SyncEngine {
     this.retryResult,
     this.online = true,
     this.pendingAfterRetry = 0,
+    this.syncResult = const SyncResult(pushedSales: 0),
   });
+
+  /// What a manual sync returns.
+  final SyncResult syncResult;
 
   List<StuckItem> items;
   final bool restoring;
@@ -63,7 +67,7 @@ class _StuckEngine implements SyncEngine {
   }
 
   @override
-  Future<SyncResult> syncNow() async => const SyncResult(pushedSales: 0);
+  Future<SyncResult> syncNow() async => syncResult;
 
   @override
   Future<void> refreshRestoreState({bool nothingToRestore = false}) async {}
@@ -283,6 +287,71 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(engine.retried, [null]);
+    });
+  });
+
+  group('a manual sync', () {
+    Future<void> syncByHand(WidgetTester tester, _StuckEngine engine) async {
+      usePhoneSurface(tester);
+      await pumpWithStore(
+        tester,
+        Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => runManualSync(context),
+              child: const Text('sync'),
+            ),
+          ),
+        ),
+        sync: engine,
+      );
+      await tester.tap(find.text('sync'));
+      await tester.pump();
+    }
+
+    testWidgets('that set a sale aside does not say all is backed up', (
+      tester,
+    ) async {
+      // The only queued sale was refused and set aside during this sync.
+      await syncByHand(
+        tester,
+        _StuckEngine([
+          sale(7),
+        ], syncResult: const SyncResult(pushedSales: 0, setAside: 1)),
+      );
+
+      expect(
+        find.text("⚠ 1 change couldn't be saved — tap the warning to review"),
+        findsOneWidget,
+      );
+      expect(find.textContaining('backed up'), findsNothing);
+      await tester.pumpAndSettle(const Duration(seconds: 5));
+    });
+
+    testWidgets('with changes still stuck from before says so too', (
+      tester,
+    ) async {
+      // Nothing new set aside, two sales pushed, but one stuck from earlier.
+      await syncByHand(
+        tester,
+        _StuckEngine([
+          sale(7, blocked: 1),
+        ], syncResult: const SyncResult(pushedSales: 2)),
+      );
+
+      expect(
+        find.text("⚠ 2 changes couldn't be saved — tap the warning to review"),
+        findsOneWidget,
+      );
+      expect(find.textContaining('backed up'), findsNothing);
+      await tester.pumpAndSettle(const Duration(seconds: 5));
+    });
+
+    testWidgets('with nothing stuck still confirms the backup', (tester) async {
+      await syncByHand(tester, _StuckEngine(const []));
+
+      expect(find.text('✅ Everything is backed up'), findsOneWidget);
+      await tester.pumpAndSettle(const Duration(seconds: 5));
     });
   });
 }
