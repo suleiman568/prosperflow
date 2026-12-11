@@ -979,7 +979,21 @@ class DriftSyncEngine implements SyncEngine {
     });
   }
 
+  /// Marks the business row synced, unless more of its changes are still in
+  /// the outbox — pending, stuck or blocked.
+  ///
+  /// The flag is what the pull checks before overwriting a row. Set while a
+  /// newer edit is still queued (say, set aside after the server refused it),
+  /// it would let the pull replace that edit with the server's older copy.
   Future<void> _markSynced(String entity, String entityId) async {
+    final stillQueued =
+        await (_db.select(_db.outbox)
+              ..where(
+                (o) => o.entity.equals(entity) & o.entityId.equals(entityId),
+              )
+              ..limit(1))
+            .getSingleOrNull();
+    if (stillQueued != null) return;
     switch (entity) {
       case 'product':
         await (_db.update(_db.products)..where((p) => p.id.equals(entityId)))

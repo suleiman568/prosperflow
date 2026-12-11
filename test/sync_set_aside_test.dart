@@ -26,6 +26,9 @@ class _ScriptedBackend implements SyncBackend {
   int attempts = 0;
   int pulls = 0;
 
+  /// Rows the server hands back on the next pull, per entity.
+  final serverRows = <String, List<Map<String, dynamic>>>{};
+
   @override
   bool get canPush => true;
 
@@ -49,7 +52,7 @@ class _ScriptedBackend implements SyncBackend {
     int limit = 200,
   }) async {
     if (entity == 'product') pulls++;
-    return PullPage(rows: const [], cursor: null);
+    return PullPage(rows: serverRows.remove(entity) ?? const [], cursor: null);
   }
 }
 
@@ -240,6 +243,55 @@ void main() {
         everyElement(rows.first.seq),
       );
       expect(backend.attempts, 1);
+    });
+  });
+
+  group('a newer edit queued behind a refused one', () {
+    test('survives a pull of the older server copy', () async {
+      final p = (await store.watchProducts().first).first;
+      final backend = _ScriptedBackend(
+        (e, payload) => e == 'product' && payload['name'] == 'Latest edit'
+            ? pg('42501')
+            : null,
+      );
+      // Two offline edits of the same product: the server takes the first and
+      // refuses the second.
+      for (final name in ['First edit', 'Latest edit']) {
+        await store.updateProduct(
+          id: p.id,
+          name: name,
+          unit: p.unit,
+          buyPrice: p.buyPrice,
+          sellPrice: p.sellPrice,
+          lowStockThreshold: p.lowStockThreshold,
+        );
+      }
+      // What the server holds is older than the trader's latest edit.
+      backend.serverRows['product'] = [
+        {
+          'id': p.id,
+          'name': 'First edit',
+          'unit': p.unit,
+          'buy_price': p.buyPrice,
+          'sell_price': p.sellPrice,
+          'low_stock_threshold': p.lowStockThreshold,
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+          'server_updated_at': DateTime.now().toUtc().toIso8601String(),
+          'deleted': false,
+        },
+      ];
+
+      await start(backend).syncNow();
+
+      expect(backend.pulls, 1);
+      expect(backend.serverRows, isEmpty, reason: 'the pull saw the row');
+      final row = (await outbox()).single;
+      expect(row.status, OutboxStatus.stuck);
+      final local = await (db.select(
+        db.products,
+      )..where((x) => x.id.equals(p.id))).getSingle();
+      expect(local.name, 'Latest edit');
+      expect(local.synced, isFalse);
     });
   });
 
