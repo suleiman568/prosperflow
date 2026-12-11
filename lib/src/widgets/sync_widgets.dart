@@ -7,6 +7,7 @@ import '../utils/dates.dart';
 import '../utils/plural.dart';
 import 'app_card.dart';
 import 'app_toast.dart';
+import 'stuck_sheet.dart';
 
 /// Rebuilds [builder] whenever the sync state changes.
 ///
@@ -55,7 +56,9 @@ class OfflinePill extends StatelessWidget {
 }
 
 /// Dashboard sync status row: "✅ Backed up 2 min ago" (green tint) ↔
-/// "🕓 3 sales waiting to sync" (gray tint). Tapping triggers manual sync.
+/// "🕓 3 sales waiting to sync" (gray tint). Tapping triggers manual sync —
+/// except when changes are stuck (warning tint), where it opens the review
+/// sheet instead.
 class SyncStatusRow extends StatelessWidget {
   const SyncStatusRow({super.key, required this.state});
 
@@ -67,8 +70,17 @@ class SyncStatusRow extends StatelessWidget {
     // flight has not earned it yet, so it takes the calm gray too.
     final pendingOrOffline =
         !state.online || state.hasPending || state.restoring;
+    // Stuck outranks everything but a restore: it is the one state the
+    // trader has to act on, and waiting will not clear it.
+    final stuck = state.hasStuck && !state.restoring;
     final String text;
-    if (state.restoring) {
+    if (stuck) {
+      final n = state.stuckSales;
+      text = n > 0
+          ? "⚠ ${countNoun(n, 'sale')} couldn't be saved to your account. "
+                'Tap to review.'
+          : "⚠ Some changes couldn't be saved to your account. Tap to review.";
+    } else if (state.restoring) {
       // Ahead of everything else: until the ledger is here, what is queued or
       // when it last backed up is not the question the trader is asking.
       if (!state.online) {
@@ -91,27 +103,43 @@ class SyncStatusRow extends StatelessWidget {
     } else {
       text = '✅ Saved on this phone';
     }
-    final fg = pendingOrOffline ? AppColors.offlineFg : AppColors.positive;
+    final fg = stuck
+        ? AppColors.credit
+        : pendingOrOffline
+        ? AppColors.offlineFg
+        : AppColors.positive;
+    final bg = stuck
+        ? AppColors.creditTint
+        : pendingOrOffline
+        ? AppColors.offlineBg
+        : AppColors.positiveTint;
 
     return AppCard.tinted(
-      color: pendingOrOffline ? AppColors.offlineBg : AppColors.positiveTint,
+      color: bg,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      onTap: () => runManualSync(context),
+      onTap: () => stuck ? showStuckSheet(context) : runManualSync(context),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Flexible(
             child: Text(
               text,
+              maxLines: stuck ? 2 : 1,
               overflow: TextOverflow.ellipsis,
               style: AppText.style(FontWeight.w700, 12, fg),
             ),
           ),
           Row(
             children: [
-              Icon(Icons.sync_rounded, size: 13, color: fg),
-              const SizedBox(width: 3),
-              Text('sync', style: AppText.style(FontWeight.w600, 11, fg)),
+              Icon(
+                stuck ? Icons.chevron_right_rounded : Icons.sync_rounded,
+                size: 13,
+                color: fg,
+              ),
+              if (!stuck) ...[
+                const SizedBox(width: 3),
+                Text('sync', style: AppText.style(FontWeight.w600, 11, fg)),
+              ],
             ],
           ),
         ],
@@ -191,8 +219,19 @@ Future<void> runManualSync(BuildContext context) async {
   }
   final result = await engine.syncNow();
   if (!context.mounted) return;
+  // A sync can succeed while setting changes aside, and changes set aside
+  // earlier stay put: neither is a complete backup.
+  final stuck = engine.state.stuckTotal > 0
+      ? engine.state.stuckTotal
+      : result.setAside;
   if (result.failed) {
     showAppToast(context, '⚠ Backup didn\'t finish — will retry shortly');
+  } else if (stuck > 0) {
+    showAppToast(
+      context,
+      "⚠ ${countNoun(stuck, 'change')} couldn't be saved — "
+      'tap the warning to review',
+    );
   } else if (result.pushedSales > 0) {
     final n = result.pushedSales;
     showAppToast(context, '✅ ${countNoun(n, 'sale')} backed up');
