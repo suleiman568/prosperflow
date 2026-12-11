@@ -56,10 +56,18 @@ class _StuckSheetState extends State<StuckSheet> {
     final result = await sync.retryStuck(seq: seq);
     if (!mounted) return;
     setState(() => _busy = null);
+    // A retry that sent nothing still returns "not failed": offline, or
+    // queued behind a sync already running. Only claim the save once the
+    // outbox has nothing waiting.
+    final after = sync.state;
     if (result.setAside > 0) {
       showAppToast(context, "⚠ Still couldn't save — the server refused it");
     } else if (result.failed) {
       showAppToast(context, "⚠ Backup didn't finish — will retry shortly");
+    } else if (!after.online) {
+      showAppToast(context, "📴 Offline — will save once you're back online");
+    } else if (after.hasPending) {
+      showAppToast(context, '🕓 Queued — will save shortly');
     } else {
       showAppToast(context, '✅ Saved to your account');
     }
@@ -94,12 +102,14 @@ class _StuckSheetState extends State<StuckSheet> {
                 ),
                 const SizedBox(height: AppShape.gapLg),
                 if (snapshot.hasData && items.isEmpty)
+                  // Only what this sheet knows. Whether everything is saved
+                  // (online, nothing pending) is the status row's to say.
                   Text(
-                    '✅ Nothing waiting — everything is saved.',
+                    'Nothing stuck right now.',
                     style: AppText.style(
                       FontWeight.w700,
                       13,
-                      AppColors.positive,
+                      AppColors.textSecondary,
                     ),
                   )
                 else

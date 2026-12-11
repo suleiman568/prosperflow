@@ -12,19 +12,30 @@ import 'helpers.dart';
 
 /// A sync engine with stuck items to show, recording what the UI asks of it.
 class _StuckEngine implements SyncEngine {
-  _StuckEngine(this.items, {this.restoring = false, this.retryResult});
+  _StuckEngine(
+    this.items, {
+    this.restoring = false,
+    this.retryResult,
+    this.online = true,
+    this.pendingAfterRetry = 0,
+  });
 
   List<StuckItem> items;
   final bool restoring;
   final SyncResult? retryResult;
+  final bool online;
+
+  /// Rows still in the outbox once a retry returns (it did not send them).
+  final int pendingAfterRetry;
+  int _pending = 0;
   final retried = <int?>[];
   final _items = StreamController<List<StuckItem>>.broadcast();
 
   @override
   SyncState get state => SyncState(
-    online: true,
-    pendingSales: 0,
-    pendingTotal: 0,
+    online: online,
+    pendingSales: _pending,
+    pendingTotal: _pending,
     restoring: restoring,
     stuckSales: items.where((i) => i.entity == 'sale').length,
     stuckTotal: items.length + items.fold(0, (n, i) => n + i.blockedCount),
@@ -42,6 +53,7 @@ class _StuckEngine implements SyncEngine {
   @override
   Future<SyncResult> retryStuck({int? seq}) async {
     retried.add(seq);
+    _pending = pendingAfterRetry;
     final result = retryResult ?? const SyncResult(pushedSales: 1);
     if (result.setAside == 0) {
       items = seq == null ? [] : items.where((i) => i.seq != seq).toList();
@@ -199,10 +211,46 @@ void main() {
 
       expect(engine.retried, [7]);
       expect(find.text('✅ Saved to your account'), findsOneWidget);
+      // Says only what it knows: nothing is stuck. Whether everything is
+      // saved is the status row's job.
+      expect(find.text('Nothing stuck right now.'), findsOneWidget);
+      expect(find.textContaining('everything is saved'), findsNothing);
+    });
+
+    testWidgets('a retry while offline does not claim it was saved', (
+      tester,
+    ) async {
+      final engine = await openSheet(
+        tester,
+        _StuckEngine([sale(7)], online: false, pendingAfterRetry: 1),
+      );
+
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(engine.retried, [7]);
       expect(
-        find.text('✅ Nothing waiting — everything is saved.'),
+        find.text("📴 Offline — will save once you're back online"),
         findsOneWidget,
       );
+      expect(find.textContaining('Saved to your account'), findsNothing);
+      expect(find.textContaining('everything is saved'), findsNothing);
+    });
+
+    testWidgets('a retry that left the changes queued says so', (tester) async {
+      // Online, but the retry's sync was queued behind one already running,
+      // so the changes have not left the phone yet.
+      final engine = await openSheet(
+        tester,
+        _StuckEngine([sale(7)], pendingAfterRetry: 1),
+      );
+
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(engine.retried, [7]);
+      expect(find.text('🕓 Queued — will save shortly'), findsOneWidget);
+      expect(find.textContaining('Saved to your account'), findsNothing);
     });
 
     testWidgets('a retry the server refuses again says so', (tester) async {
