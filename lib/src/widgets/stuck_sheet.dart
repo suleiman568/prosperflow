@@ -199,6 +199,24 @@ class _StuckTile extends StatelessWidget {
                       AppColors.textSecondary,
                     ),
                   ),
+                  // Each one by name: they go out when this one does, so
+                  // Retry here is how they are retried too.
+                  for (final waiting in item.blocked)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 10, top: 2),
+                      child: Text(
+                        [
+                          waiting.title,
+                          if (waiting.amount != null)
+                            formatNaira(waiting.amount!),
+                        ].join(' · '),
+                        style: AppText.style(
+                          FontWeight.w600,
+                          12,
+                          AppColors.textSecondary,
+                        ),
+                      ),
+                    ),
                 ],
               ],
             ),

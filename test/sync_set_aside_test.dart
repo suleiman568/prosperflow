@@ -56,6 +56,29 @@ class _ScriptedBackend implements SyncBackend {
   }
 }
 
+/// Holds the push on its first expense until [release] is completed, so a
+/// test can act while a sync is in the middle of a run.
+class _PausingBackend extends _ScriptedBackend {
+  _PausingBackend(super.verdict);
+
+  final paused = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Future<void> apply(
+    String entity,
+    String op,
+    Map<String, dynamic> payload, {
+    required String trader,
+  }) async {
+    if (entity == 'expense' && !paused.isCompleted) {
+      paused.complete();
+      await release.future;
+    }
+    return super.apply(entity, op, payload, trader: trader);
+  }
+}
+
 class _FailingPullBackend extends _ScriptedBackend {
   _FailingPullBackend() : super((e, p) => null);
 
@@ -512,6 +535,75 @@ void main() {
       expect(sale.synced, isTrue);
     });
 
+    test('during a running push does not strand a later sale', () async {
+      final p = (await store.watchProducts().first).first;
+      var serverFixed = false;
+      final backend = _PausingBackend(
+        (e, payload) => !serverFixed && e == 'product' ? pg('42501') : null,
+      );
+      await store.updateProduct(
+        id: p.id,
+        name: 'Renamed',
+        unit: p.unit,
+        buyPrice: p.buyPrice,
+        sellPrice: p.sellPrice,
+        lowStockThreshold: p.lowStockThreshold,
+      );
+      final sync = start(backend);
+      await sync.syncNow();
+      final stuck = (await outbox()).single;
+      expect(stuck.status, OutboxStatus.stuck);
+
+      // Queued behind the stuck product: an unrelated expense, then a sale of
+      // that product.
+      await store.addExpense(
+        description: 'Transport',
+        amount: 500,
+        category: ExpenseCategory.transport,
+        spentOn: DateTime.now(),
+      );
+      final sale = await sell();
+
+      // A push starts and pauses on the expense; the trader retries the
+      // product meanwhile.
+      final running = sync.syncNow();
+      await backend.paused.future;
+      serverFixed = true;
+      final retry = sync.retryStuck(seq: stuck.seq);
+      backend.release.complete();
+      await running;
+      await retry;
+      // The retry's sync was queued behind the running one; let it finish.
+      for (var i = 0; i < 20 && (await outbox()).isNotEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+
+      expect(await outbox(), isEmpty);
+      expect(pushedSaleIds(backend), {sale});
+      expect(sync.state.stuckTotal, 0);
+    });
+
+    test(
+      'a blocked row whose stuck root is gone goes out on the next sync',
+      () async {
+        final sale = await sell();
+        final row = (await outbox()).single;
+        // Left behind by an earlier run: blocked by a row that no longer exists.
+        await (db.update(db.outbox)..where((o) => o.seq.equals(row.seq))).write(
+          const OutboxCompanion(
+            status: Value(OutboxStatus.blocked),
+            blockedBySeq: Value(9999),
+          ),
+        );
+        final backend = _ScriptedBackend((e, p) => null);
+
+        await start(backend).syncNow();
+
+        expect(await outbox(), isEmpty);
+        expect(pushedSaleIds(backend), {sale});
+      },
+    );
+
     test('with no seq, releases every set-aside row', () async {
       final a = await sell();
       final b = await sell();
@@ -574,7 +666,33 @@ void main() {
     expect(item.amount, sale.total);
     expect(item.errorCode, '42501');
     expect(item.blockedCount, 1);
+    // What it blocks is listed under it, so nothing set aside is hidden.
+    final credit = item.blocked.single;
+    expect(credit.entity, 'credit');
+    expect(credit.title, 'Credit: Ada');
+    expect(credit.seq, isNot(item.seq));
     // The payload keeps the exact sale time; the table stores whole seconds.
     expect(item.at.difference(sale.soldAt).inSeconds, 0);
   });
+
+  test(
+    'watchStuck lists a blocked row whose root is gone on its own',
+    () async {
+      await sell();
+      final row = (await outbox()).single;
+      await (db.update(db.outbox)..where((o) => o.seq.equals(row.seq))).write(
+        const OutboxCompanion(
+          status: Value(OutboxStatus.blocked),
+          blockedBySeq: Value(9999),
+        ),
+      );
+      final sync = start(_ScriptedBackend((e, p) => null));
+
+      final items = await sync.watchStuck().first;
+
+      expect(items.single.seq, row.seq);
+      expect(items.single.entity, 'sale');
+      expect(items.single.blocked, isEmpty);
+    },
+  );
 }

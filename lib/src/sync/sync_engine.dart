@@ -76,7 +76,7 @@ class StuckItem {
     required this.at,
     required this.errorCode,
     this.amount,
-    this.blockedCount = 0,
+    this.blocked = const [],
   });
 
   /// The stuck row's outbox seq; pass it to [SyncEngine.retryStuck].
@@ -97,8 +97,10 @@ class StuckItem {
   /// The code recorded with the refusal; see `stuckReason` for its wording.
   final String errorCode;
 
-  /// Rows waiting on this one.
-  final int blockedCount;
+  /// Changes waiting on this one, oldest first. They go out when it does.
+  final List<StuckItem> blocked;
+
+  int get blockedCount => blocked.length;
 }
 
 class SyncResult {
@@ -449,6 +451,8 @@ class DriftSyncEngine implements SyncEngine {
   Future<_PushRun> _push(String trader) async {
     final run = _PushRun();
 
+    await _releaseOrphans();
+
     // What earlier runs set aside still blocks the rows that depend on it.
     // Key → seq of the stuck row at the root of the chain.
     final blockedBy = <String, int>{};
@@ -577,6 +581,25 @@ class DriftSyncEngine implements SyncEngine {
     await _recordDecisions(trader, run.decisions);
     return run;
   }
+
+  /// Puts back to pending every blocked row whose root is no longer stuck.
+  ///
+  /// A push decides blocking from what was stuck when it started. If the
+  /// trader retries the root while that push is still running, the push can
+  /// still mark a later row blocked by it; once the root goes out, nothing
+  /// else would ever release that row.
+  Future<void> _releaseOrphans() => _db.customUpdate(
+    'UPDATE outbox SET status = ?, blocked_by_seq = NULL '
+    'WHERE status = ? AND (blocked_by_seq IS NULL OR blocked_by_seq NOT IN '
+    '(SELECT seq FROM outbox WHERE status = ?))',
+    variables: [
+      Variable.withString(OutboxStatus.pending),
+      Variable.withString(OutboxStatus.blocked),
+      Variable.withString(OutboxStatus.stuck),
+    ],
+    updates: {_db.outbox},
+    updateKind: UpdateKind.update,
+  );
 
   bool _unknownLimitReached(OutboxRow row) =>
       _countsAsAttempt(row) && row.attempts + 1 >= _unknownAttemptLimit;
@@ -726,50 +749,78 @@ class DriftSyncEngine implements SyncEngine {
     final names = {
       for (final p in await _db.select(_db.products).get()) p.id: p.name,
     };
+    final stuckSeqs = {
+      for (final row in setAside)
+        if (row.status == OutboxStatus.stuck) row.seq,
+    };
     final items = <StuckItem>[];
     for (final row in setAside) {
-      if (row.status != OutboxStatus.stuck) continue;
-      final p = jsonDecode(row.payloadJson) as Map<String, dynamic>;
-      final product = names[p['product_id']] ?? 'Unknown product';
-      final (String title, int? amount, String? at) = switch (row.entity) {
-        'sale' => (
-          '$product × ${p['qty']}',
-          p['total'] as int?,
-          p['sold_at'] as String?,
-        ),
-        'credit' => (
-          'Credit: ${p['customer_name'] ?? p['product'] ?? 'customer'}',
-          p['amount'] as int?,
-          p['sold_at'] as String?,
-        ),
-        'expense' => (
-          '${p['description'] ?? 'Expense'}',
-          p['amount'] as int?,
-          p['spent_on'] as String?,
-        ),
-        'product' => (
-          '${p['name'] ?? names[row.entityId] ?? 'Product'}',
-          null,
-          null,
-        ),
-        'stock_adjustment' => ('Stock change: $product', null, null),
-        _ => (row.entity, null, null),
-      };
+      final root = row.blockedBySeq;
+      // A blocked row is listed under its root. One whose root is no longer
+      // stuck is listed on its own, so it is never hidden; the next sync
+      // releases it.
+      if (row.status != OutboxStatus.stuck && stuckSeqs.contains(root)) {
+        continue;
+      }
       items.add(
-        StuckItem(
-          seq: row.seq,
-          entity: row.entity,
-          title: title,
-          amount: amount,
-          at:
-              (at == null ? null : DateTime.tryParse(at)?.toLocal()) ??
-              row.createdAt,
-          errorCode: row.lastErrorCode ?? '',
-          blockedCount: setAside.where((r) => r.blockedBySeq == row.seq).length,
+        _describe(
+          row,
+          names,
+          blocked: [
+            for (final dependent in setAside)
+              if (row.status == OutboxStatus.stuck &&
+                  dependent.blockedBySeq == row.seq)
+                _describe(dependent, names),
+          ],
         ),
       );
     }
     return items;
+  }
+
+  /// What the trader will recognise a queued change by.
+  StuckItem _describe(
+    OutboxRow row,
+    Map<String, String> names, {
+    List<StuckItem> blocked = const [],
+  }) {
+    final p = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+    final product = names[p['product_id']] ?? 'Unknown product';
+    final (String title, int? amount, String? at) = switch (row.entity) {
+      'sale' => (
+        '$product × ${p['qty']}',
+        p['total'] as int?,
+        p['sold_at'] as String?,
+      ),
+      'credit' => (
+        'Credit: ${p['customer_name'] ?? p['product'] ?? 'customer'}',
+        p['amount'] as int?,
+        p['sold_at'] as String?,
+      ),
+      'expense' => (
+        '${p['description'] ?? 'Expense'}',
+        p['amount'] as int?,
+        p['spent_on'] as String?,
+      ),
+      'product' => (
+        '${p['name'] ?? names[row.entityId] ?? 'Product'}',
+        null,
+        null,
+      ),
+      'stock_adjustment' => ('Stock change: $product', null, null),
+      _ => (row.entity, null, null),
+    };
+    return StuckItem(
+      seq: row.seq,
+      entity: row.entity,
+      title: title,
+      amount: amount,
+      at:
+          (at == null ? null : DateTime.tryParse(at)?.toLocal()) ??
+          row.createdAt,
+      errorCode: row.lastErrorCode ?? '',
+      blocked: blocked,
+    );
   }
 
   @override

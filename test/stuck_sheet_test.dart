@@ -67,7 +67,17 @@ StuckItem sale(int seq, {String code = '42501', int blocked = 0}) => StuckItem(
   amount: 18400,
   at: DateTime.now().subtract(const Duration(hours: 3)),
   errorCode: code,
-  blockedCount: blocked,
+  blocked: [
+    for (var i = 1; i <= blocked; i++)
+      StuckItem(
+        seq: seq + i,
+        entity: 'credit',
+        title: 'Credit: Customer $i',
+        amount: 5000,
+        at: DateTime.now().subtract(const Duration(hours: 3)),
+        errorCode: '',
+      ),
+  ],
 );
 
 Future<_StuckEngine> _pumpRow(WidgetTester tester, _StuckEngine engine) async {
@@ -136,6 +146,13 @@ void main() {
       expect(find.textContaining('₦18,400'), findsOneWidget);
       expect(find.textContaining("doesn't have permission"), findsOneWidget);
       expect(find.text('+ 1 change waiting on it'), findsOneWidget);
+      // Listed under the item that blocks it, not just counted.
+      final blocked = find.text('Credit: Customer 1 · ₦5,000');
+      expect(blocked, findsOneWidget);
+      expect(
+        tester.getTopLeft(blocked).dy,
+        greaterThan(tester.getTopLeft(find.text('Palm Oil (25L) × 2')).dy),
+      );
     });
   });
 
