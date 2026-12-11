@@ -20,6 +20,7 @@ class SyncState {
     this.lastSyncAt,
     this.restoring = false,
     this.restoredRows = 0,
+    this.preview = false,
   });
 
   final bool online;
@@ -49,6 +50,10 @@ class SyncState {
   /// server never says how many rows are coming, so a proportion would have to
   /// be invented. A number that climbs is honest and still shows progress.
   final int restoredRows;
+
+  /// True for the web design preview, which has no backend: nothing is ever
+  /// sent anywhere, so the status must not claim a backup.
+  final bool preview;
 
   bool get hasPending => pendingTotal > 0;
 }
@@ -574,10 +579,17 @@ class DriftSyncEngine implements SyncEngine {
 
 /// Always-online, nothing-pending engine for the web preview and for
 /// widget tests that don't exercise sync.
+///
+/// The web preview builds it with [preview] set, so the dashboard says
+/// "Preview — not backed up" instead of a backup that never happened.
 class NoopSyncEngine implements SyncEngine {
-  NoopSyncEngine({DateTime? lastSyncAt}) : _lastSyncAt = lastSyncAt;
+  NoopSyncEngine({DateTime? lastSyncAt, this.preview = false})
+    : _lastSyncAt = lastSyncAt;
 
   final DateTime? _lastSyncAt;
+
+  /// Marks this as the web preview's engine; see [SyncState.preview].
+  final bool preview;
 
   @override
   SyncState get state => SyncState(
@@ -585,6 +597,7 @@ class NoopSyncEngine implements SyncEngine {
     pendingSales: 0,
     pendingTotal: 0,
     lastSyncAt: _lastSyncAt,
+    preview: preview,
   );
 
   @override
