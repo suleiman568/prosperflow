@@ -152,9 +152,24 @@ class Meta extends Table {
   Set<Column> get primaryKey => {key};
 }
 
+/// Where an outbox row stands. Stored as text in [Outbox.status].
+abstract final class OutboxStatus {
+  /// Waiting its turn to be pushed.
+  static const pending = 'pending';
+
+  /// The server refused this row for a reason specific to it. Set aside so the
+  /// rows behind it can still go out; the trader retries it by hand.
+  static const stuck = 'stuck';
+
+  /// Depends on a stuck row (see [Outbox.blockedBySeq]), so sending it first
+  /// would put it on the server out of order. Released with that row.
+  static const blocked = 'blocked';
+}
+
 /// Outbox per Backend Plan §5: every local write appends a mutation here;
 /// a background task flushes it to the server in order (Stage 3).
 @DataClassName('OutboxRow')
+@TableIndex(name: 'outbox_status_seq', columns: {#status, #seq})
 class Outbox extends Table {
   IntColumn get seq => integer().autoIncrement()();
   TextColumn get entity => text()();
@@ -162,6 +177,27 @@ class Outbox extends Table {
   TextColumn get op => text()();
   TextColumn get payloadJson => text()();
   DateTimeColumn get createdAt => dateTime()();
+
+  // v7: a row the server refuses no longer holds up the rows behind it.
+
+  /// One of [OutboxStatus]. Only `pending` rows are pushed.
+  TextColumn get status =>
+      text().withDefault(const Constant(OutboxStatus.pending))();
+
+  /// Failed attempts with an error that could not be classified. Such a row is
+  /// set aside only after enough of them, spread over enough time.
+  IntColumn get attempts => integer().withDefault(const Constant(0))();
+
+  /// Postgres/PostgREST code (or a client-side label) of the last failure.
+  TextColumn get lastErrorCode => text().nullable()();
+
+  /// Readable message of the last failure, for the review sheet and reports.
+  TextColumn get lastError => text().nullable()();
+
+  DateTimeColumn get lastAttemptAt => dateTime().nullable()();
+
+  /// For a `blocked` row, the `seq` of the stuck row it waits on.
+  IntColumn get blockedBySeq => integer().nullable()();
 }
 
 @DriftDatabase(
@@ -171,7 +207,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 7;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -242,6 +278,18 @@ class AppDatabase extends _$AppDatabase {
             ),
           );
         }
+      }
+      if (from < 7) {
+        // v7: outbox rows can be set aside. Every row already queued is
+        // simply pending, which is what the defaults say, so behaviour on
+        // upgrade is unchanged until something is actually refused.
+        await m.addColumn(outbox, outbox.status);
+        await m.addColumn(outbox, outbox.attempts);
+        await m.addColumn(outbox, outbox.lastErrorCode);
+        await m.addColumn(outbox, outbox.lastError);
+        await m.addColumn(outbox, outbox.lastAttemptAt);
+        await m.addColumn(outbox, outbox.blockedBySeq);
+        await m.createIndex(outboxStatusSeq);
       }
     },
   );

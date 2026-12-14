@@ -2536,6 +2536,73 @@ class $OutboxTable extends Outbox with TableInfo<$OutboxTable, OutboxRow> {
     type: DriftSqlType.dateTime,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(OutboxStatus.pending),
+  );
+  static const VerificationMeta _attemptsMeta = const VerificationMeta(
+    'attempts',
+  );
+  @override
+  late final GeneratedColumn<int> attempts = GeneratedColumn<int>(
+    'attempts',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _lastErrorCodeMeta = const VerificationMeta(
+    'lastErrorCode',
+  );
+  @override
+  late final GeneratedColumn<String> lastErrorCode = GeneratedColumn<String>(
+    'last_error_code',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _lastErrorMeta = const VerificationMeta(
+    'lastError',
+  );
+  @override
+  late final GeneratedColumn<String> lastError = GeneratedColumn<String>(
+    'last_error',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _lastAttemptAtMeta = const VerificationMeta(
+    'lastAttemptAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> lastAttemptAt =
+      GeneratedColumn<DateTime>(
+        'last_attempt_at',
+        aliasedName,
+        true,
+        type: DriftSqlType.dateTime,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _blockedBySeqMeta = const VerificationMeta(
+    'blockedBySeq',
+  );
+  @override
+  late final GeneratedColumn<int> blockedBySeq = GeneratedColumn<int>(
+    'blocked_by_seq',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     seq,
@@ -2544,6 +2611,12 @@ class $OutboxTable extends Outbox with TableInfo<$OutboxTable, OutboxRow> {
     op,
     payloadJson,
     createdAt,
+    status,
+    attempts,
+    lastErrorCode,
+    lastError,
+    lastAttemptAt,
+    blockedBySeq,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -2603,6 +2676,51 @@ class $OutboxTable extends Outbox with TableInfo<$OutboxTable, OutboxRow> {
     } else if (isInserting) {
       context.missing(_createdAtMeta);
     }
+    if (data.containsKey('status')) {
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    }
+    if (data.containsKey('attempts')) {
+      context.handle(
+        _attemptsMeta,
+        attempts.isAcceptableOrUnknown(data['attempts']!, _attemptsMeta),
+      );
+    }
+    if (data.containsKey('last_error_code')) {
+      context.handle(
+        _lastErrorCodeMeta,
+        lastErrorCode.isAcceptableOrUnknown(
+          data['last_error_code']!,
+          _lastErrorCodeMeta,
+        ),
+      );
+    }
+    if (data.containsKey('last_error')) {
+      context.handle(
+        _lastErrorMeta,
+        lastError.isAcceptableOrUnknown(data['last_error']!, _lastErrorMeta),
+      );
+    }
+    if (data.containsKey('last_attempt_at')) {
+      context.handle(
+        _lastAttemptAtMeta,
+        lastAttemptAt.isAcceptableOrUnknown(
+          data['last_attempt_at']!,
+          _lastAttemptAtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('blocked_by_seq')) {
+      context.handle(
+        _blockedBySeqMeta,
+        blockedBySeq.isAcceptableOrUnknown(
+          data['blocked_by_seq']!,
+          _blockedBySeqMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -2636,6 +2754,30 @@ class $OutboxTable extends Outbox with TableInfo<$OutboxTable, OutboxRow> {
         DriftSqlType.dateTime,
         data['${effectivePrefix}created_at'],
       )!,
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status'],
+      )!,
+      attempts: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}attempts'],
+      )!,
+      lastErrorCode: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}last_error_code'],
+      ),
+      lastError: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}last_error'],
+      ),
+      lastAttemptAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}last_attempt_at'],
+      ),
+      blockedBySeq: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}blocked_by_seq'],
+      ),
     );
   }
 
@@ -2652,6 +2794,23 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
   final String op;
   final String payloadJson;
   final DateTime createdAt;
+
+  /// One of [OutboxStatus]. Only `pending` rows are pushed.
+  final String status;
+
+  /// Failed attempts with an error that could not be classified. Such a row is
+  /// set aside only after enough of them, spread over enough time.
+  final int attempts;
+
+  /// Postgres/PostgREST code (or a client-side label) of the last failure.
+  final String? lastErrorCode;
+
+  /// Readable message of the last failure, for the review sheet and reports.
+  final String? lastError;
+  final DateTime? lastAttemptAt;
+
+  /// For a `blocked` row, the `seq` of the stuck row it waits on.
+  final int? blockedBySeq;
   const OutboxRow({
     required this.seq,
     required this.entity,
@@ -2659,6 +2818,12 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
     required this.op,
     required this.payloadJson,
     required this.createdAt,
+    required this.status,
+    required this.attempts,
+    this.lastErrorCode,
+    this.lastError,
+    this.lastAttemptAt,
+    this.blockedBySeq,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -2669,6 +2834,20 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
     map['op'] = Variable<String>(op);
     map['payload_json'] = Variable<String>(payloadJson);
     map['created_at'] = Variable<DateTime>(createdAt);
+    map['status'] = Variable<String>(status);
+    map['attempts'] = Variable<int>(attempts);
+    if (!nullToAbsent || lastErrorCode != null) {
+      map['last_error_code'] = Variable<String>(lastErrorCode);
+    }
+    if (!nullToAbsent || lastError != null) {
+      map['last_error'] = Variable<String>(lastError);
+    }
+    if (!nullToAbsent || lastAttemptAt != null) {
+      map['last_attempt_at'] = Variable<DateTime>(lastAttemptAt);
+    }
+    if (!nullToAbsent || blockedBySeq != null) {
+      map['blocked_by_seq'] = Variable<int>(blockedBySeq);
+    }
     return map;
   }
 
@@ -2680,6 +2859,20 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
       op: Value(op),
       payloadJson: Value(payloadJson),
       createdAt: Value(createdAt),
+      status: Value(status),
+      attempts: Value(attempts),
+      lastErrorCode: lastErrorCode == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastErrorCode),
+      lastError: lastError == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastError),
+      lastAttemptAt: lastAttemptAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastAttemptAt),
+      blockedBySeq: blockedBySeq == null && nullToAbsent
+          ? const Value.absent()
+          : Value(blockedBySeq),
     );
   }
 
@@ -2695,6 +2888,12 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
       op: serializer.fromJson<String>(json['op']),
       payloadJson: serializer.fromJson<String>(json['payloadJson']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+      status: serializer.fromJson<String>(json['status']),
+      attempts: serializer.fromJson<int>(json['attempts']),
+      lastErrorCode: serializer.fromJson<String?>(json['lastErrorCode']),
+      lastError: serializer.fromJson<String?>(json['lastError']),
+      lastAttemptAt: serializer.fromJson<DateTime?>(json['lastAttemptAt']),
+      blockedBySeq: serializer.fromJson<int?>(json['blockedBySeq']),
     );
   }
   @override
@@ -2707,6 +2906,12 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
       'op': serializer.toJson<String>(op),
       'payloadJson': serializer.toJson<String>(payloadJson),
       'createdAt': serializer.toJson<DateTime>(createdAt),
+      'status': serializer.toJson<String>(status),
+      'attempts': serializer.toJson<int>(attempts),
+      'lastErrorCode': serializer.toJson<String?>(lastErrorCode),
+      'lastError': serializer.toJson<String?>(lastError),
+      'lastAttemptAt': serializer.toJson<DateTime?>(lastAttemptAt),
+      'blockedBySeq': serializer.toJson<int?>(blockedBySeq),
     };
   }
 
@@ -2717,6 +2922,12 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
     String? op,
     String? payloadJson,
     DateTime? createdAt,
+    String? status,
+    int? attempts,
+    Value<String?> lastErrorCode = const Value.absent(),
+    Value<String?> lastError = const Value.absent(),
+    Value<DateTime?> lastAttemptAt = const Value.absent(),
+    Value<int?> blockedBySeq = const Value.absent(),
   }) => OutboxRow(
     seq: seq ?? this.seq,
     entity: entity ?? this.entity,
@@ -2724,6 +2935,16 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
     op: op ?? this.op,
     payloadJson: payloadJson ?? this.payloadJson,
     createdAt: createdAt ?? this.createdAt,
+    status: status ?? this.status,
+    attempts: attempts ?? this.attempts,
+    lastErrorCode: lastErrorCode.present
+        ? lastErrorCode.value
+        : this.lastErrorCode,
+    lastError: lastError.present ? lastError.value : this.lastError,
+    lastAttemptAt: lastAttemptAt.present
+        ? lastAttemptAt.value
+        : this.lastAttemptAt,
+    blockedBySeq: blockedBySeq.present ? blockedBySeq.value : this.blockedBySeq,
   );
   OutboxRow copyWithCompanion(OutboxCompanion data) {
     return OutboxRow(
@@ -2735,6 +2956,18 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
           ? data.payloadJson.value
           : this.payloadJson,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      status: data.status.present ? data.status.value : this.status,
+      attempts: data.attempts.present ? data.attempts.value : this.attempts,
+      lastErrorCode: data.lastErrorCode.present
+          ? data.lastErrorCode.value
+          : this.lastErrorCode,
+      lastError: data.lastError.present ? data.lastError.value : this.lastError,
+      lastAttemptAt: data.lastAttemptAt.present
+          ? data.lastAttemptAt.value
+          : this.lastAttemptAt,
+      blockedBySeq: data.blockedBySeq.present
+          ? data.blockedBySeq.value
+          : this.blockedBySeq,
     );
   }
 
@@ -2746,14 +2979,32 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
           ..write('entityId: $entityId, ')
           ..write('op: $op, ')
           ..write('payloadJson: $payloadJson, ')
-          ..write('createdAt: $createdAt')
+          ..write('createdAt: $createdAt, ')
+          ..write('status: $status, ')
+          ..write('attempts: $attempts, ')
+          ..write('lastErrorCode: $lastErrorCode, ')
+          ..write('lastError: $lastError, ')
+          ..write('lastAttemptAt: $lastAttemptAt, ')
+          ..write('blockedBySeq: $blockedBySeq')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode =>
-      Object.hash(seq, entity, entityId, op, payloadJson, createdAt);
+  int get hashCode => Object.hash(
+    seq,
+    entity,
+    entityId,
+    op,
+    payloadJson,
+    createdAt,
+    status,
+    attempts,
+    lastErrorCode,
+    lastError,
+    lastAttemptAt,
+    blockedBySeq,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -2763,7 +3014,13 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
           other.entityId == this.entityId &&
           other.op == this.op &&
           other.payloadJson == this.payloadJson &&
-          other.createdAt == this.createdAt);
+          other.createdAt == this.createdAt &&
+          other.status == this.status &&
+          other.attempts == this.attempts &&
+          other.lastErrorCode == this.lastErrorCode &&
+          other.lastError == this.lastError &&
+          other.lastAttemptAt == this.lastAttemptAt &&
+          other.blockedBySeq == this.blockedBySeq);
 }
 
 class OutboxCompanion extends UpdateCompanion<OutboxRow> {
@@ -2773,6 +3030,12 @@ class OutboxCompanion extends UpdateCompanion<OutboxRow> {
   final Value<String> op;
   final Value<String> payloadJson;
   final Value<DateTime> createdAt;
+  final Value<String> status;
+  final Value<int> attempts;
+  final Value<String?> lastErrorCode;
+  final Value<String?> lastError;
+  final Value<DateTime?> lastAttemptAt;
+  final Value<int?> blockedBySeq;
   const OutboxCompanion({
     this.seq = const Value.absent(),
     this.entity = const Value.absent(),
@@ -2780,6 +3043,12 @@ class OutboxCompanion extends UpdateCompanion<OutboxRow> {
     this.op = const Value.absent(),
     this.payloadJson = const Value.absent(),
     this.createdAt = const Value.absent(),
+    this.status = const Value.absent(),
+    this.attempts = const Value.absent(),
+    this.lastErrorCode = const Value.absent(),
+    this.lastError = const Value.absent(),
+    this.lastAttemptAt = const Value.absent(),
+    this.blockedBySeq = const Value.absent(),
   });
   OutboxCompanion.insert({
     this.seq = const Value.absent(),
@@ -2788,6 +3057,12 @@ class OutboxCompanion extends UpdateCompanion<OutboxRow> {
     required String op,
     required String payloadJson,
     required DateTime createdAt,
+    this.status = const Value.absent(),
+    this.attempts = const Value.absent(),
+    this.lastErrorCode = const Value.absent(),
+    this.lastError = const Value.absent(),
+    this.lastAttemptAt = const Value.absent(),
+    this.blockedBySeq = const Value.absent(),
   }) : entity = Value(entity),
        entityId = Value(entityId),
        op = Value(op),
@@ -2800,6 +3075,12 @@ class OutboxCompanion extends UpdateCompanion<OutboxRow> {
     Expression<String>? op,
     Expression<String>? payloadJson,
     Expression<DateTime>? createdAt,
+    Expression<String>? status,
+    Expression<int>? attempts,
+    Expression<String>? lastErrorCode,
+    Expression<String>? lastError,
+    Expression<DateTime>? lastAttemptAt,
+    Expression<int>? blockedBySeq,
   }) {
     return RawValuesInsertable({
       if (seq != null) 'seq': seq,
@@ -2808,6 +3089,12 @@ class OutboxCompanion extends UpdateCompanion<OutboxRow> {
       if (op != null) 'op': op,
       if (payloadJson != null) 'payload_json': payloadJson,
       if (createdAt != null) 'created_at': createdAt,
+      if (status != null) 'status': status,
+      if (attempts != null) 'attempts': attempts,
+      if (lastErrorCode != null) 'last_error_code': lastErrorCode,
+      if (lastError != null) 'last_error': lastError,
+      if (lastAttemptAt != null) 'last_attempt_at': lastAttemptAt,
+      if (blockedBySeq != null) 'blocked_by_seq': blockedBySeq,
     });
   }
 
@@ -2818,6 +3105,12 @@ class OutboxCompanion extends UpdateCompanion<OutboxRow> {
     Value<String>? op,
     Value<String>? payloadJson,
     Value<DateTime>? createdAt,
+    Value<String>? status,
+    Value<int>? attempts,
+    Value<String?>? lastErrorCode,
+    Value<String?>? lastError,
+    Value<DateTime?>? lastAttemptAt,
+    Value<int?>? blockedBySeq,
   }) {
     return OutboxCompanion(
       seq: seq ?? this.seq,
@@ -2826,6 +3119,12 @@ class OutboxCompanion extends UpdateCompanion<OutboxRow> {
       op: op ?? this.op,
       payloadJson: payloadJson ?? this.payloadJson,
       createdAt: createdAt ?? this.createdAt,
+      status: status ?? this.status,
+      attempts: attempts ?? this.attempts,
+      lastErrorCode: lastErrorCode ?? this.lastErrorCode,
+      lastError: lastError ?? this.lastError,
+      lastAttemptAt: lastAttemptAt ?? this.lastAttemptAt,
+      blockedBySeq: blockedBySeq ?? this.blockedBySeq,
     );
   }
 
@@ -2850,6 +3149,24 @@ class OutboxCompanion extends UpdateCompanion<OutboxRow> {
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
     }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (attempts.present) {
+      map['attempts'] = Variable<int>(attempts.value);
+    }
+    if (lastErrorCode.present) {
+      map['last_error_code'] = Variable<String>(lastErrorCode.value);
+    }
+    if (lastError.present) {
+      map['last_error'] = Variable<String>(lastError.value);
+    }
+    if (lastAttemptAt.present) {
+      map['last_attempt_at'] = Variable<DateTime>(lastAttemptAt.value);
+    }
+    if (blockedBySeq.present) {
+      map['blocked_by_seq'] = Variable<int>(blockedBySeq.value);
+    }
     return map;
   }
 
@@ -2861,7 +3178,13 @@ class OutboxCompanion extends UpdateCompanion<OutboxRow> {
           ..write('entityId: $entityId, ')
           ..write('op: $op, ')
           ..write('payloadJson: $payloadJson, ')
-          ..write('createdAt: $createdAt')
+          ..write('createdAt: $createdAt, ')
+          ..write('status: $status, ')
+          ..write('attempts: $attempts, ')
+          ..write('lastErrorCode: $lastErrorCode, ')
+          ..write('lastError: $lastError, ')
+          ..write('lastAttemptAt: $lastAttemptAt, ')
+          ..write('blockedBySeq: $blockedBySeq')
           ..write(')'))
         .toString();
   }
@@ -3496,6 +3819,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $StockAdjustmentsTable stockAdjustments = $StockAdjustmentsTable(
     this,
   );
+  late final Index outboxStatusSeq = Index(
+    'outbox_status_seq',
+    'CREATE INDEX outbox_status_seq ON outbox (status, seq)',
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -3508,6 +3835,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     outbox,
     meta,
     stockAdjustments,
+    outboxStatusSeq,
   ];
 }
 
@@ -4695,6 +5023,12 @@ typedef $$OutboxTableCreateCompanionBuilder =
       required String op,
       required String payloadJson,
       required DateTime createdAt,
+      Value<String> status,
+      Value<int> attempts,
+      Value<String?> lastErrorCode,
+      Value<String?> lastError,
+      Value<DateTime?> lastAttemptAt,
+      Value<int?> blockedBySeq,
     });
 typedef $$OutboxTableUpdateCompanionBuilder =
     OutboxCompanion Function({
@@ -4704,6 +5038,12 @@ typedef $$OutboxTableUpdateCompanionBuilder =
       Value<String> op,
       Value<String> payloadJson,
       Value<DateTime> createdAt,
+      Value<String> status,
+      Value<int> attempts,
+      Value<String?> lastErrorCode,
+      Value<String?> lastError,
+      Value<DateTime?> lastAttemptAt,
+      Value<int?> blockedBySeq,
     });
 
 class $$OutboxTableFilterComposer
@@ -4742,6 +5082,36 @@ class $$OutboxTableFilterComposer
 
   ColumnFilters<DateTime> get createdAt => $composableBuilder(
     column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get attempts => $composableBuilder(
+    column: $table.attempts,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get lastErrorCode => $composableBuilder(
+    column: $table.lastErrorCode,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get lastError => $composableBuilder(
+    column: $table.lastError,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get lastAttemptAt => $composableBuilder(
+    column: $table.lastAttemptAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get blockedBySeq => $composableBuilder(
+    column: $table.blockedBySeq,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -4784,6 +5154,36 @@ class $$OutboxTableOrderingComposer
     column: $table.createdAt,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get attempts => $composableBuilder(
+    column: $table.attempts,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get lastErrorCode => $composableBuilder(
+    column: $table.lastErrorCode,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get lastError => $composableBuilder(
+    column: $table.lastError,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get lastAttemptAt => $composableBuilder(
+    column: $table.lastAttemptAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get blockedBySeq => $composableBuilder(
+    column: $table.blockedBySeq,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$OutboxTableAnnotationComposer
@@ -4814,6 +5214,30 @@ class $$OutboxTableAnnotationComposer
 
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<int> get attempts =>
+      $composableBuilder(column: $table.attempts, builder: (column) => column);
+
+  GeneratedColumn<String> get lastErrorCode => $composableBuilder(
+    column: $table.lastErrorCode,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get lastError =>
+      $composableBuilder(column: $table.lastError, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get lastAttemptAt => $composableBuilder(
+    column: $table.lastAttemptAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get blockedBySeq => $composableBuilder(
+    column: $table.blockedBySeq,
+    builder: (column) => column,
+  );
 }
 
 class $$OutboxTableTableManager
@@ -4850,6 +5274,12 @@ class $$OutboxTableTableManager
                 Value<String> op = const Value.absent(),
                 Value<String> payloadJson = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<int> attempts = const Value.absent(),
+                Value<String?> lastErrorCode = const Value.absent(),
+                Value<String?> lastError = const Value.absent(),
+                Value<DateTime?> lastAttemptAt = const Value.absent(),
+                Value<int?> blockedBySeq = const Value.absent(),
               }) => OutboxCompanion(
                 seq: seq,
                 entity: entity,
@@ -4857,6 +5287,12 @@ class $$OutboxTableTableManager
                 op: op,
                 payloadJson: payloadJson,
                 createdAt: createdAt,
+                status: status,
+                attempts: attempts,
+                lastErrorCode: lastErrorCode,
+                lastError: lastError,
+                lastAttemptAt: lastAttemptAt,
+                blockedBySeq: blockedBySeq,
               ),
           createCompanionCallback:
               ({
@@ -4866,6 +5302,12 @@ class $$OutboxTableTableManager
                 required String op,
                 required String payloadJson,
                 required DateTime createdAt,
+                Value<String> status = const Value.absent(),
+                Value<int> attempts = const Value.absent(),
+                Value<String?> lastErrorCode = const Value.absent(),
+                Value<String?> lastError = const Value.absent(),
+                Value<DateTime?> lastAttemptAt = const Value.absent(),
+                Value<int?> blockedBySeq = const Value.absent(),
               }) => OutboxCompanion.insert(
                 seq: seq,
                 entity: entity,
@@ -4873,6 +5315,12 @@ class $$OutboxTableTableManager
                 op: op,
                 payloadJson: payloadJson,
                 createdAt: createdAt,
+                status: status,
+                attempts: attempts,
+                lastErrorCode: lastErrorCode,
+                lastError: lastError,
+                lastAttemptAt: lastAttemptAt,
+                blockedBySeq: blockedBySeq,
               ),
           withReferenceMapper: (p0) => p0
               .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
