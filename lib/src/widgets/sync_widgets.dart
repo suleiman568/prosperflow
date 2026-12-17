@@ -69,12 +69,15 @@ class SyncStatusRow extends StatelessWidget {
     // Green is reserved for "your work is safe on the server". A restore in
     // flight has not earned it yet, so it takes the calm gray too.
     final pendingOrOffline =
-        !state.online || state.hasPending || state.restoring;
+        !state.online || state.hasPending || state.restoring || state.preview;
     // Stuck outranks everything but a restore: it is the one state the
     // trader has to act on, and waiting will not clear it.
     final stuck = state.hasStuck && !state.restoring;
     final String text;
-    if (stuck) {
+    if (state.preview) {
+      // The web preview has no backend: there is no backup to report.
+      text = 'Preview — not backed up';
+    } else if (stuck) {
       final n = state.stuckSales;
       text = n > 0
           ? "⚠ ${countNoun(n, 'sale')} couldn't be saved to your account. "
@@ -213,6 +216,10 @@ class RefreshableViewport extends StatelessWidget {
 /// Manual sync with the design's toasts (handoff §6).
 Future<void> runManualSync(BuildContext context) async {
   final engine = AppScope.syncOf(context);
+  if (engine.state.preview) {
+    showAppToast(context, 'Preview — nothing is backed up');
+    return;
+  }
   if (!engine.state.online) {
     showAppToast(context, '📴 No connection — will back up when online');
     return;
