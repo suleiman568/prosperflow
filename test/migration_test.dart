@@ -1,6 +1,8 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/drift.dart' hide isNull;
+import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
@@ -8,6 +10,9 @@ import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:prosperflow/src/data/db/app_database.dart';
 import 'package:prosperflow/src/data/drift_store.dart';
 import 'package:prosperflow/src/data/models.dart';
+import 'package:prosperflow/src/sync/sync_backend.dart';
+import 'package:prosperflow/src/sync/sync_engine.dart';
+import 'package:prosperflow/src/telemetry/error_reporter.dart';
 
 /// Hand-written copy of the v2 schema (before sales.unit_cost existed),
 /// matching drift's generated DDL: snake_case columns, dateTimes as INTEGER.
@@ -79,6 +84,49 @@ CREATE TABLE "outbox" ("seq" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "entity
 CREATE TABLE "meta" ("key" TEXT NOT NULL, "value" TEXT NOT NULL, PRIMARY KEY ("key"));
 CREATE TABLE "stock_adjustments" ("id" TEXT NOT NULL, "product_id" TEXT NOT NULL, "delta" INTEGER NOT NULL, "reason" TEXT NOT NULL, "created_at" INTEGER NOT NULL, "synced" INTEGER NOT NULL DEFAULT 0 CHECK ("synced" IN (0, 1)), PRIMARY KEY ("id"));
 ''';
+
+/// Accepts every write and records it, in order; the server holds nothing
+/// to pull.
+class _RecordingBackend implements SyncBackend {
+  final applied = <(String, String, Map<String, dynamic>)>[];
+
+  @override
+  bool get canPush => true;
+
+  @override
+  Future<void> apply(
+    String entity,
+    String op,
+    Map<String, dynamic> payload, {
+    required String trader,
+  }) async => applied.add((entity, op, payload));
+
+  @override
+  Future<PullPage> fetchSince(
+    String entity,
+    PullCursor? cursor, {
+    int limit = 200,
+  }) async => const PullPage(rows: [], cursor: null);
+}
+
+class _RecordingReporter implements ErrorReporter {
+  final issues = <String>[];
+
+  @override
+  Future<void> reportIssue(
+    String kind, {
+    Object? error,
+    StackTrace? stackTrace,
+    Map<String, String> tags = const {},
+  }) async => issues.add(kind);
+
+  @override
+  Future<void> reportCrash(Object error, StackTrace stackTrace) async =>
+      issues.add('crash');
+
+  @override
+  Future<void> setTrader(String? traderId) async {}
+}
 
 void main() {
   test(
@@ -275,5 +323,228 @@ void main() {
         .get()
         .then((rows) => rows.map((r) => r.status).toList());
     expect(statuses, [OutboxStatus.pending, OutboxStatus.pending]);
+  });
+
+  test('v6 → v7 on a phone with real data: every sale and credit survives, '
+      'and queued work goes out', () async {
+    final dir = await Directory.systemTemp.createTemp('prosperflow_v7_data');
+    final file = File('${dir.path}/app.db');
+    addTearDown(() => dir.delete(recursive: true));
+
+    // A v6 phone mid-day: one sale and one paid credit sale already backed
+    // up, then — offline — a cash sale and a credit sale still in the outbox.
+    // Rows are written the way the v6 app wrote them: dates as whole seconds
+    // in the tables, ISO strings in the outbox payloads.
+    final now = DateTime.now();
+    final at = now.millisecondsSinceEpoch ~/ 1000;
+    final iso = now.toIso8601String();
+    String q(Object? v) => v == null
+        ? 'NULL'
+        : v is String
+        ? "'${v.replaceAll("'", "''")}'"
+        : '$v';
+
+    final raw = sqlite.sqlite3.open(file.path);
+    raw.execute(_v6Schema);
+    raw.execute('''
+      INSERT INTO meta (key, value) VALUES ('${DriftStore.traderKey}', 'trader-v6');
+      INSERT INTO products
+        (id, name, unit, stock, buy_price, sell_price, updated_at, synced)
+      VALUES ('p-oil', 'Palm Oil (25L)', 'bottles', 10, 6800, 9200, $at, 1);
+    ''');
+
+    void sale(
+      String id, {
+      required int qty,
+      required String method,
+      String? customer,
+      required bool synced,
+    }) => raw.execute('''
+      INSERT INTO sales
+        (id, product_id, qty, unit_price, unit_cost, list_price, total,
+         method, fulfilment, customer_name, location, sold_at, synced)
+      VALUES (${q(id)}, 'p-oil', $qty, 9200, 6800, NULL, ${9200 * qty},
+              ${q(method)}, 'walkIn', ${q(customer)}, NULL, $at,
+              ${synced ? 1 : 0});
+    ''');
+
+    void credit(
+      String saleId, {
+      required String customer,
+      required int amount,
+      required String status,
+      required bool synced,
+    }) => raw.execute('''
+      INSERT INTO credits
+        (sale_id, customer_name, amount, product, status, sold_at, paid_at,
+         updated_at, synced)
+      VALUES (${q(saleId)}, ${q(customer)}, $amount, 'Palm Oil (25L) × 1',
+              ${q(status)}, $at, ${status == 'paid' ? at : 'NULL'}, $at,
+              ${synced ? 1 : 0});
+    ''');
+
+    void queue(String entity, String id, Map<String, Object?> payload) =>
+        raw.execute('''
+          INSERT INTO outbox (entity, entity_id, op, payload_json, created_at)
+          VALUES (${q(entity)}, ${q(id)}, 'create', ${q(jsonEncode(payload))},
+                  $at);
+        ''');
+
+    Map<String, Object?> salePayload(
+      String id, {
+      required int qty,
+      required String method,
+      String? customer,
+    }) => {
+      'id': id,
+      'product_id': 'p-oil',
+      'qty': qty,
+      'unit_price': 9200,
+      'unit_cost': 6800,
+      'list_price': null,
+      'total': 9200 * qty,
+      'method': method,
+      'fulfilment': 'walkIn',
+      'customer_name': customer,
+      'location': null,
+      'sold_at': iso,
+    };
+
+    // Backed up before the upgrade.
+    sale('s-synced', qty: 1, method: 'cash', synced: true);
+    sale('s-paid', qty: 1, method: 'credit', customer: 'Bola', synced: true);
+    credit(
+      's-paid',
+      customer: 'Bola',
+      amount: 9200,
+      status: 'paid',
+      synced: true,
+    );
+
+    // Recorded offline, still queued.
+    sale('s-cash', qty: 2, method: 'cash', synced: false);
+    queue('sale', 's-cash', salePayload('s-cash', qty: 2, method: 'cash'));
+    sale('s-owed', qty: 1, method: 'credit', customer: 'Ada', synced: false);
+    credit(
+      's-owed',
+      customer: 'Ada',
+      amount: 9200,
+      status: 'owed',
+      synced: false,
+    );
+    queue(
+      'sale',
+      's-owed',
+      salePayload('s-owed', qty: 1, method: 'credit', customer: 'Ada'),
+    );
+    queue('credit', 's-owed', {
+      'sale_id': 's-owed',
+      'customer_name': 'Ada',
+      'amount': 9200,
+      'product': 'Palm Oil (25L) × 1',
+      'status': 'owed',
+      'sold_at': iso,
+      'updated_at': iso,
+    });
+
+    raw.execute('PRAGMA user_version = 6;');
+    raw.dispose();
+
+    // Opening the app database runs onUpgrade 6 → 7.
+    final db = AppDatabase(NativeDatabase(file));
+    addTearDown(db.close);
+    expect(
+      await db
+          .customSelect('PRAGMA user_version')
+          .getSingle()
+          .then((r) => r.data['user_version']),
+      7,
+    );
+
+    Future<void> expectLedgerIntact() async {
+      final sales = {for (final s in await db.select(db.sales).get()) s.id: s};
+      expect(
+        sales.keys,
+        unorderedEquals(['s-synced', 's-paid', 's-cash', 's-owed']),
+      );
+      expect(sales['s-cash']!.total, 18400);
+      expect(sales['s-cash']!.qty, 2);
+      expect(sales['s-owed']!.customerName, 'Ada');
+      expect(sales['s-owed']!.unitCost, 6800);
+
+      final credits = {
+        for (final c in await db.select(db.credits).get()) c.saleId: c,
+      };
+      expect(credits.keys, unorderedEquals(['s-paid', 's-owed']));
+      expect(credits['s-paid']!.status, CreditStatus.paid);
+      expect(credits['s-paid']!.paidAt, isNotNull);
+      expect(credits['s-owed']!.status, CreditStatus.owed);
+      expect(credits['s-owed']!.customerName, 'Ada');
+      expect(credits['s-owed']!.amount, 9200);
+    }
+
+    // (a) Every sale and credit is still there after the upgrade.
+    await expectLedgerIntact();
+
+    // (b) The queued rows are pending, in their original order.
+    final queued = await (db.select(
+      db.outbox,
+    )..orderBy([(o) => OrderingTerm.asc(o.seq)])).get();
+    expect(queued.map((r) => (r.entity, r.entityId)), [
+      ('sale', 's-cash'),
+      ('sale', 's-owed'),
+      ('credit', 's-owed'),
+    ]);
+    for (final row in queued) {
+      expect(row.status, OutboxStatus.pending);
+      expect(row.attempts, 0);
+      expect(row.blockedBySeq, isNull);
+      expect(row.lastErrorCode, isNull);
+    }
+
+    // ...and they go out with the v7 sync engine.
+    final backend = _RecordingBackend();
+    final reporter = _RecordingReporter();
+    final connectivity = StreamController<bool>.broadcast();
+    final engine = DriftSyncEngine(
+      db,
+      backend,
+      connectivity: connectivity.stream,
+      writeDebounce: const Duration(hours: 1),
+      reporter: reporter,
+    );
+    addTearDown(connectivity.close);
+    addTearDown(engine.dispose);
+
+    final result = await engine.syncNow();
+
+    expect(result.failed, isFalse);
+    expect(result.setAside, 0);
+    expect(result.pushedSales, 2);
+    expect(reporter.issues, isEmpty);
+    expect(backend.applied.map((a) => (a.$1, a.$2)), [
+      ('sale', 'create'),
+      ('sale', 'create'),
+      ('credit', 'create'),
+    ]);
+    expect(backend.applied[0].$3['id'], 's-cash');
+    expect(backend.applied[0].$3['total'], 18400);
+    expect(backend.applied[1].$3['id'], 's-owed');
+    expect(backend.applied[2].$3['sale_id'], 's-owed');
+    expect(backend.applied[2].$3['customer_name'], 'Ada');
+
+    expect(await db.select(db.outbox).get(), isEmpty);
+    expect(engine.state.hasPending, isFalse);
+    expect(engine.state.hasStuck, isFalse);
+    final unsynced = await db
+        .customSelect(
+          'SELECT id FROM sales WHERE synced = 0 '
+          'UNION ALL SELECT sale_id FROM credits WHERE synced = 0',
+        )
+        .get();
+    expect(unsynced, isEmpty, reason: 'everything pushed is marked synced');
+
+    // Syncing changed nothing in the ledger itself.
+    await expectLedgerIntact();
   });
 }
