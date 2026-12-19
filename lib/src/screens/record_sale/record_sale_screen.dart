@@ -384,28 +384,35 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
                               : null,
                         ),
                         Expanded(
-                          child: TextField(
-                            controller: _qtyController,
-                            textAlign: TextAlign.center,
-                            keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true,
-                            ),
-                            inputFormatters: [
-                              FilteringTextInputFormatter.allow(
-                                RegExp(r'^\d{0,6}([.,]\d{0,2})?'),
+                          // Its own node, so a screen reader names the field
+                          // rather than reading the QTY and PRICE labels.
+                          child: Semantics(
+                            container: true,
+                            label: 'Quantity',
+                            child: TextField(
+                              controller: _qtyController,
+                              textAlign: TextAlign.center,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                              inputFormatters: [
+                                FilteringTextInputFormatter.allow(
+                                  RegExp(r'^\d{0,6}([.,]\d{0,2})?'),
+                                ),
+                              ],
+                              onChanged: (text) =>
+                                  setState(() => _qty = parseQty(text)),
+                              style: AppText.style(
+                                FontWeight.w700,
+                                16,
+                                overStock
+                                    ? AppColors.negative
+                                    : AppColors.textPrimary,
                               ),
-                            ],
-                            onChanged: (text) =>
-                                setState(() => _qty = parseQty(text)),
-                            style: AppText.style(
-                              FontWeight.w700,
-                              16,
-                              overStock
-                                  ? AppColors.negative
-                                  : AppColors.textPrimary,
-                            ),
-                            decoration: const InputDecoration.collapsed(
-                              hintText: '0.5',
+                              decoration: const InputDecoration.collapsed(
+                                hintText: '0.5',
+                              ),
                             ),
                           ),
                         ),

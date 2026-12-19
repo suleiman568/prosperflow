@@ -55,6 +55,7 @@ void main() {
       expect(find.bySemanticsLabel('Decrease quantity'), findsOneWidget);
       expect(find.bySemanticsLabel('Increase quantity'), findsOneWidget);
       expect(find.bySemanticsLabel('Adjust price'), findsOneWidget);
+      expect(find.bySemanticsLabel('Quantity'), findsOneWidget);
       expect(find.bySemanticsLabel(RegExp('Change product')), findsOneWidget);
       handle.dispose();
     });
