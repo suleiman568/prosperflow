@@ -3,6 +3,7 @@ import 'package:drift/drift.dart';
 import '../data/db/app_database.dart';
 import '../data/drift_store.dart';
 import '../data/models.dart';
+import '../utils/qty.dart';
 import 'sync_backend.dart';
 
 /// Writes pulled rows into the local database.
@@ -117,7 +118,9 @@ class PullIngest {
           SalesCompanion.insert(
             id: id,
             productId: row['product_id'] as String,
-            qty: row['qty'] as int,
+            // numeric on the server since half-bottle sales; JSON may carry
+            // 1, 1.0 or 0.5.
+            qty: roundQty((row['qty'] as num).toDouble()),
             unitPrice: row['unit_price'] as int,
             unitCost: Value(row['unit_cost'] as int?),
             listPrice: Value(row['list_price'] as int?),

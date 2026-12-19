@@ -86,7 +86,7 @@ class SeedData {
             id: _seedUuid(1000 + n),
             productId: product.id,
             productName: product.name,
-            qty: qty,
+            qty: qty.toDouble(),
             unitPrice: product.sellPrice,
             unitCost: product.buyPrice,
             total: qty * product.sellPrice,
@@ -118,7 +118,7 @@ class SeedData {
         id: id,
         productId: product.id,
         productName: product.name,
-        qty: qty,
+        qty: qty.toDouble(),
         unitPrice: product.sellPrice,
         unitCost: product.buyPrice,
         total: qty * product.sellPrice,
@@ -246,10 +246,11 @@ Future<void> seedDatabase(AppDatabase db) async {
           id: openingAdjustmentId(p.id),
           productId: p.id,
           delta:
-              p.stock +
-              seed.sales
-                  .where((s) => s.productId == p.id)
-                  .fold(0, (sum, s) => sum + s.qty),
+              (p.stock +
+                      seed.sales
+                          .where((s) => s.productId == p.id)
+                          .fold(0.0, (sum, s) => sum + s.qty))
+                  .round(),
           reason: 'opening',
           createdAt: now,
           synced: const Value(true),

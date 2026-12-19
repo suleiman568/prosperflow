@@ -27,7 +27,7 @@ Sale _todaySale(
     id: id,
     productId: product.id,
     productName: product.name,
-    qty: qty,
+    qty: qty.toDouble(),
     unitPrice: product.sellPrice,
     unitCost: unitCost,
     total: qty * product.sellPrice,
@@ -295,7 +295,7 @@ void main() {
       expect(fromMemory.revenue, fromDrift.revenue);
       expect(fromMemory.profit, fromDrift.profit);
       expect(fromMemory.missingCostCount, fromDrift.missingCostCount);
-      List<(String, int, int, int?)> shape(TodayHistory h) => [
+      List<(String, double, int, int?)> shape(TodayHistory h) => [
         for (final g in h.groups) (g.productId, g.qty, g.revenue, g.profit),
       ];
       expect(shape(fromMemory), shape(fromDrift));

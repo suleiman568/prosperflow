@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 import 'data_store.dart';
 import 'db/app_database.dart';
 import 'models.dart';
+import '../utils/qty.dart';
 
 /// Drift/SQLite-backed [DataStore] — the production implementation.
 /// Every mutation runs in a transaction and appends to the outbox so the
@@ -73,7 +74,7 @@ class DriftStore implements DataStore {
         )
         .getSingle();
     await (db.update(db.products)..where((p) => p.id.equals(productId))).write(
-      ProductsCompanion(stock: Value(row.read<int>('n'))),
+      ProductsCompanion(stock: Value(roundQty(row.read<double>('n')))),
     );
   }
 
@@ -355,7 +356,7 @@ class DriftStore implements DataStore {
   @override
   Future<void> recordSale({
     required String productId,
-    required int qty,
+    required double qty,
     required PaymentMethod method,
     required Fulfilment fulfilment,
     int? unitPrice,
@@ -371,7 +372,9 @@ class DriftStore implements DataStore {
       final price = unitPrice ?? product.sellPrice;
       // Keep the normal price only when this sale deviates from it.
       final listPrice = price == product.sellPrice ? null : product.sellPrice;
-      final total = qty * price;
+      // Rounded to whole Naira: half a ₦1,600 bottle is ₦800, and money
+      // stays integer everywhere.
+      final total = (qty * price).round();
 
       await db
           .into(db.sales)
@@ -394,7 +397,7 @@ class DriftStore implements DataStore {
       await _appendOutbox('sale', saleId, 'create', {
         'id': saleId,
         'product_id': productId,
-        'qty': qty,
+        'qty': qtyJson(qty),
         'unit_price': price,
         'unit_cost': product.buyPrice,
         'list_price': listPrice,
@@ -420,7 +423,7 @@ class DriftStore implements DataStore {
                 saleId: saleId,
                 customerName: customerName ?? '',
                 amount: total,
-                product: '${product.name} × $qty',
+                product: '${product.name} × ${formatQty(qty)}',
                 status: CreditStatus.owed,
                 soldAt: now,
                 updatedAt: now,
@@ -430,7 +433,7 @@ class DriftStore implements DataStore {
           'sale_id': saleId,
           'customer_name': customerName,
           'amount': total,
-          'product': '${product.name} × $qty',
+          'product': '${product.name} × ${formatQty(qty)}',
           'status': 'owed',
           'sold_at': now.toIso8601String(),
           'updated_at': now.toIso8601String(),

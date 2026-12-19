@@ -38,11 +38,11 @@ class $ProductsTable extends Products
   );
   static const VerificationMeta _stockMeta = const VerificationMeta('stock');
   @override
-  late final GeneratedColumn<int> stock = GeneratedColumn<int>(
+  late final GeneratedColumn<double> stock = GeneratedColumn<double>(
     'stock',
     aliasedName,
     false,
-    type: DriftSqlType.int,
+    type: DriftSqlType.double,
     requiredDuringInsert: true,
   );
   static const VerificationMeta _buyPriceMeta = const VerificationMeta(
@@ -239,7 +239,7 @@ class $ProductsTable extends Products
         data['${effectivePrefix}unit'],
       )!,
       stock: attachedDatabase.typeMapping.read(
-        DriftSqlType.int,
+        DriftSqlType.double,
         data['${effectivePrefix}stock'],
       )!,
       buyPrice: attachedDatabase.typeMapping.read(
@@ -279,7 +279,9 @@ class ProductRow extends DataClass implements Insertable<ProductRow> {
   final String id;
   final String name;
   final String unit;
-  final int stock;
+
+  /// Real since v8: half-bottle sales leave fractional stock (2.5).
+  final double stock;
   final int buyPrice;
   final int sellPrice;
   final int lowStockThreshold;
@@ -304,7 +306,7 @@ class ProductRow extends DataClass implements Insertable<ProductRow> {
     map['id'] = Variable<String>(id);
     map['name'] = Variable<String>(name);
     map['unit'] = Variable<String>(unit);
-    map['stock'] = Variable<int>(stock);
+    map['stock'] = Variable<double>(stock);
     map['buy_price'] = Variable<int>(buyPrice);
     map['sell_price'] = Variable<int>(sellPrice);
     map['low_stock_threshold'] = Variable<int>(lowStockThreshold);
@@ -338,7 +340,7 @@ class ProductRow extends DataClass implements Insertable<ProductRow> {
       id: serializer.fromJson<String>(json['id']),
       name: serializer.fromJson<String>(json['name']),
       unit: serializer.fromJson<String>(json['unit']),
-      stock: serializer.fromJson<int>(json['stock']),
+      stock: serializer.fromJson<double>(json['stock']),
       buyPrice: serializer.fromJson<int>(json['buyPrice']),
       sellPrice: serializer.fromJson<int>(json['sellPrice']),
       lowStockThreshold: serializer.fromJson<int>(json['lowStockThreshold']),
@@ -354,7 +356,7 @@ class ProductRow extends DataClass implements Insertable<ProductRow> {
       'id': serializer.toJson<String>(id),
       'name': serializer.toJson<String>(name),
       'unit': serializer.toJson<String>(unit),
-      'stock': serializer.toJson<int>(stock),
+      'stock': serializer.toJson<double>(stock),
       'buyPrice': serializer.toJson<int>(buyPrice),
       'sellPrice': serializer.toJson<int>(sellPrice),
       'lowStockThreshold': serializer.toJson<int>(lowStockThreshold),
@@ -368,7 +370,7 @@ class ProductRow extends DataClass implements Insertable<ProductRow> {
     String? id,
     String? name,
     String? unit,
-    int? stock,
+    double? stock,
     int? buyPrice,
     int? sellPrice,
     int? lowStockThreshold,
@@ -454,7 +456,7 @@ class ProductsCompanion extends UpdateCompanion<ProductRow> {
   final Value<String> id;
   final Value<String> name;
   final Value<String> unit;
-  final Value<int> stock;
+  final Value<double> stock;
   final Value<int> buyPrice;
   final Value<int> sellPrice;
   final Value<int> lowStockThreshold;
@@ -479,7 +481,7 @@ class ProductsCompanion extends UpdateCompanion<ProductRow> {
     required String id,
     required String name,
     required String unit,
-    required int stock,
+    required double stock,
     required int buyPrice,
     required int sellPrice,
     this.lowStockThreshold = const Value.absent(),
@@ -498,7 +500,7 @@ class ProductsCompanion extends UpdateCompanion<ProductRow> {
     Expression<String>? id,
     Expression<String>? name,
     Expression<String>? unit,
-    Expression<int>? stock,
+    Expression<double>? stock,
     Expression<int>? buyPrice,
     Expression<int>? sellPrice,
     Expression<int>? lowStockThreshold,
@@ -526,7 +528,7 @@ class ProductsCompanion extends UpdateCompanion<ProductRow> {
     Value<String>? id,
     Value<String>? name,
     Value<String>? unit,
-    Value<int>? stock,
+    Value<double>? stock,
     Value<int>? buyPrice,
     Value<int>? sellPrice,
     Value<int>? lowStockThreshold,
@@ -563,7 +565,7 @@ class ProductsCompanion extends UpdateCompanion<ProductRow> {
       map['unit'] = Variable<String>(unit.value);
     }
     if (stock.present) {
-      map['stock'] = Variable<int>(stock.value);
+      map['stock'] = Variable<double>(stock.value);
     }
     if (buyPrice.present) {
       map['buy_price'] = Variable<int>(buyPrice.value);
@@ -635,11 +637,11 @@ class $SalesTable extends Sales with TableInfo<$SalesTable, SaleRow> {
   );
   static const VerificationMeta _qtyMeta = const VerificationMeta('qty');
   @override
-  late final GeneratedColumn<int> qty = GeneratedColumn<int>(
+  late final GeneratedColumn<double> qty = GeneratedColumn<double>(
     'qty',
     aliasedName,
     false,
-    type: DriftSqlType.int,
+    type: DriftSqlType.double,
     requiredDuringInsert: true,
   );
   static const VerificationMeta _unitPriceMeta = const VerificationMeta(
@@ -870,7 +872,7 @@ class $SalesTable extends Sales with TableInfo<$SalesTable, SaleRow> {
         data['${effectivePrefix}product_id'],
       )!,
       qty: attachedDatabase.typeMapping.read(
-        DriftSqlType.int,
+        DriftSqlType.double,
         data['${effectivePrefix}qty'],
       )!,
       unitPrice: attachedDatabase.typeMapping.read(
@@ -934,7 +936,9 @@ class $SalesTable extends Sales with TableInfo<$SalesTable, SaleRow> {
 class SaleRow extends DataClass implements Insertable<SaleRow> {
   final String id;
   final String productId;
-  final int qty;
+
+  /// Real since v8, so a trader can sell half a bottle (0.5).
+  final double qty;
   final int unitPrice;
 
   /// Buy price snapshot at sale time (v3). Null on pre-v3 sales, where
@@ -972,7 +976,7 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
     final map = <String, Expression>{};
     map['id'] = Variable<String>(id);
     map['product_id'] = Variable<String>(productId);
-    map['qty'] = Variable<int>(qty);
+    map['qty'] = Variable<double>(qty);
     map['unit_price'] = Variable<int>(unitPrice);
     if (!nullToAbsent || unitCost != null) {
       map['unit_cost'] = Variable<int>(unitCost);
@@ -1036,7 +1040,7 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
     return SaleRow(
       id: serializer.fromJson<String>(json['id']),
       productId: serializer.fromJson<String>(json['productId']),
-      qty: serializer.fromJson<int>(json['qty']),
+      qty: serializer.fromJson<double>(json['qty']),
       unitPrice: serializer.fromJson<int>(json['unitPrice']),
       unitCost: serializer.fromJson<int?>(json['unitCost']),
       listPrice: serializer.fromJson<int?>(json['listPrice']),
@@ -1059,7 +1063,7 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
     return <String, dynamic>{
       'id': serializer.toJson<String>(id),
       'productId': serializer.toJson<String>(productId),
-      'qty': serializer.toJson<int>(qty),
+      'qty': serializer.toJson<double>(qty),
       'unitPrice': serializer.toJson<int>(unitPrice),
       'unitCost': serializer.toJson<int?>(unitCost),
       'listPrice': serializer.toJson<int?>(listPrice),
@@ -1080,7 +1084,7 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
   SaleRow copyWith({
     String? id,
     String? productId,
-    int? qty,
+    double? qty,
     int? unitPrice,
     Value<int?> unitCost = const Value.absent(),
     Value<int?> listPrice = const Value.absent(),
@@ -1186,7 +1190,7 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
 class SalesCompanion extends UpdateCompanion<SaleRow> {
   final Value<String> id;
   final Value<String> productId;
-  final Value<int> qty;
+  final Value<double> qty;
   final Value<int> unitPrice;
   final Value<int?> unitCost;
   final Value<int?> listPrice;
@@ -1217,7 +1221,7 @@ class SalesCompanion extends UpdateCompanion<SaleRow> {
   SalesCompanion.insert({
     required String id,
     required String productId,
-    required int qty,
+    required double qty,
     required int unitPrice,
     this.unitCost = const Value.absent(),
     this.listPrice = const Value.absent(),
@@ -1240,7 +1244,7 @@ class SalesCompanion extends UpdateCompanion<SaleRow> {
   static Insertable<SaleRow> custom({
     Expression<String>? id,
     Expression<String>? productId,
-    Expression<int>? qty,
+    Expression<double>? qty,
     Expression<int>? unitPrice,
     Expression<int>? unitCost,
     Expression<int>? listPrice,
@@ -1274,7 +1278,7 @@ class SalesCompanion extends UpdateCompanion<SaleRow> {
   SalesCompanion copyWith({
     Value<String>? id,
     Value<String>? productId,
-    Value<int>? qty,
+    Value<double>? qty,
     Value<int>? unitPrice,
     Value<int?>? unitCost,
     Value<int?>? listPrice,
@@ -1315,7 +1319,7 @@ class SalesCompanion extends UpdateCompanion<SaleRow> {
       map['product_id'] = Variable<String>(productId.value);
     }
     if (qty.present) {
-      map['qty'] = Variable<int>(qty.value);
+      map['qty'] = Variable<double>(qty.value);
     }
     if (unitPrice.present) {
       map['unit_price'] = Variable<int>(unitPrice.value);
@@ -3844,7 +3848,7 @@ typedef $$ProductsTableCreateCompanionBuilder =
       required String id,
       required String name,
       required String unit,
-      required int stock,
+      required double stock,
       required int buyPrice,
       required int sellPrice,
       Value<int> lowStockThreshold,
@@ -3858,7 +3862,7 @@ typedef $$ProductsTableUpdateCompanionBuilder =
       Value<String> id,
       Value<String> name,
       Value<String> unit,
-      Value<int> stock,
+      Value<double> stock,
       Value<int> buyPrice,
       Value<int> sellPrice,
       Value<int> lowStockThreshold,
@@ -3892,7 +3896,7 @@ class $$ProductsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<int> get stock => $composableBuilder(
+  ColumnFilters<double> get stock => $composableBuilder(
     column: $table.stock,
     builder: (column) => ColumnFilters(column),
   );
@@ -3952,7 +3956,7 @@ class $$ProductsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
-  ColumnOrderings<int> get stock => $composableBuilder(
+  ColumnOrderings<double> get stock => $composableBuilder(
     column: $table.stock,
     builder: (column) => ColumnOrderings(column),
   );
@@ -4006,7 +4010,7 @@ class $$ProductsTableAnnotationComposer
   GeneratedColumn<String> get unit =>
       $composableBuilder(column: $table.unit, builder: (column) => column);
 
-  GeneratedColumn<int> get stock =>
+  GeneratedColumn<double> get stock =>
       $composableBuilder(column: $table.stock, builder: (column) => column);
 
   GeneratedColumn<int> get buyPrice =>
@@ -4064,7 +4068,7 @@ class $$ProductsTableTableManager
                 Value<String> id = const Value.absent(),
                 Value<String> name = const Value.absent(),
                 Value<String> unit = const Value.absent(),
-                Value<int> stock = const Value.absent(),
+                Value<double> stock = const Value.absent(),
                 Value<int> buyPrice = const Value.absent(),
                 Value<int> sellPrice = const Value.absent(),
                 Value<int> lowStockThreshold = const Value.absent(),
@@ -4090,7 +4094,7 @@ class $$ProductsTableTableManager
                 required String id,
                 required String name,
                 required String unit,
-                required int stock,
+                required double stock,
                 required int buyPrice,
                 required int sellPrice,
                 Value<int> lowStockThreshold = const Value.absent(),
@@ -4137,7 +4141,7 @@ typedef $$SalesTableCreateCompanionBuilder =
     SalesCompanion Function({
       required String id,
       required String productId,
-      required int qty,
+      required double qty,
       required int unitPrice,
       Value<int?> unitCost,
       Value<int?> listPrice,
@@ -4154,7 +4158,7 @@ typedef $$SalesTableUpdateCompanionBuilder =
     SalesCompanion Function({
       Value<String> id,
       Value<String> productId,
-      Value<int> qty,
+      Value<double> qty,
       Value<int> unitPrice,
       Value<int?> unitCost,
       Value<int?> listPrice,
@@ -4186,7 +4190,7 @@ class $$SalesTableFilterComposer extends Composer<_$AppDatabase, $SalesTable> {
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<int> get qty => $composableBuilder(
+  ColumnFilters<double> get qty => $composableBuilder(
     column: $table.qty,
     builder: (column) => ColumnFilters(column),
   );
@@ -4263,7 +4267,7 @@ class $$SalesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
-  ColumnOrderings<int> get qty => $composableBuilder(
+  ColumnOrderings<double> get qty => $composableBuilder(
     column: $table.qty,
     builder: (column) => ColumnOrderings(column),
   );
@@ -4334,7 +4338,7 @@ class $$SalesTableAnnotationComposer
   GeneratedColumn<String> get productId =>
       $composableBuilder(column: $table.productId, builder: (column) => column);
 
-  GeneratedColumn<int> get qty =>
+  GeneratedColumn<double> get qty =>
       $composableBuilder(column: $table.qty, builder: (column) => column);
 
   GeneratedColumn<int> get unitPrice =>
@@ -4403,7 +4407,7 @@ class $$SalesTableTableManager
               ({
                 Value<String> id = const Value.absent(),
                 Value<String> productId = const Value.absent(),
-                Value<int> qty = const Value.absent(),
+                Value<double> qty = const Value.absent(),
                 Value<int> unitPrice = const Value.absent(),
                 Value<int?> unitCost = const Value.absent(),
                 Value<int?> listPrice = const Value.absent(),
@@ -4435,7 +4439,7 @@ class $$SalesTableTableManager
               ({
                 required String id,
                 required String productId,
-                required int qty,
+                required double qty,
                 required int unitPrice,
                 Value<int?> unitCost = const Value.absent(),
                 Value<int?> listPrice = const Value.absent(),

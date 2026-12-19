@@ -450,7 +450,7 @@ void main() {
     raw.execute('PRAGMA user_version = 6;');
     raw.dispose();
 
-    // Opening the app database runs onUpgrade 6 → 7.
+    // Opening the app database runs onUpgrade 6 → 7 (and on to current).
     final db = AppDatabase(NativeDatabase(file));
     addTearDown(db.close);
     expect(
@@ -458,7 +458,7 @@ void main() {
           .customSelect('PRAGMA user_version')
           .getSingle()
           .then((r) => r.data['user_version']),
-      7,
+      db.schemaVersion,
     );
 
     Future<void> expectLedgerIntact() async {
@@ -546,5 +546,59 @@ void main() {
 
     // Syncing changed nothing in the ledger itself.
     await expectLedgerIntact();
+  });
+
+  test('v6 → v8: whole-number sales and stock survive, and half sales then '
+      'record as 0.5', () async {
+    final dir = await Directory.systemTemp.createTemp('prosperflow_v8');
+    final file = File('${dir.path}/app.db');
+    addTearDown(() => dir.delete(recursive: true));
+
+    final raw = sqlite.sqlite3.open(file.path);
+    raw.execute(_v6Schema);
+    final at = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    raw.execute('''
+      INSERT INTO products (id, name, unit, stock, buy_price, sell_price,
+                            updated_at, synced)
+      VALUES ('p', 'Mangyada 75cl', 'bottles', 7, 1200, 1600, $at, 1);
+      INSERT INTO stock_adjustments (id, product_id, delta, reason,
+                                     created_at, synced)
+      VALUES ('a', 'p', 10, 'opening', $at, 1);
+      INSERT INTO sales (id, product_id, qty, unit_price, unit_cost, total,
+                         method, fulfilment, sold_at, synced)
+      VALUES ('s', 'p', 3, 1600, 1200, 4800, 'cash', 'walkIn', $at, 1);
+    ''');
+    raw.execute('PRAGMA user_version = 6;');
+    raw.dispose();
+
+    final db = AppDatabase(NativeDatabase(file));
+    addTearDown(db.close);
+    final store = DriftStore(db);
+
+    final types = await db
+        .customSelect('PRAGMA table_info(sales)')
+        .get()
+        .then((rows) => {for (final r in rows) r.data['name']: r.data['type']});
+    expect(types['qty'], 'REAL');
+
+    final sale = await db.select(db.sales).getSingle();
+    expect(sale.qty, 3);
+    expect(sale.total, 4800);
+    final product = await db.select(db.products).getSingle();
+    expect(product.stock, 7);
+
+    await store.recordSale(
+      productId: 'p',
+      qty: 0.5,
+      method: PaymentMethod.cash,
+      fulfilment: Fulfilment.walkIn,
+    );
+    final mangyada = (await store.watchProducts().first).single;
+    expect(mangyada.stock, 6.5);
+    final half = await (db.select(
+      db.sales,
+    )..where((s) => s.id.isNotValue('s'))).getSingle();
+    expect(half.qty, 0.5);
+    expect(half.total, 800);
   });
 }

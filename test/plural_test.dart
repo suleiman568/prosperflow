@@ -9,7 +9,7 @@ void main() {
       id: 'p',
       name: 'Vegetable Oil (20L)',
       unit: unit,
-      stock: stock,
+      stock: stock.toDouble(),
       buyPrice: 5200,
       sellPrice: 7000,
     );
