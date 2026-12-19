@@ -1001,8 +1001,10 @@ class _ProductPickerSheetState extends State<_ProductPickerSheet> {
                             ),
                             // Unit included so same-named products sold in
                             // different sizes ("sahala" by jarka vs bottles)
-                            // can be told apart.
-                            trailing: Text(
+                            // can be told apart. Kept under the name rather
+                            // than trailing: units are free text, and a long
+                            // one would squeeze the name on a narrow phone.
+                            subtitle: Text(
                               '${product.stock} ${product.unit} in stock',
                               style: AppText.style(
                                 FontWeight.w600,
