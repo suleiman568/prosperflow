@@ -3,6 +3,8 @@
 /// writes sync safely (Backend Plan §3/§5).
 library;
 
+import '../utils/qty.dart';
+
 enum PaymentMethod { cash, transfer, pos, credit }
 
 enum Fulfilment { walkIn, delivery }
@@ -25,7 +27,9 @@ class Product {
   final String id;
   final String name;
   final String unit;
-  final int stock;
+
+  /// Decimal so half-bottle sales can leave 2.5 in stock.
+  final double stock;
   final int buyPrice;
   final int sellPrice;
   final int lowStockThreshold;
@@ -39,7 +43,7 @@ class Product {
   /// way to singularize it (naive s-stripping turns "glass" into "glas").
   String get lowStockLine {
     final product = name.replaceAll(RegExp(r'\s*\(.*\)'), '');
-    return '$product — ${stock == 1 ? '1' : '$stock $unit'} left';
+    return '$product — ${stock == 1 ? '1' : '${formatQty(stock)} $unit'} left';
   }
 }
 
@@ -63,7 +67,7 @@ class Sale {
   final String id;
   final String productId;
   final String productName;
-  final int qty;
+  final double qty;
   final int unitPrice;
 
   /// The product's buy price at the moment of sale. Null on sales recorded
@@ -84,7 +88,7 @@ class Sale {
   /// (sell − cost) × qty, or null when the cost wasn't recorded.
   int? get profit {
     final cost = unitCost;
-    return cost == null ? null : (unitPrice - cost) * qty;
+    return cost == null ? null : ((unitPrice - cost) * qty).round();
   }
 
   /// True when this sale went for less than the product's normal price.
@@ -122,7 +126,7 @@ class Credit {
   final String customerName;
   final int amount;
 
-  /// Display line, e.g. "Palm Oil (25L) × 2".
+  /// Display line, e.g. "Palm Oil (25L) × 2" or "Mangyada 75cl × 0.5".
   final String product;
 
   final CreditStatus status;
@@ -158,7 +162,7 @@ class SaleHistoryEntry {
     required this.collected,
   });
 
-  final int qty;
+  final double qty;
   final int unitPrice;
 
   /// Normal price when the sale was discounted; null otherwise.
@@ -192,7 +196,7 @@ class ProductSalesGroup {
 
   final String productId;
   final String productName;
-  final int qty;
+  final double qty;
   final int revenue;
 
   /// Sum of profits over sales that have a cost; null when none do.

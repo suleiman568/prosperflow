@@ -64,7 +64,7 @@ Sale _sale(
   id: id,
   productId: product.id,
   productName: product.name,
-  qty: qty,
+  qty: qty.toDouble(),
   unitPrice: product.sellPrice,
   unitCost: product.buyPrice,
   total: qty * product.sellPrice,

@@ -20,6 +20,7 @@ import '../../widgets/screen_title.dart';
 import '../../widgets/skeleton.dart';
 import '../../widgets/restoring_state.dart';
 import '../../widgets/sync_widgets.dart';
+import '../../utils/qty.dart';
 
 /// Screen 4 — Products.
 ///
@@ -271,7 +272,7 @@ class _ProductCard extends StatelessWidget {
                 Text(product.name, style: AppText.cardTitle),
                 const SizedBox(height: AppShape.gapXs),
                 Text(
-                  '${product.stock} ${product.unit}',
+                  '${formatQty(product.stock)} ${product.unit}',
                   style: AppText.cardMeta,
                 ),
                 const SizedBox(height: 2),
@@ -295,7 +296,7 @@ class _ProductCard extends StatelessWidget {
                   borderRadius: BorderRadius.circular(100),
                 ),
                 child: Text(
-                  product.isLow ? 'LOW' : '${product.stock}',
+                  product.isLow ? 'LOW' : formatQty(product.stock),
                   style: AppText.style(
                     FontWeight.w800,
                     10,

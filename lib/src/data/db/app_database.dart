@@ -40,7 +40,9 @@ class Products extends Table {
   TextColumn get id => text()();
   TextColumn get name => text()();
   TextColumn get unit => text()();
-  IntColumn get stock => integer()();
+
+  /// Real since v8: half-bottle sales leave fractional stock (2.5).
+  RealColumn get stock => real()();
   IntColumn get buyPrice => integer()();
   IntColumn get sellPrice => integer()();
   IntColumn get lowStockThreshold =>
@@ -57,7 +59,9 @@ class Products extends Table {
 class Sales extends Table {
   TextColumn get id => text()();
   TextColumn get productId => text()();
-  IntColumn get qty => integer()();
+
+  /// Real since v8, so a trader can sell half a bottle (0.5).
+  RealColumn get qty => real()();
   IntColumn get unitPrice => integer()();
 
   /// Buy price snapshot at sale time (v3). Null on pre-v3 sales, where
@@ -207,7 +211,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
   @override
-  int get schemaVersion => 7;
+  int get schemaVersion => 8;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -245,7 +249,8 @@ class AppDatabase extends _$AppDatabase {
             'WHERE product_id = ?',
             variables: [Variable<String>(product.id)],
           ).getSingle().then((row) => row.read<int>('n'));
-          final opening = product.stock + sold;
+          // Pre-v8 stock is always whole, so rounding loses nothing.
+          final opening = (product.stock + sold).round();
           final openingId = openingAdjustmentId(product.id);
           await into(stockAdjustments).insert(
             StockAdjustmentsCompanion.insert(
@@ -290,6 +295,13 @@ class AppDatabase extends _$AppDatabase {
         await m.addColumn(outbox, outbox.lastAttemptAt);
         await m.addColumn(outbox, outbox.blockedBySeq);
         await m.createIndex(outboxStatusSeq);
+      }
+      if (from < 8) {
+        // v8: sales.qty and products.stock become REAL so half-bottle sales
+        // record as 0.5. Rebuilding the tables copies every row across;
+        // whole-number quantities keep their value exactly.
+        await m.alterTable(TableMigration(sales));
+        await m.alterTable(TableMigration(products));
       }
     },
   );

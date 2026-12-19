@@ -65,7 +65,7 @@ create table if not exists public.sales (
   id uuid primary key,
   trader_id uuid not null references auth.users (id) on delete cascade,
   product_id uuid not null,
-  qty integer not null check (qty > 0),
+  qty numeric(12, 2) not null check (qty > 0), -- halves: 0.5 bottle
   unit_price integer not null,
   total integer not null,
   method text not null check (method in ('cash', 'transfer', 'pos', 'credit')),
@@ -105,6 +105,13 @@ alter table public.sales
 -- shipping v4 clients, same as unit_cost.
 alter table public.sales
   add column if not exists list_price integer;
+
+-- v8 addition: half-bottle sales. qty becomes a decimal so a trader can sell
+-- 0.5 of a bottle. Run BEFORE shipping v8 clients: they send whole quantities
+-- as plain integers, which an integer column still takes, but a 0.5 sale
+-- stays queued on the phone until this has run. Re-running is a no-op.
+alter table public.sales
+  alter column qty type numeric(12, 2);
 
 create table if not exists public.credits (
   sale_id uuid primary key,

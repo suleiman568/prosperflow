@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../data/app_scope.dart';
 import '../../data/models.dart';
 import '../../sync/sync_engine.dart';
 import '../../theme/tokens.dart';
 import '../../utils/naira.dart';
+import '../../utils/qty.dart';
 import '../../widgets/app_card.dart';
 import '../../widgets/money_text.dart';
 import '../../widgets/app_tab_bar.dart';
@@ -19,7 +21,8 @@ import '../../widgets/sync_widgets.dart';
 
 /// Screen 3 — Record Sale.
 ///
-/// Product picker showing live stock count; qty stepper (min 1, max stock)
+/// Product picker showing live stock count; typed qty with ± steppers that
+/// accepts halves (0.5 bottle) up to the stock on hand
 /// + unit price; green-gradient Total card that recomputes live; 2×2 payment
 /// pills; credit selection shows the "customer name required" banner;
 /// Walk-in/Delivery toggle (location field only for Delivery). Saving writes
@@ -36,7 +39,10 @@ class RecordSaleScreen extends StatefulWidget {
 
 class _RecordSaleScreenState extends State<RecordSaleScreen> {
   String? _productId;
-  int _qty = 1;
+
+  /// What the qty field holds; null while it's empty or not a number.
+  double? _qty = 1;
+  final _qtyController = TextEditingController(text: '1');
 
   /// Sale-time price override (custom price / discount); null = normal
   /// sell price. Reset when the product changes.
@@ -52,7 +58,15 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
   void dispose() {
     _customerController.dispose();
     _locationController.dispose();
+    _qtyController.dispose();
     super.dispose();
+  }
+
+  /// Sets the quantity from a stepper or a product change, keeping the
+  /// typed field in step.
+  void _setQty(double qty) {
+    _qty = roundQty(qty);
+    _qtyController.text = formatQty(_qty!);
   }
 
   void _pickProduct(List<Product> products) {
@@ -73,7 +87,10 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
           setState(() {
             _productId = product.id;
             _customPrice = null; // price override is per product
-            _qty = _qty.clamp(1, product.stock.clamp(1, 1 << 31));
+            final qty = _qty;
+            if (qty != null && product.stock > 0 && qty > product.stock) {
+              _setQty(product.stock);
+            }
           });
           Navigator.of(sheetContext).pop();
         },
@@ -108,15 +125,27 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
       showAppToast(context, '⚠ Customer name is required for credit sales');
       return;
     }
-    if (product.stock < 1) {
+    if (product.stock <= 0) {
       showAppToast(context, '⚠ ${product.name} is out of stock');
+      return;
+    }
+    final qty = _qty;
+    if (qty == null) {
+      showAppToast(context, '⚠ Enter a quantity, like 1 or 0.5');
+      return;
+    }
+    if (qty > product.stock) {
+      showAppToast(
+        context,
+        '⚠ Only ${formatQty(product.stock)} ${product.name} in stock',
+      );
       return;
     }
 
     // Warn-but-allow: selling below cost needs an explicit confirmation.
     final price = _customPrice ?? product.sellPrice;
     if (price < product.buyPrice) {
-      final loss = (product.buyPrice - price) * _qty;
+      final loss = ((product.buyPrice - price) * qty).round();
       final proceed = await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
@@ -162,7 +191,7 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
     try {
       await AppScope.of(context).recordSale(
         productId: product.id,
-        qty: _qty,
+        qty: qty,
         method: _method,
         fulfilment: _fulfilment,
         unitPrice: _customPrice,
@@ -227,8 +256,7 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
                     (p) => p.id == _productId,
                     orElse: () => products.first,
                   );
-                  final qty = _qty.clamp(1, product.stock.clamp(1, 1 << 31));
-                  return _buildForm(products, product, qty);
+                  return _buildForm(products, product, _qty);
                 },
               ),
             ),
@@ -239,11 +267,12 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
     );
   }
 
-  Widget _buildForm(List<Product> products, Product product, int qty) {
+  Widget _buildForm(List<Product> products, Product product, double? qty) {
     final price = _customPrice ?? product.sellPrice;
     final discounted = price != product.sellPrice;
     final belowCost = price < product.buyPrice;
-    final total = qty * price;
+    final total = qty == null ? 0 : (qty * price).round();
+    final overStock = qty != null && qty > product.stock;
     return ListView(
       padding: AppShape.screenBody,
       children: [
@@ -274,7 +303,7 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
                 Row(
                   children: [
                     Text(
-                      '${product.stock} in stock',
+                      '${formatQty(product.stock)} in stock',
                       style: AppText.style(
                         FontWeight.w600,
                         12,
@@ -320,28 +349,63 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
                         _StepperButton(
                           icon: Icons.remove,
                           label: 'Decrease quantity',
-                          onTap: qty > 1
+                          // Steps by whole units, and from 1 down to a half.
+                          onTap: qty != null && qty > 0.5
                               ? () {
                                   AppHaptics.selection();
-                                  setState(() => _qty = qty - 1);
+                                  setState(
+                                    () => _setQty(qty > 1 ? qty - 1 : 0.5),
+                                  );
                                 }
                               : null,
                         ),
-                        Text(
-                          '$qty',
-                          style: AppText.style(
-                            FontWeight.w700,
-                            16,
-                            AppColors.textPrimary,
+                        Expanded(
+                          // Its own node, so a screen reader names the field
+                          // rather than reading the QTY and PRICE labels.
+                          child: Semantics(
+                            container: true,
+                            label: 'Quantity',
+                            child: TextField(
+                              controller: _qtyController,
+                              textAlign: TextAlign.center,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                              inputFormatters: [
+                                FilteringTextInputFormatter.allow(
+                                  RegExp(r'^\d{0,6}([.,]\d{0,2})?'),
+                                ),
+                              ],
+                              onChanged: (text) =>
+                                  setState(() => _qty = parseQty(text)),
+                              style: AppText.style(
+                                FontWeight.w700,
+                                16,
+                                overStock
+                                    ? AppColors.negative
+                                    : AppColors.textPrimary,
+                              ),
+                              decoration: const InputDecoration.collapsed(
+                                hintText: '0.5',
+                              ),
+                            ),
                           ),
                         ),
                         _StepperButton(
                           icon: Icons.add,
                           label: 'Increase quantity',
-                          onTap: qty < product.stock
+                          onTap: (qty ?? 0) < product.stock
                               ? () {
                                   AppHaptics.selection();
-                                  setState(() => _qty = qty + 1);
+                                  final next = (qty ?? 0) + 1;
+                                  setState(
+                                    () => _setQty(
+                                      next > product.stock
+                                          ? product.stock
+                                          : next,
+                                    ),
+                                  );
                                 }
                               : null,
                         ),
@@ -414,11 +478,18 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
             ),
           ],
         ),
+        if (overStock) ...[
+          const SizedBox(height: AppShape.gapSm),
+          Text(
+            '⚠ Only ${formatQty(product.stock)} in stock',
+            style: AppText.style(FontWeight.w700, 12, AppColors.negative),
+          ),
+        ],
         if (belowCost) ...[
           const SizedBox(height: AppShape.gapSm),
           Text(
             '⚠ Below cost — this sale loses '
-            '${formatNaira((product.buyPrice - price) * qty)}',
+            '${formatNaira(((product.buyPrice - price) * (qty ?? 0)).round())}',
             style: AppText.style(FontWeight.w700, 12, AppColors.negative),
           ),
         ],
@@ -1005,7 +1076,7 @@ class _ProductPickerSheetState extends State<_ProductPickerSheet> {
                             // than trailing: units are free text, and a long
                             // one would squeeze the name on a narrow phone.
                             subtitle: Text(
-                              '${product.stock} ${product.unit} in stock',
+                              '${formatQty(product.stock)} ${product.unit} in stock',
                               style: AppText.style(
                                 FontWeight.w600,
                                 12,

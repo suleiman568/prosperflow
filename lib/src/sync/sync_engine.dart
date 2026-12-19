@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 
 import '../data/db/app_database.dart';
+import '../utils/qty.dart';
 import '../utils/streams.dart';
 import '../data/drift_store.dart';
 import '../telemetry/error_reporter.dart';
@@ -788,7 +789,7 @@ class DriftSyncEngine implements SyncEngine {
     final product = names[p['product_id']] ?? 'Unknown product';
     final (String title, int? amount, String? at) = switch (row.entity) {
       'sale' => (
-        '$product × ${p['qty']}',
+        '$product × ${p['qty'] is num ? formatQty(p['qty'] as num) : p['qty']}',
         p['total'] as int?,
         p['sold_at'] as String?,
       ),
