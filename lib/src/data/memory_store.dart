@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:uuid/uuid.dart';
 
+import '../utils/qty.dart';
 import '../utils/streams.dart';
 import 'data_store.dart';
 import 'models.dart';
@@ -111,7 +112,7 @@ class MemoryStore implements DataStore {
         id: _uuid.v4(),
         name: name,
         unit: unit,
-        stock: stock,
+        stock: stock.toDouble(),
         buyPrice: buyPrice,
         sellPrice: sellPrice,
       ),
@@ -173,7 +174,7 @@ class MemoryStore implements DataStore {
   @override
   Future<void> recordSale({
     required String productId,
-    required int qty,
+    required double qty,
     required PaymentMethod method,
     required Fulfilment fulfilment,
     int? unitPrice,
@@ -185,7 +186,7 @@ class MemoryStore implements DataStore {
     final now = DateTime.now();
     final price = unitPrice ?? product.sellPrice;
     final listPrice = price == product.sellPrice ? null : product.sellPrice;
-    final total = qty * price;
+    final total = (qty * price).round();
     final saleId = _uuid.v4();
 
     _sales.add(
@@ -209,7 +210,7 @@ class MemoryStore implements DataStore {
       id: product.id,
       name: product.name,
       unit: product.unit,
-      stock: (product.stock - qty).clamp(0, 1 << 31),
+      stock: roundQty(product.stock - qty).clamp(0, double.infinity),
       buyPrice: product.buyPrice,
       sellPrice: product.sellPrice,
       lowStockThreshold: product.lowStockThreshold,
@@ -220,7 +221,7 @@ class MemoryStore implements DataStore {
           saleId: saleId,
           customerName: customerName ?? '',
           amount: total,
-          product: '${product.name} × $qty',
+          product: '${product.name} × ${formatQty(qty)}',
           status: CreditStatus.owed,
           soldAt: now,
         ),

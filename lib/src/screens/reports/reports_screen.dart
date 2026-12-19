@@ -23,6 +23,7 @@ import '../../widgets/screen_title.dart';
 import '../../widgets/app_toast.dart';
 import '../../widgets/restoring_state.dart';
 import '../../widgets/sync_widgets.dart';
+import '../../utils/qty.dart';
 
 /// Screen 6 — Reports.
 ///
@@ -559,7 +560,7 @@ class _ProductGroupCard extends StatelessWidget {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '${group.qty} sold · '
+                          '${formatQty(group.qty)} sold · '
                           '${countNoun(group.entries.length, 'sale')}',
                           style: AppText.caption,
                         ),
@@ -629,7 +630,7 @@ class _ProductGroupCard extends StatelessWidget {
                                       children: [
                                         Flexible(
                                           child: Text(
-                                            '${entry.qty} × '
+                                            '${formatQty(entry.qty)} × '
                                             '${formatNaira(entry.unitPrice)}',
                                             overflow: TextOverflow.ellipsis,
                                             style: AppText.style(

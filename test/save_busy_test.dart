@@ -35,7 +35,7 @@ class _GatedStore extends MemoryStore {
   @override
   Future<void> recordSale({
     required String productId,
-    required int qty,
+    required double qty,
     required PaymentMethod method,
     required Fulfilment fulfilment,
     int? unitPrice,
@@ -86,7 +86,7 @@ class _FailingRecordStore extends MemoryStore {
   @override
   Future<void> recordSale({
     required String productId,
-    required int qty,
+    required double qty,
     required PaymentMethod method,
     required Fulfilment fulfilment,
     int? unitPrice,

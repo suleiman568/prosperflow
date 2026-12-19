@@ -1,3 +1,4 @@
+import '../utils/qty.dart';
 import 'models.dart';
 
 enum ReportPeriod { week, month, all }
@@ -135,7 +136,7 @@ abstract class DataStore {
   /// the discount. Profit still uses the product's buyPrice snapshot.
   Future<void> recordSale({
     required String productId,
-    required int qty,
+    required double qty,
     required PaymentMethod method,
     required Fulfilment fulfilment,
     int? unitPrice,
@@ -261,7 +262,7 @@ TodayHistory buildTodayHistory({
       ProductSalesGroup(
         productId: productId,
         productName: group.first.productName,
-        qty: group.fold(0, (sum, s) => sum + s.qty),
+        qty: roundQty(group.fold(0.0, (sum, s) => sum + s.qty)),
         revenue: group.fold(0, (sum, s) => sum + s.total),
         profit: sumProfit(group),
         missingCostCount: group.where((s) => s.unitCost == null).length,

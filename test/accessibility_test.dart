@@ -97,8 +97,9 @@ void main() {
       );
       await tester.pump();
 
-      // qty starts at 1: "Increase" is enabled, "Decrease" is disabled — and
-      // both still expose a button role to the screen reader.
+      // qty starts at 1: both are enabled ("Decrease" steps to a half). At
+      // 0.5 "Decrease" is disabled, and both still expose a button role to
+      // the screen reader.
       Semantics labelled(String label) => tester
           .widgetList<Semantics>(find.byType(Semantics))
           .firstWhere((s) => s.properties.label == label);
@@ -108,7 +109,13 @@ void main() {
       expect(increase.properties.enabled, isTrue);
       final decrease = labelled('Decrease quantity');
       expect(decrease.properties.button, isTrue);
-      expect(decrease.properties.enabled, isFalse);
+      expect(decrease.properties.enabled, isTrue);
+
+      await tester.tap(find.bySemanticsLabel('Decrease quantity'));
+      await tester.pump();
+      final atHalf = labelled('Decrease quantity');
+      expect(atHalf.properties.button, isTrue);
+      expect(atHalf.properties.enabled, isFalse);
       handle.dispose();
     });
   });

@@ -132,7 +132,7 @@ void main() {
               SalesCompanion.insert(
                 id: saleId,
                 productId: id,
-                qty: qty,
+                qty: qty.toDouble(),
                 unitPrice: 9200,
                 total: 9200 * qty,
                 method: PaymentMethod.cash,
@@ -155,7 +155,7 @@ void main() {
               SalesCompanion.insert(
                 id: saleId,
                 productId: id,
-                qty: qty,
+                qty: qty.toDouble(),
                 unitPrice: 9200,
                 total: 9200 * qty,
                 method: PaymentMethod.cash,

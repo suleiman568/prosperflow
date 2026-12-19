@@ -2,6 +2,7 @@ import 'package:csv/csv.dart';
 
 import '../data/data_store.dart';
 import '../data/models.dart';
+import '../utils/qty.dart';
 
 /// Builds the CSV export for one period: a metadata header, a summary
 /// section, the sales table, and the expenses table.
@@ -65,7 +66,7 @@ String buildReportCsv(ExportBundle bundle) {
         date(sale.soldAt),
         time(sale.soldAt),
         sale.productName,
-        sale.qty,
+        formatQty(sale.qty),
         sale.unitPrice,
         if (sale.discounted) sale.listPrice else '',
         if (sale.discounted) sale.listPrice! - sale.unitPrice else '',

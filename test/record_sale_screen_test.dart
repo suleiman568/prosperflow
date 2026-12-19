@@ -11,6 +11,10 @@ import 'package:prosperflow/src/telemetry/error_reporter.dart';
 
 import 'helpers.dart';
 
+/// What the qty field shows.
+String typedQty(WidgetTester tester) =>
+    tester.widget<TextField>(find.byType(TextField).first).controller!.text;
+
 void main() {
   testWidgets('total recomputes live from the qty stepper', (tester) async {
     usePhoneSurface(tester);
@@ -24,12 +28,36 @@ void main() {
     await tester.pump();
     expect(find.text('₦18,400'), findsOneWidget);
 
-    // Min quantity is 1.
+    // Stepping down from 1 lands on a half bottle, and stops there.
     await tester.tap(find.byIcon(Icons.remove));
     await tester.pump();
     await tester.tap(find.byIcon(Icons.remove));
     await tester.pump();
-    expect(find.text('1'), findsOneWidget);
+    expect(typedQty(tester), '0.5');
+    expect(find.text('₦4,600'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.remove));
+    await tester.pump();
+    expect(typedQty(tester), '0.5');
+  });
+
+  testWidgets('qty can be typed, including halves', (tester) async {
+    usePhoneSurface(tester);
+    await pumpWithStore(tester, const RecordSaleScreen());
+    await tester.pump();
+
+    await tester.enterText(find.byType(TextField).first, '0.5');
+    await tester.pump();
+    expect(find.text('₦4,600'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).first, '3');
+    await tester.pump();
+    expect(find.text('₦27,600'), findsOneWidget);
+
+    // More than the stock on hand is flagged rather than silently capped.
+    await tester.enterText(find.byType(TextField).first, '99999');
+    await tester.pump();
+    expect(find.textContaining('in stock'), findsWidgets);
+    expect(find.textContaining('⚠ Only'), findsOneWidget);
   });
 
   testWidgets(

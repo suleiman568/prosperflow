@@ -7,6 +7,7 @@ import '../brand/brand_pdf.dart';
 import '../data/data_store.dart';
 import '../data/models.dart';
 import '../utils/naira.dart';
+import '../utils/qty.dart';
 
 /// Builds the PDF report for one period, mirroring the Reports screen:
 /// summary (both profit figures, explicitly labeled), payment breakdown,
@@ -177,7 +178,7 @@ Future<Uint8List> buildReportPdf(
                 [
                   date(sale.soldAt),
                   sale.productName,
-                  '${sale.qty}',
+                  formatQty(sale.qty),
                   sale.discounted
                       ? '${formatNaira(sale.unitPrice)} '
                             '(was ${formatNaira(sale.listPrice!)})'

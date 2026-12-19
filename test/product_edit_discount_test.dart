@@ -341,7 +341,7 @@ void main() {
           );
           await s.recordSale(
             productId: palmId,
-            qty: 2,
+            qty: 2.0, // a double: `s` is dynamic, so no int → double coercion
             method: PaymentMethod.cash,
             fulfilment: Fulfilment.walkIn,
             unitPrice: 9000,
@@ -351,7 +351,7 @@ void main() {
         await apply(store);
         await apply(memory);
 
-        (String, String, int, int, int, int) shape(Product p) => (
+        (String, String, int, int, int, double) shape(Product p) => (
           p.name,
           p.unit,
           p.buyPrice,
