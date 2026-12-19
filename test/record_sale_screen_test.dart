@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:prosperflow/src/auth/auth_service.dart';
 import 'package:prosperflow/src/data/app_scope.dart';
+import 'package:prosperflow/src/data/memory_store.dart';
+import 'package:prosperflow/src/data/models.dart';
 import 'package:prosperflow/src/sync/sync_engine.dart';
 import 'package:prosperflow/src/screens/dashboard/dashboard_screen.dart';
 import 'package:prosperflow/src/screens/record_sale/record_sale_screen.dart';
@@ -83,6 +85,51 @@ void main() {
     expect(find.text('Yam (per tuber)'), findsOneWidget);
     expect(find.text('28 in stock'), findsOneWidget);
     expect(find.text('₦2,500'), findsNWidgets(2));
+  });
+
+  testWidgets('product picker scrolls and searches a long product list', (
+    tester,
+  ) async {
+    // A real phone height: 20 products cannot all fit, so the last one must
+    // be reachable by scrolling or by search (it used to be cut off).
+    usePhoneSurface(tester, height: 800);
+    final store = MemoryStore(
+      products: [
+        for (var i = 1; i <= 20; i++)
+          Product(
+            id: '00000000-0000-4000-8000-0000000001${i.toString().padLeft(2, '0')}',
+            name: 'Item $i',
+            unit: 'cartons',
+            stock: i,
+            buyPrice: 100,
+            sellPrice: 150,
+          ),
+      ],
+    );
+    await pumpWithStore(tester, const RecordSaleScreen(), store: store);
+    await tester.pump();
+
+    await tester.tap(find.text('Item 1'));
+    await tester.pumpAndSettle();
+    expect(find.text('Choose product'), findsOneWidget);
+    expect(tester.takeException(), isNull); // no overflow
+
+    await tester.scrollUntilVisible(
+      find.text('Item 20'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(find.text('20 cartons in stock'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).last, 'item 19');
+    await tester.pump();
+    expect(find.text('Item 19'), findsOneWidget);
+    expect(find.text('Item 2'), findsNothing);
+
+    await tester.tap(find.text('Item 19'));
+    await tester.pumpAndSettle();
+    expect(find.text('Choose product'), findsNothing);
+    expect(find.text('19 in stock'), findsOneWidget);
   });
 
   testWidgets('saving a sale writes to the store and decrements stock', (

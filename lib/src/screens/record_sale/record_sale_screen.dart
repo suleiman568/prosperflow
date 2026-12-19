@@ -58,47 +58,25 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
   void _pickProduct(List<Product> products) {
     showModalBottomSheet<void>(
       context: context,
+      // Scroll-controlled so the sheet can grow past half the screen and its
+      // list scrolls; without it a long product list was cut off at the
+      // bottom with no way to reach the rest.
+      isScrollControlled: true,
       backgroundColor: AppColors.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
-              child: Text('Choose product', style: AppText.screenTitle),
-            ),
-            for (final product in products)
-              ListTile(
-                onTap: () {
-                  setState(() {
-                    _productId = product.id;
-                    _customPrice = null; // price override is per product
-                    _qty = _qty.clamp(1, product.stock.clamp(1, 1 << 31));
-                  });
-                  Navigator.of(sheetContext).pop();
-                },
-                title: Text(
-                  product.name,
-                  style: AppText.style(
-                    FontWeight.w700,
-                    14,
-                    AppColors.textPrimary,
-                  ),
-                ),
-                trailing: Text(
-                  '${product.stock} in stock',
-                  style: AppText.style(FontWeight.w600, 12, AppColors.positive),
-                ),
-                selected: product.id == _productId,
-                selectedTileColor: AppColors.positiveTint,
-              ),
-            const SizedBox(height: AppShape.gapSm),
-          ],
-        ),
+      builder: (sheetContext) => _ProductPickerSheet(
+        products: products,
+        selectedId: _productId,
+        onPick: (product) {
+          setState(() {
+            _productId = product.id;
+            _customPrice = null; // price override is per product
+            _qty = _qty.clamp(1, product.stock.clamp(1, 1 << 31));
+          });
+          Navigator.of(sheetContext).pop();
+        },
       ),
     );
   }
@@ -934,6 +912,119 @@ class _AdjustPriceSheetState extends State<_AdjustPriceSheet> {
 }
 
 /// First-run state: recording a sale needs at least one product.
+/// Product chooser for Record Sale: a scrollable list capped at 85% of the
+/// screen, with a search box once the catalogue is long enough to need one.
+class _ProductPickerSheet extends StatefulWidget {
+  const _ProductPickerSheet({
+    required this.products,
+    required this.selectedId,
+    required this.onPick,
+  });
+
+  final List<Product> products;
+  final String? selectedId;
+  final ValueChanged<Product> onPick;
+
+  /// Below this many products the whole list fits comfortably, so the search
+  /// box would only be clutter.
+  static const searchThreshold = 8;
+
+  @override
+  State<_ProductPickerSheet> createState() => _ProductPickerSheetState();
+}
+
+class _ProductPickerSheetState extends State<_ProductPickerSheet> {
+  String _query = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final q = _query.trim().toLowerCase();
+    final visible = q.isEmpty
+        ? widget.products
+        : widget.products
+              .where((p) => p.name.toLowerCase().contains(q))
+              .toList();
+    final showSearch =
+        widget.products.length > _ProductPickerSheet.searchThreshold;
+
+    return Padding(
+      // Lift the sheet above the keyboard while searching.
+      padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: media.size.height * 0.85),
+        child: SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
+                child: Text('Choose product', style: AppText.screenTitle),
+              ),
+              if (showSearch)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: FilledInput(
+                    hint: 'Search products',
+                    textInputAction: TextInputAction.search,
+                    onChanged: (v) => setState(() => _query = v),
+                  ),
+                ),
+              Flexible(
+                child: visible.isEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Text(
+                          'No product matches "${_query.trim()}"',
+                          style: AppText.style(
+                            FontWeight.w500,
+                            14,
+                            AppColors.textSecondary,
+                          ),
+                        ),
+                      )
+                    : ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: visible.length,
+                        itemBuilder: (_, i) {
+                          final product = visible[i];
+                          return ListTile(
+                            onTap: () => widget.onPick(product),
+                            title: Text(
+                              product.name,
+                              style: AppText.style(
+                                FontWeight.w700,
+                                14,
+                                AppColors.textPrimary,
+                              ),
+                            ),
+                            // Unit included so same-named products sold in
+                            // different sizes ("sahala" by jarka vs bottles)
+                            // can be told apart.
+                            trailing: Text(
+                              '${product.stock} ${product.unit} in stock',
+                              style: AppText.style(
+                                FontWeight.w600,
+                                12,
+                                AppColors.positive,
+                              ),
+                            ),
+                            selected: product.id == widget.selectedId,
+                            selectedTileColor: AppColors.positiveTint,
+                          );
+                        },
+                      ),
+              ),
+              const SizedBox(height: AppShape.gapSm),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _NoProductsState extends StatelessWidget {
   const _NoProductsState();
 
