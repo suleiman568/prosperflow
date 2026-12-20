@@ -190,8 +190,9 @@ class DriftSyncEngine implements SyncEngine {
   static const _batchSize = 100;
   static const _maxBackoff = Duration(minutes: 10);
 
-  /// The same permanent or unknown failure (code and entity) on this many rows
-  /// in a row is not about the rows: it is treated as server-wide.
+  /// The same permanent or unknown failure on this many rows of one entity in
+  /// a row (no row of that entity getting through in between) is not about
+  /// the rows: it is treated as server-wide.
   static const _serverWideRun = 3;
 
   /// A row failing with an error nobody could classify is set aside only after
@@ -470,8 +471,11 @@ class DriftSyncEngine implements SyncEngine {
     // wait for them, but only for this run: nothing is recorded for them.
     final deferred = <String, int>{};
 
-    String? lastSignature;
-    var sameInARow = 0;
+    // Per entity: the code its rows last failed with, and how many of its
+    // rows in a row have failed with it. Kept per entity because rows of
+    // different entities interleave — each sale follows its receipt — so a
+    // receipt going through must not hide a failure hitting every sale.
+    final runs = <String, ({String code, int count})>{};
     var after = 0;
 
     pages:
@@ -534,11 +538,13 @@ class DriftSyncEngine implements SyncEngine {
               // Checked before anything is set aside, for unknown errors as
               // much as for permanent ones: the same failure on row after row
               // says the server is the problem, not the rows.
-              final signature = '${sorted.code}|${row.entity}';
-              sameInARow = signature == lastSignature ? sameInARow + 1 : 1;
-              lastSignature = signature;
+              final previous = runs[row.entity];
+              final count = previous?.code == sorted.code
+                  ? previous!.count + 1
+                  : 1;
+              runs[row.entity] = (code: sorted.code, count: count);
               run.failures.add(failure);
-              if (sameInARow >= _serverWideRun) {
+              if (count >= _serverWideRun) {
                 run.serverWide = failure;
                 break pages;
               }
@@ -555,8 +561,7 @@ class DriftSyncEngine implements SyncEngine {
         }
 
         run.succeeded++;
-        lastSignature = null;
-        sameInARow = 0;
+        runs.remove(row.entity);
         if (row.entity == 'sale') run.pushedSales++;
         await _db.transaction(() async {
           await _assertStillOwnedBy(trader);

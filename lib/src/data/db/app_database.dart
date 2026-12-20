@@ -336,7 +336,12 @@ class AppDatabase extends _$AppDatabase {
         // v8: sales.qty and products.stock become REAL so half-bottle sales
         // record as 0.5. Rebuilding the tables copies every row across;
         // whole-number quantities keep their value exactly.
-        await m.alterTable(TableMigration(sales));
+        // receipt_id is v9's, but the rebuild uses today's definition: it
+        // must be created empty, not copied from a table that lacks it (an
+        // unresolved "receipt_id" in SQLite reads as the string literal).
+        await m.alterTable(
+          TableMigration(sales, newColumns: [sales.receiptId]),
+        );
         await m.alterTable(TableMigration(products));
       }
       if (from < 9) {

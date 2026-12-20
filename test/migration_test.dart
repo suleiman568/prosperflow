@@ -584,6 +584,10 @@ void main() {
     final sale = await db.select(db.sales).getSingle();
     expect(sale.qty, 3);
     expect(sale.total, 4800);
+    // The rebuild uses today's columns; receipt_id must come out empty, not
+    // copied (SQLite would read the missing "receipt_id" as a string).
+    expect(sale.receiptId, isNull);
+    expect((await store.receiptForSale('s'))!.number, startsWith('R-'));
     final product = await db.select(db.products).getSingle();
     expect(product.stock, 7);
 

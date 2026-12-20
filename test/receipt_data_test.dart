@@ -182,31 +182,62 @@ void main() {
       },
     );
 
+    Future<void> giveCode(AppDatabase on, String code) => on
+        .into(on.meta)
+        .insert(
+          MetaCompanion.insert(key: DriftStore.receiptCodeKey, value: code),
+        );
+
+    Future<String> firstNumberOn(DriftStore on) async {
+      final id = await on.recordSale(
+        productId: await _addProduct(on),
+        qty: 1,
+        method: PaymentMethod.cash,
+        fulfilment: Fulfilment.walkIn,
+      );
+      return (await on.receipt(id))!.number;
+    }
+
+    test('a phone picks a code once and keeps it', () async {
+      final product = await _addProduct(store);
+      final a = await store.receipt(await sell(product));
+      final code = await (db.select(
+        db.meta,
+      )..where((m) => m.key.equals(DriftStore.receiptCodeKey))).getSingle();
+      expect(code.value, matches(RegExp('^[$receiptCodeAlphabet]{4}\$')));
+      expect(a!.number, '${code.value}-0001');
+    });
+
     test(
-      'two phones pick different codes, so their numbers never clash',
+      'two phones with different codes never issue the same number',
       () async {
         final otherDb = AppDatabase(NativeDatabase.memory());
         addTearDown(otherDb.close);
         final other = DriftStore(otherDb);
         await other.bindToTrader('trader-a');
+        await giveCode(db, 'AAAA');
+        await giveCode(otherDb, 'BBBB');
 
-        final a = await store.receipt(await sell(await _addProduct(store)));
-        final b = await other.receipt(
-          await other.recordSale(
-            productId: await _addProduct(other),
-            qty: 1,
-            method: PaymentMethod.cash,
-            fulfilment: Fulfilment.walkIn,
-          ),
-        );
-
-        // Both are the first receipt on their phone...
-        expect(a!.number, endsWith('-0001'));
-        expect(b!.number, endsWith('-0001'));
-        // ...and still differ. (1 in ~923,000 chance of a false failure.)
-        expect(a.number, isNot(b.number));
+        // Both are the first receipt on their phone, and still differ.
+        expect(await firstNumberOn(store), 'AAAA-0001');
+        expect(await firstNumberOn(other), 'BBBB-0001');
       },
     );
+
+    test('two phones that drew the same code still both save their sales: '
+        'the rare duplicate number is allowed, never refused', () async {
+      final otherDb = AppDatabase(NativeDatabase.memory());
+      addTearDown(otherDb.close);
+      final other = DriftStore(otherDb);
+      await other.bindToTrader('trader-a');
+      await giveCode(db, 'CCCC');
+      await giveCode(otherDb, 'CCCC');
+
+      expect(await firstNumberOn(store), 'CCCC-0001');
+      expect(await firstNumberOn(other), 'CCCC-0001');
+      expect(await db.select(db.sales).get(), hasLength(1));
+      expect(await otherDb.select(otherDb.sales).get(), hasLength(1));
+    });
 
     test(
       'a discounted sale shows the normal price and one discount line',
@@ -447,6 +478,46 @@ void main() {
       ),
     );
     expect(fresh!.number, endsWith('-0001'));
+  });
+
+  test('a refusal hitting every sale is server-wide even though each '
+      "sale's receipt goes through", () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final store = DriftStore(db);
+    await store.bindToTrader('trader-a');
+    final product = await _addProduct(store);
+    await (db.delete(db.outbox)).go(); // only the sales matter here
+    for (var i = 0; i < 3; i++) {
+      await store.recordSale(
+        productId: product,
+        qty: 1,
+        method: PaymentMethod.cash,
+        fulfilment: Fulfilment.walkIn,
+      );
+    }
+    final connectivity = StreamController<bool>.broadcast();
+    addTearDown(connectivity.close);
+    // e.g. a broken policy on sales: receipts get in, every sale is refused.
+    final backend = _Backend((entity, _) => entity == 'sale');
+    final engine = DriftSyncEngine(
+      db,
+      backend,
+      connectivity: connectivity.stream,
+      writeDebounce: const Duration(hours: 1),
+      reporter: const NoopErrorReporter(),
+    );
+    addTearDown(engine.dispose);
+
+    final result = await engine.syncNow();
+
+    expect(result.failed, isTrue);
+    // Nothing set aside: once the server is fixed, every sale goes out.
+    final sales = (await db.select(db.outbox).get()).where(
+      (r) => r.entity == 'sale',
+    );
+    expect(sales, hasLength(3));
+    expect(sales.map((r) => r.status), everyElement(OutboxStatus.pending));
   });
 
   group('MemoryStore', () {

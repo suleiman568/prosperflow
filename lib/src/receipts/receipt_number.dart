@@ -41,5 +41,7 @@ String formatReceiptNumber(String deviceCode, int seq) =>
 ///
 /// Derived from the sale's own id, so every phone shows the same number for
 /// the same old sale without any of them having to store or sync one.
-String legacyReceiptNumber(String saleId) =>
-    'R-${saleId.replaceAll('-', '').substring(0, 6).toUpperCase()}';
+String legacyReceiptNumber(String saleId) {
+  final hex = saleId.replaceAll('-', '');
+  return 'R-${hex.substring(0, hex.length < 6 ? hex.length : 6).toUpperCase()}';
+}
