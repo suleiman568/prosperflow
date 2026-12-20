@@ -79,6 +79,33 @@ class Sales extends Table {
   TextColumn get customerName => text().nullable()();
   TextColumn get location => text().nullable()();
   DateTimeColumn get soldAt => dateTime()();
+
+  /// The receipt this sale is printed on (v9). Null on sales recorded before
+  /// receipts existed, and on sales pulled from a phone still on an older
+  /// build; those show a number derived from the sale's own id.
+  TextColumn get receiptId => text().nullable()();
+
+  BoolColumn get synced => boolean().withDefault(const Constant(false))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// A numbered receipt (v9). Holds only what its sales cannot tell you: the
+/// number the customer was given and the money taken at the till. Items and
+/// totals are read from the sales that point here, so the two can never
+/// disagree.
+@DataClassName('ReceiptRow')
+class Receipts extends Table {
+  TextColumn get id => text()();
+
+  /// e.g. "7K3F-0042". See receipts/receipt_number.dart.
+  TextColumn get receiptNo => text()();
+
+  /// Whole Naira taken at the till; 0 on a credit sale.
+  IntColumn get amountPaid => integer()();
+
+  DateTimeColumn get soldAt => dateTime()();
   BoolColumn get synced => boolean().withDefault(const Constant(false))();
 
   @override
@@ -205,13 +232,22 @@ class Outbox extends Table {
 }
 
 @DriftDatabase(
-  tables: [Products, Sales, Expenses, Credits, Outbox, Meta, StockAdjustments],
+  tables: [
+    Products,
+    Sales,
+    Expenses,
+    Credits,
+    Outbox,
+    Meta,
+    StockAdjustments,
+    Receipts,
+  ],
 )
 class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
   @override
-  int get schemaVersion => 8;
+  int get schemaVersion => 9;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -302,6 +338,16 @@ class AppDatabase extends _$AppDatabase {
         // whole-number quantities keep their value exactly.
         await m.alterTable(TableMigration(sales));
         await m.alterTable(TableMigration(products));
+      }
+      if (from < 9) {
+        // v9: numbered receipts. Existing sales keep a null receipt id and
+        // show a number derived from their own id, so no phone has to invent
+        // (and sync) numbers for the past — two phones upgrading would invent
+        // different ones.
+        await m.createTable(receipts);
+        // From below v8, the v8 rebuild above already created sales from
+        // today's definition, receipt_id included.
+        if (from >= 8) await m.addColumn(sales, sales.receiptId);
       }
     },
   );

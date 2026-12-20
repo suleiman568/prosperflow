@@ -62,6 +62,7 @@ class Sale {
     this.customerName,
     this.location,
     required this.soldAt,
+    this.receiptId,
   });
 
   final String id;
@@ -84,6 +85,10 @@ class Sale {
   final String? customerName;
   final String? location;
   final DateTime soldAt;
+
+  /// The receipt this sale is printed on; null for sales recorded before
+  /// receipts existed.
+  final String? receiptId;
 
   /// (sell − cost) × qty, or null when the cost wasn't recorded.
   int? get profit {
@@ -243,4 +248,84 @@ class TopProduct {
 
   /// Fraction of period sales revenue, 0..1.
   final double share;
+}
+
+/// One line on a receipt: what was sold, how much, and for what.
+class ReceiptLine {
+  const ReceiptLine({
+    required this.name,
+    required this.qty,
+    required this.unitPrice,
+    this.listPrice,
+    required this.total,
+  });
+
+  final String name;
+
+  /// Decimal: half a bottle prints as 0.5.
+  final double qty;
+
+  /// The price actually charged per unit.
+  final int unitPrice;
+
+  /// The normal price, when this line was sold below or above it; null
+  /// otherwise.
+  final int? listPrice;
+
+  /// What the customer paid for this line, whole Naira.
+  final int total;
+
+  /// The price the receipt prints beside the item. A discounted line shows
+  /// the normal price, and the difference is gathered into one Discount
+  /// line under the subtotal, which is how customers expect to read it.
+  int get shownPrice => listPrice ?? unitPrice;
+
+  /// This line at [shownPrice]. Equal to [total] for an undiscounted line.
+  int get shownTotal => listPrice == null ? total : (qty * listPrice!).round();
+}
+
+/// A sale as the customer sees it: a numbered receipt.
+///
+/// Totals are derived from [lines] rather than stored, so a receipt can never
+/// disagree with the sales it was built from.
+class Receipt {
+  const Receipt({
+    required this.id,
+    required this.number,
+    required this.soldAt,
+    required this.method,
+    this.customerName,
+    required this.amountPaid,
+    required this.lines,
+  });
+
+  final String id;
+
+  /// What the customer reads, e.g. "7K3F-0042", or "R-3F9A21" for a sale
+  /// made before receipts existed.
+  final String number;
+
+  final DateTime soldAt;
+  final PaymentMethod method;
+  final String? customerName;
+
+  /// Money taken at the till, whole Naira. Zero on a credit sale.
+  final int amountPaid;
+
+  final List<ReceiptLine> lines;
+
+  /// Sum of the lines at their normal prices.
+  int get subtotal => lines.fold(0, (sum, l) => sum + l.shownTotal);
+
+  /// What the customer actually owes for everything on the receipt.
+  int get total => lines.fold(0, (sum, l) => sum + l.total);
+
+  /// Money knocked off the normal prices. Zero when nothing was discounted;
+  /// negative if a line was sold above its normal price.
+  int get discount => subtotal - total;
+
+  /// What is still owed after [amountPaid]. Zero on a paid-up sale.
+  int get balance => total - amountPaid < 0 ? 0 : total - amountPaid;
+
+  bool get isCredit => method == PaymentMethod.credit;
 }

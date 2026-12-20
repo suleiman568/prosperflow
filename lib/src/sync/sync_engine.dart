@@ -83,7 +83,8 @@ class StuckItem {
   /// The stuck row's outbox seq; pass it to [SyncEngine.retryStuck].
   final int seq;
 
-  /// `sale`, `credit`, `expense`, `product` or `stock_adjustment`.
+  /// `sale`, `credit`, `expense`, `product`, `stock_adjustment` or
+  /// `receipt`.
   final String entity;
 
   /// What the trader will recognise: the product sold, the expense, etc.
@@ -209,6 +210,8 @@ class DriftSyncEngine implements SyncEngine {
   static const _pullOrder = [
     'product',
     'stock_adjustment',
+    // Before sales, so a pulled sale's receipt is already here to print.
+    'receipt',
     'sale',
     'expense',
     'credit',
@@ -728,6 +731,10 @@ class DriftSyncEngine implements SyncEngine {
         final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
         final product = payload['product_id'];
         if (product != null) keys.add('product:$product');
+        // A sale printed on a receipt that was set aside waits for it, so the
+        // server never holds a sale naming a receipt it doesn't have.
+        final receipt = payload['receipt_id'];
+        if (receipt != null) keys.add('receipt:$receipt');
       case 'credit':
         // A credit is keyed by its sale's id.
         keys.add('sale:${row.entityId}');
@@ -809,6 +816,11 @@ class DriftSyncEngine implements SyncEngine {
         null,
       ),
       'stock_adjustment' => ('Stock change: $product', null, null),
+      'receipt' => (
+        'Receipt ${p['receipt_no'] ?? ''}'.trim(),
+        null,
+        p['sold_at'] as String?,
+      ),
       _ => (row.entity, null, null),
     };
     return StuckItem(
@@ -1063,6 +1075,9 @@ class DriftSyncEngine implements SyncEngine {
         await (_db.update(_db.stockAdjustments)
               ..where((a) => a.id.equals(entityId)))
             .write(const StockAdjustmentsCompanion(synced: Value(true)));
+      case 'receipt':
+        await (_db.update(_db.receipts)..where((r) => r.id.equals(entityId)))
+            .write(const ReceiptsCompanion(synced: Value(true)));
     }
   }
 

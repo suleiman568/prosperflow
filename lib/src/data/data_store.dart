@@ -134,7 +134,10 @@ abstract class DataStore {
   /// (a custom price or discount). When it differs from the normal price,
   /// the normal price is kept as the sale's listPrice so history can show
   /// the discount. Profit still uses the product's buyPrice snapshot.
-  Future<void> recordSale({
+  ///
+  /// Every sale is printed on a numbered receipt, saved in the same
+  /// transaction. Returns that receipt's id, for [receipt].
+  Future<String> recordSale({
     required String productId,
     required double qty,
     required PaymentMethod method,
@@ -143,6 +146,15 @@ abstract class DataStore {
     String? customerName,
     String? location,
   });
+
+  /// The receipt with [receiptId], or null when this device has no such
+  /// receipt (or no sale on it yet).
+  Future<Receipt?> receipt(String receiptId);
+
+  /// The receipt [saleId] is printed on. A sale from before receipts existed
+  /// gets a one-line receipt numbered from its own id. Null when the sale is
+  /// unknown.
+  Future<Receipt?> receiptForSale(String saleId);
 
   /// Newest first.
   Stream<List<Expense>> watchExpenses();

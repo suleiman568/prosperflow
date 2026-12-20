@@ -33,7 +33,7 @@ class _GatedStore extends MemoryStore {
   int updateProductCalls = 0;
 
   @override
-  Future<void> recordSale({
+  Future<String> recordSale({
     required String productId,
     required double qty,
     required PaymentMethod method,
@@ -84,7 +84,7 @@ class _FailingRecordStore extends MemoryStore {
   int recordSaleCalls = 0;
 
   @override
-  Future<void> recordSale({
+  Future<String> recordSale({
     required String productId,
     required double qty,
     required PaymentMethod method,
