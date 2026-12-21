@@ -1,0 +1,116 @@
+# Release signing (Android)
+
+Release builds are signed with your own **upload key**, not the debug key.
+The key and its passwords never go in git. The build reads them from
+`android/key.properties`, which is gitignored (so are `*.jks` and
+`*.keystore` files).
+
+If `android/key.properties` is missing, `flutter build apk --release` and
+`flutter build appbundle` stop with an error. `flutter run` (debug) still
+works without it.
+
+> **⚠ Losing this key means you can't update the app.** Android only installs
+> an update if it is signed with the same key as the app already on the phone.
+> Without the key, every tester has to uninstall (and lose anything that
+> wasn't synced) to get a new version. Once ProsperFlow is on Google Play with
+> Play App Signing, Google can reset a lost upload key, but that takes days
+> and doesn't help phones that installed the APK directly. Back it up.
+
+## 1. Create the key (Windows, once)
+
+Open **PowerShell** and run these one at a time.
+
+Make a folder for the key, **outside** the project folder:
+
+```powershell
+mkdir $env:USERPROFILE\prosperflow-keys
+```
+
+Create the key. `keytool` comes with Android Studio:
+
+```powershell
+& "C:\Program Files\Android\Android Studio\jbr\bin\keytool.exe" -genkeypair -v -keystore "$env:USERPROFILE\prosperflow-keys\upload-keystore.jks" -storetype JKS -keyalg RSA -keysize 2048 -validity 10000 -alias upload
+```
+
+If PowerShell says the path doesn't exist, run `flutter doctor -v`, find the
+line `Java binary at: ...\java.exe`, and use `keytool.exe` from that same
+folder instead.
+
+It asks for:
+
+- **A keystore password.** Make it strong and write it down now. Nothing is
+  shown while you type; that's normal.
+- Your name, organisation, city, state, country code (e.g. `NG`). Any honest
+  values are fine.
+- At the end it may ask for a key password. Press Enter to use the same one.
+
+You now have `C:\Users\<you>\prosperflow-keys\upload-keystore.jks`.
+
+## 2. Create `android/key.properties`
+
+In the project's `android` folder, create a file named `key.properties`
+(not `key.properties.txt`; in Notepad choose *Save as type: All files*):
+
+```properties
+storePassword=YOUR_PASSWORD
+keyPassword=YOUR_PASSWORD
+keyAlias=upload
+storeFile=C:/Users/YOUR_WINDOWS_NAME/prosperflow-keys/upload-keystore.jks
+```
+
+Use **forward slashes** `/` in `storeFile`. Backslashes break it.
+
+Check git can't see it. From the project folder:
+
+```powershell
+git status
+```
+
+`key.properties` must **not** appear in the list. If it does, stop and ask
+before committing anything.
+
+## 3. Back it up in two places
+
+Back up both the `.jks` file and the password:
+
+1. **The `.jks` file:** copy `upload-keystore.jks` to a USB drive you keep at
+   home **and** to your Google Drive (or another cloud account you'll still
+   have in five years).
+2. **The password:** keep it in a password manager, or on paper somewhere
+   safe. Don't keep it in the same cloud folder as the `.jks` file.
+
+Test the backup once: copy the file back from Google Drive to a temporary
+folder and run
+
+```powershell
+& "C:\Program Files\Android\Android Studio\jbr\bin\keytool.exe" -list -v -keystore "PATH_TO_THE_COPY.jks"
+```
+
+If it asks for the password and then shows `Alias name: upload`, the backup
+works.
+
+## 4. Build
+
+```powershell
+flutter build apk --release
+```
+
+The APK is in `build\app\outputs\flutter-apk\app-release.apk`.
+
+## 5. Switching phones from the old debug-signed build (one time)
+
+Phones that have the old build (signed with the debug key) will refuse the
+new APK with *"App not installed"* or *"package conflicts"*. They need one
+uninstall and reinstall. After this, updates install over the top as normal.
+
+On **each** phone, in this order:
+
+1. Open ProsperFlow while connected to the internet.
+2. Wait until the home screen says **"✅ Backed up …"**. If it says
+   **"🕓 … waiting to sync"** or there's a stuck item, don't continue: fix that
+   first, or anything not synced is lost when you uninstall.
+3. Optional extra safety: export a PDF or CSV report from Reports and send it
+   to yourself.
+4. Uninstall ProsperFlow (long-press the icon, *Uninstall*).
+5. Install the new `app-release.apk`.
+6. Log in with the same account. Your data comes back from the cloud.
