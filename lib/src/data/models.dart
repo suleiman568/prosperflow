@@ -3,6 +3,8 @@
 /// writes sync safely (Backend Plan §3/§5).
 library;
 
+import 'dart:typed_data';
+
 import '../utils/qty.dart';
 
 enum PaymentMethod { cash, transfer, pos, credit }
@@ -328,4 +330,18 @@ class Receipt {
   int get balance => total - amountPaid < 0 ? 0 : total - amountPaid;
 
   bool get isCredit => method == PaymentMethod.credit;
+}
+
+/// The trader's business, as printed at the top of every receipt.
+class BusinessProfile {
+  const BusinessProfile({required this.name, this.phone, this.logo});
+
+  final String name;
+
+  /// As the trader typed it, e.g. "0803 412 7781". Null when left blank.
+  final String? phone;
+
+  /// PNG or JPEG bytes, kept on this phone only. Null prints the business's
+  /// initials instead.
+  final Uint8List? logo;
 }

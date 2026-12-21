@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import '../utils/qty.dart';
 import 'models.dart';
 
@@ -155,6 +157,17 @@ abstract class DataStore {
   /// gets a one-line receipt numbered from its own id. Null when the sale is
   /// unknown.
   Future<Receipt?> receiptForSale(String saleId);
+
+  /// The business printed on receipts, or null before it has been set up.
+  Stream<BusinessProfile?> watchBusinessProfile();
+
+  /// Saves the business name, phone and logo. [logo] null removes it. The
+  /// name and phone sync to the trader's other phones; the logo stays here.
+  Future<void> saveBusinessProfile({
+    required String name,
+    String? phone,
+    Uint8List? logo,
+  });
 
   /// Newest first.
   Stream<List<Expense>> watchExpenses();

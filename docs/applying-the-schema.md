@@ -13,7 +13,7 @@ starting up.
 
 | | |
 |---|---|
-| Applies | `supabase/schema.sql` (297 lines) |
+| Applies | `supabase/schema.sql` (322 lines) |
 | Safe to re-run | Yes, as a whole — except the state step 1 checks for |
 | Needs | Project owner access |
 
@@ -90,7 +90,7 @@ psql "$DATABASE_URL" -f supabase/schema.sql
 - **Symptom** an error naming a table that does not exist means the file was run
   in pieces. Start over with the full file.
 
-## 3. Verify: the watermark column and trigger exist on all six tables
+## 3. Verify: the watermark column and trigger exist on all seven tables
 
 This is what every pull cursor reads. The trigger count matters as much as the
 column: the reason this column exists at all is that `received_at` was a column
@@ -111,13 +111,13 @@ where c.table_schema = 'public'
 order by c.table_name;
 ```
 
-- **Expect** exactly six rows — `credits`, `expenses`, `products`,
-  `receipts`, `sales`, `stock_adjustments` — each with `trigger_rows = 2`. Two because
+- **Expect** exactly seven rows — `business_profiles`, `credits`,
+  `expenses`, `products`, `receipts`, `sales`, `stock_adjustments` — each with `trigger_rows = 2`. Two because
   `information_schema` lists one row per event, and the trigger fires
   `before insert or update`.
 - **Symptom** `trigger_rows = 1` is the dangerous result: the watermark would
   move on insert and not on edit, which is exactly the bug this column
-  replaced. Fewer than six rows means the `do $$` block did not complete.
+  replaced. Fewer than seven rows means the `do $$` block did not complete.
 
 ## 4. Verify: the trigger actually fires on an update
 
@@ -178,7 +178,7 @@ where schemaname = 'public'
 order by tablename;
 ```
 
-- **Expect** six rows. Five read `(trader_id, server_updated_at, id)`;
+- **Expect** seven rows. Six read `(trader_id, server_updated_at, id)`;
   `credits` reads `(trader_id, server_updated_at, sale_id)`, because credits are
   keyed on the sale they belong to.
 - **Symptom** a two-column index, or the columns in another order. Nothing looks
@@ -203,11 +203,11 @@ left join pg_policies p
 where t.schemaname = 'public'
   and t.tablename in
       ('products', 'sales', 'expenses', 'credits', 'stock_adjustments',
-       'receipts')
+       'receipts', 'business_profiles')
 order by t.tablename;
 ```
 
-- **Expect** six rows, every `rowsecurity` true, each with one policy for
+- **Expect** seven rows, every `rowsecurity` true, each with one policy for
   `cmd = ALL` and `roles = {authenticated}`.
 - **Symptom** `rowsecurity = false` on any table means every trader's rows are
   readable by every other signed-in trader. A null `policyname` with security

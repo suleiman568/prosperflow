@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:uuid/uuid.dart';
 
@@ -46,6 +47,7 @@ class MemoryStore implements DataStore {
       _expenses.clear();
       _credits.clear();
       _deletedIds.clear();
+      _profile = null;
     }
     _traderId = traderId;
     _notify();
@@ -270,6 +272,21 @@ class MemoryStore implements DataStore {
     final receiptId = sale.receiptId;
     if (receiptId != null) return receipt(receiptId);
     return legacyReceipt(sale);
+  }
+
+  BusinessProfile? _profile;
+
+  @override
+  Stream<BusinessProfile?> watchBusinessProfile() => _watch(() => _profile);
+
+  @override
+  Future<void> saveBusinessProfile({
+    required String name,
+    String? phone,
+    Uint8List? logo,
+  }) async {
+    _profile = BusinessProfile(name: name, phone: phone, logo: logo);
+    _notify();
   }
 
   @override
