@@ -1,5 +1,4 @@
-import 'dart:typed_data';
-
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -33,6 +32,20 @@ Future<Uint8List?> _pickFromGallery() async {
   return file?.readAsBytes();
 }
 
+/// Test seam for [_recoverLostLogo].
+LogoPicker? debugLostLogoRetriever;
+
+/// A logo the trader picked just before Android closed the app.
+///
+/// Cheap phones short on memory can kill the app while the gallery is open.
+/// The pick then has nowhere to return to, and Android holds it until it is
+/// asked for — so the setup screen asks each time it opens.
+Future<Uint8List?> _recoverLostLogo() async {
+  if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return null;
+  final lost = await ImagePicker().retrieveLostData();
+  return lost.file?.readAsBytes();
+}
+
 /// "Your business": the name, phone and logo printed at the top of every
 /// receipt, with a live preview of that header.
 class BusinessProfileScreen extends StatefulWidget {
@@ -59,14 +72,32 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
     super.didChangeDependencies();
     if (_loaded) return;
     _loaded = true;
-    AppScope.of(context).watchBusinessProfile().first.then((profile) {
-      if (!mounted || profile == null) return;
+    _prefill();
+  }
+
+  Future<void> _prefill() async {
+    final profile = await AppScope.of(context).watchBusinessProfile().first;
+    if (!mounted) return;
+    if (profile != null) {
       setState(() {
         _name.text = profile.name;
         _phone.text = profile.phone ?? '';
         _logo = profile.logo;
       });
-    });
+    }
+    // After the saved values, and separately: the picker answers on its own
+    // time, and the saved details shouldn't wait on it.
+    Uint8List? recovered;
+    try {
+      recovered = await (debugLostLogoRetriever ?? _recoverLostLogo)();
+    } catch (_) {
+      // Nothing to recover is the usual case; a failure here just means the
+      // trader picks again.
+    }
+    if (!mounted || recovered == null) return;
+    // Newer than what was saved: it was being picked when the app closed.
+    // Shown, not saved, until the trader taps Save.
+    setState(() => _logo = recovered);
   }
 
   @override

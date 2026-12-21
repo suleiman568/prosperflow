@@ -309,7 +309,10 @@ void main() {
       return store;
     }
 
-    tearDown(() => debugLogoPicker = null);
+    tearDown(() {
+      debugLogoPicker = null;
+      debugLostLogoRetriever = null;
+    });
 
     testWidgets('asks for a name before saving', (tester) async {
       final store = await pump(tester);
@@ -356,6 +359,20 @@ void main() {
 
       await tester.tap(find.text('Add logo'));
       await tester.pump();
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect((await store.watchBusinessProfile().first)!.logo, _logo);
+    });
+
+    testWidgets('a logo picked just before Android closed the app comes back '
+        'when the screen opens', (tester) async {
+      debugLostLogoRetriever = () async => _logo;
+      final store = await pump(tester);
+      expect(find.text('Remove logo'), findsOneWidget);
+
+      // Shown, not saved, until the trader saves.
+      expect(await store.watchBusinessProfile().first, isNull);
+      await tester.enterText(find.byType(TextField).first, 'Chuks');
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect((await store.watchBusinessProfile().first)!.logo, _logo);
