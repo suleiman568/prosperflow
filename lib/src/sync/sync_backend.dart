@@ -126,6 +126,7 @@ class SupabaseSyncBackend implements SyncBackend {
     'expense': 'expenses',
     'credit': 'credits',
     'stock_adjustment': 'stock_adjustments',
+    'receipt': 'receipts',
   };
 
   @override

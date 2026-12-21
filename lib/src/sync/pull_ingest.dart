@@ -57,6 +57,8 @@ class PullIngest {
             await _credit(row);
           case 'stock_adjustment':
             await _stockAdjustment(row);
+          case 'receipt':
+            await _receipt(row);
         }
       }
     });
@@ -129,6 +131,25 @@ class PullIngest {
             fulfilment: Fulfilment.values.byName(row['fulfilment'] as String),
             customerName: Value(row['customer_name'] as String?),
             location: Value(row['location'] as String?),
+            soldAt: DateTime.parse(row['sold_at'] as String),
+            // Absent from servers that predate receipts, and null on sales
+            // made by phones still on an older build.
+            receiptId: Value(row['receipt_id'] as String?),
+            synced: const Value(true),
+          ),
+        );
+  }
+
+  Future<void> _receipt(Map<String, dynamic> row) async {
+    final id = row['id'] as String;
+    if (await _hasUnpushed('receipts', 'id', id)) return;
+    await db
+        .into(db.receipts)
+        .insertOnConflictUpdate(
+          ReceiptsCompanion.insert(
+            id: id,
+            receiptNo: row['receipt_no'] as String,
+            amountPaid: row['amount_paid'] as int,
             soldAt: DateTime.parse(row['sold_at'] as String),
             synced: const Value(true),
           ),

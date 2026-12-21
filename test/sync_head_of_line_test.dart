@@ -88,9 +88,13 @@ void main() {
     await recordCashSale(productId);
     await recordCashSale(productId);
 
-    final queued = await (db.select(
-      db.outbox,
-    )..orderBy([(o) => OrderingTerm.asc(o.seq)])).get();
+    // Each sale is queued just behind its receipt.
+    final queued =
+        (await (db.select(
+          db.outbox,
+        )..orderBy([(o) => OrderingTerm.asc(o.seq)])).get()).where(
+          (r) => r.entity != 'receipt',
+        );
     expect(queued.map((r) => r.entity), ['sale', 'sale', 'sale']);
     final refusedId = queued.first.entityId;
     final laterIds = queued.skip(1).map((r) => r.entityId).toSet();

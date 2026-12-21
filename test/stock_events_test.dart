@@ -187,7 +187,8 @@ void main() {
       final queued = (await db.select(db.outbox).get())
           .map((r) => '${r.entity}.${r.op}')
           .toList();
-      expect(queued, ['sale.create']);
+      // The receipt it is printed on goes first; still no product update.
+      expect(queued, ['receipt.create', 'sale.create']);
     });
 
     test('creating a product queues the opening event, and no stock', () async {
