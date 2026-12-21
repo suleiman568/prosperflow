@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import 'package:flutter/rendering.dart';
 import '../../data/app_scope.dart';
 import '../../data/models.dart';
 import '../../export/share_export.dart';
+import '../../sync/sync_engine.dart';
 import '../../receipts/receipt_view.dart';
 import '../../theme/tokens.dart';
 import '../../utils/haptics.dart';
@@ -61,15 +63,44 @@ class _ReceiptScreenState extends State<ReceiptScreen> {
   Future<Receipt?>? _receipt;
   bool _sharing = false;
 
+  /// Set while the receipt is not on this phone yet (made on another phone
+  /// and not synced down). Each finished sync then looks again.
+  bool _missing = false;
+  StreamSubscription<SyncState>? _syncSub;
+  DateTime? _lastSyncAt;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_receipt != null) return;
+    final sync = AppScope.syncOf(context);
+    _lastSyncAt = sync.state.lastSyncAt;
+    _syncSub = sync.watchState().listen((state) {
+      final at = state.lastSyncAt;
+      if (at == _lastSyncAt) return;
+      _lastSyncAt = at;
+      if (_missing && mounted) setState(_load);
+    });
+    _load();
+  }
+
+  void _load() {
     final store = AppScope.of(context);
     final receiptId = widget.receiptId;
-    _receipt = receiptId != null
+    final future = receiptId != null
         ? store.receipt(receiptId)
         : store.receiptForSale(widget.saleId!);
+    _missing = false;
+    _receipt = future.then((receipt) {
+      _missing = receipt == null;
+      return receipt;
+    });
+  }
+
+  @override
+  void dispose() {
+    _syncSub?.cancel();
+    super.dispose();
   }
 
   Future<void> _editBusiness() =>

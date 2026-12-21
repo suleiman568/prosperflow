@@ -404,6 +404,40 @@ void main() {
       expect(find.text('Share receipt'), findsNothing);
     });
 
+    testWidgets('a receipt that arrives with the next sync appears by itself', (
+      tester,
+    ) async {
+      usePhoneSurface(tester);
+      final store = _LateReceiptStore();
+      final id = await store.recordSale(
+        productId: 'm1',
+        qty: 1,
+        method: PaymentMethod.cash,
+        fulfilment: Fulfilment.walkIn,
+      );
+      final sync = _SteppedSync();
+      addTearDown(sync.close);
+      await tester.pumpWidget(
+        AppScope(
+          store: store,
+          auth: FakeAuthService(signedIn: true),
+          sync: sync,
+          reporter: const NoopErrorReporter(),
+          child: MaterialApp(home: ReceiptScreen(receiptId: id)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('This receipt is still coming'), findsOneWidget);
+
+      // A sync finishes and brings the receipt down.
+      store.arrived = true;
+      sync.finish(DateTime(2026, 12, 21, 15));
+      await tester.pumpAndSettle();
+      expect(find.text('This receipt is still coming'), findsNothing);
+      expect(find.text('Share receipt'), findsOneWidget);
+      expect(find.text('MEM0-0001'), findsOneWidget);
+    });
+
     testWidgets('a sale from before receipts opens with an R- number', (
       tester,
     ) async {
@@ -435,4 +469,41 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(ReportsScreen), findsOneWidget);
   });
+}
+
+/// A store whose receipt has not synced down until [arrived] is set.
+class _LateReceiptStore extends MemoryStore {
+  _LateReceiptStore()
+    : super(
+        products: const [
+          Product(
+            id: 'm1',
+            name: 'Mangyada 75cl',
+            unit: 'bottles',
+            stock: 50,
+            buyPrice: 1200,
+            sellPrice: 1600,
+          ),
+        ],
+      );
+
+  bool arrived = false;
+
+  @override
+  Future<Receipt?> receipt(String receiptId) async =>
+      arrived ? super.receipt(receiptId) : null;
+}
+
+/// A sync engine whose finished syncs the test announces by hand.
+class _SteppedSync extends NoopSyncEngine {
+  final _states = StreamController<SyncState>.broadcast();
+
+  @override
+  Stream<SyncState> watchState() => _states.stream;
+
+  void finish(DateTime at) => _states.add(
+    SyncState(online: true, pendingSales: 0, pendingTotal: 0, lastSyncAt: at),
+  );
+
+  void close() => _states.close();
 }
