@@ -160,6 +160,7 @@ class PaymentBucket {
 /// One sale inside the Sales History detail expansion.
 class SaleHistoryEntry {
   const SaleHistoryEntry({
+    required this.saleId,
     required this.qty,
     required this.unitPrice,
     this.listPrice,
@@ -168,6 +169,9 @@ class SaleHistoryEntry {
     required this.method,
     required this.collected,
   });
+
+  /// The sale itself, so its receipt can be opened from history.
+  final String saleId;
 
   final double qty;
   final int unitPrice;
@@ -277,13 +281,18 @@ class ReceiptLine {
   /// What the customer paid for this line, whole Naira.
   final int total;
 
+  /// True when the customer paid less than the normal price.
+  bool get isDiscounted => listPrice != null && listPrice! > unitPrice;
+
   /// The price the receipt prints beside the item. A discounted line shows
   /// the normal price, and the difference is gathered into one Discount
-  /// line under the subtotal, which is how customers expect to read it.
-  int get shownPrice => listPrice ?? unitPrice;
+  /// line under the subtotal, which is how customers expect to read it. A
+  /// line sold above its normal price just shows what was charged: there is
+  /// no discount to explain.
+  int get shownPrice => isDiscounted ? listPrice! : unitPrice;
 
-  /// This line at [shownPrice]. Equal to [total] for an undiscounted line.
-  int get shownTotal => listPrice == null ? total : (qty * listPrice!).round();
+  /// This line at [shownPrice]. Equal to [total] unless discounted.
+  int get shownTotal => isDiscounted ? (qty * listPrice!).round() : total;
 }
 
 /// A sale as the customer sees it: a numbered receipt.
@@ -322,8 +331,9 @@ class Receipt {
   /// What the customer actually owes for everything on the receipt.
   int get total => lines.fold(0, (sum, l) => sum + l.total);
 
-  /// Money knocked off the normal prices. Zero when nothing was discounted;
-  /// negative if a line was sold above its normal price.
+  /// Money knocked off the normal prices. Zero when nothing was discounted,
+  /// and never negative: lines sold above their normal price are shown at
+  /// what was charged.
   int get discount => subtotal - total;
 
   /// What is still owed after [amountPaid]. Zero on a paid-up sale.

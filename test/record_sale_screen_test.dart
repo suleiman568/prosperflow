@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:prosperflow/src/screens/receipt/receipt_screen.dart';
 
 import 'package:prosperflow/src/auth/auth_service.dart';
 import 'package:prosperflow/src/data/app_scope.dart';
@@ -137,7 +138,12 @@ void main() {
     await tester.tap(find.byType(PrimaryButton));
     await tester.pumpAndSettle();
 
-    // Navigated to the dashboard.
+    // The receipt opens in place of the form; Done returns to the dashboard
+    // (Record Sale was the first screen here, so there is nothing to pop to).
+    expect(find.byType(ReceiptScreen), findsOneWidget);
+    expect(find.text('Share receipt'), findsOneWidget);
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
     expect(find.text('Welcome back, Prosper 👋'), findsOneWidget);
 
     final products = await store.watchProducts().first;

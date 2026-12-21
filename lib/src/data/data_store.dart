@@ -294,6 +294,7 @@ TodayHistory buildTodayHistory({
         entries: [
           for (final sale in group)
             SaleHistoryEntry(
+              saleId: sale.id,
               qty: sale.qty,
               unitPrice: sale.unitPrice,
               listPrice: sale.discounted ? sale.listPrice : null,

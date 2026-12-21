@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:prosperflow/src/screens/receipt/receipt_screen.dart';
 
 import 'package:prosperflow/src/auth/auth_service.dart';
 import 'package:prosperflow/src/data/app_scope.dart';
@@ -139,10 +140,10 @@ void main() {
       await tester.pump();
       expect(store.recordSaleCalls, 1);
 
-      // Finishing the write navigates to the dashboard and decrements stock.
+      // Finishing the write opens the receipt and decrements stock.
       store.gate!.complete();
       await tester.pumpAndSettle();
-      expect(find.text('Welcome back, Prosper 👋'), findsOneWidget);
+      expect(find.byType(ReceiptScreen), findsOneWidget);
       expect(store.recordSaleCalls, 1);
       final products = await store.watchProducts().first;
       expect(products.firstWhere((p) => p.id == 'p1').stock, 40); // 42 − 2
