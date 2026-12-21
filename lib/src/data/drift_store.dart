@@ -127,6 +127,7 @@ class DriftStore implements DataStore {
         await db.delete(db.stockAdjustments).go();
         await db.delete(db.products).go();
         await db.delete(db.receipts).go();
+        await db.delete(db.businessProfiles).go();
         // The pull cursors have to go with the data they describe. They say
         // "this device has everything up to here", which was true of the
         // previous trader's ledger and says nothing about this one's. Left in
@@ -550,6 +551,68 @@ class DriftStore implements DataStore {
   }
 
   // -------------------------------------------------------------- expenses
+
+  // ------------------------------------------------------ business profile
+
+  @override
+  Stream<BusinessProfile?> watchBusinessProfile() {
+    // Only this trader's row: the table is wiped when another trader binds,
+    // and the row's id is the trader's id.
+    return db.select(db.businessProfiles).watch().map((rows) {
+      final row = rows.firstOrNull;
+      if (row == null) return null;
+      return BusinessProfile(name: row.name, phone: row.phone, logo: row.logo);
+    });
+  }
+
+  @override
+  Future<void> saveBusinessProfile({
+    required String name,
+    String? phone,
+    Uint8List? logo,
+  }) async {
+    await db.transaction(() async {
+      final trader = await ownerOf(db);
+      // The profile is keyed by the trader; with nobody bound there is no
+      // row to write and nothing the server would accept.
+      if (trader == null) throw StateError('No trader bound to this device');
+      final existing = await (db.select(
+        db.businessProfiles,
+      )..where((b) => b.id.equals(trader))).getSingleOrNull();
+      final now = DateTime.now();
+      await db
+          .into(db.businessProfiles)
+          .insertOnConflictUpdate(
+            BusinessProfilesCompanion.insert(
+              id: trader,
+              name: name,
+              phone: Value(phone),
+              logo: Value(logo),
+              updatedAt: now,
+              synced: const Value(false),
+            ),
+          );
+      final fields = {
+        'name': name,
+        'phone': phone,
+        'updated_at': now.toIso8601String(),
+      };
+      // A create on the server is first-writer-wins, so on its own it would
+      // drop this phone's values whenever another phone set the profile up
+      // first. The update that follows it applies them either way — last
+      // save wins, which is what a trader editing their name expects.
+      if (existing == null) {
+        await _appendOutbox('business_profile', trader, 'create', {
+          'id': trader,
+          ...fields,
+        });
+      }
+      await _appendOutbox('business_profile', trader, 'update', {
+        'id': trader,
+        ...fields,
+      });
+    });
+  }
 
   @override
   Stream<List<Expense>> watchExpenses() {

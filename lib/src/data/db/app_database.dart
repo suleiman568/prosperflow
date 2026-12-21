@@ -112,6 +112,27 @@ class Receipts extends Table {
   Set<Column> get primaryKey => {id};
 }
 
+/// The trader's business, for receipt headers (v10). One row per trader:
+/// [id] is the trader's id, so two phones that each set it up offline write
+/// the same row rather than two.
+@DataClassName('BusinessProfileRow')
+class BusinessProfiles extends Table {
+  TextColumn get id => text()();
+  TextColumn get name => text()();
+  TextColumn get phone => text().nullable()();
+
+  /// Logo image bytes. Local only: never pushed or pulled, so a pull leaves
+  /// it alone and other phones print initials until a later change syncs
+  /// logos through storage.
+  BlobColumn get logo => blob().nullable()();
+
+  DateTimeColumn get updatedAt => dateTime()();
+  BoolColumn get synced => boolean().withDefault(const Constant(false))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
 @DataClassName('ExpenseRow')
 class Expenses extends Table {
   TextColumn get id => text()();
@@ -241,13 +262,14 @@ class Outbox extends Table {
     Meta,
     StockAdjustments,
     Receipts,
+    BusinessProfiles,
   ],
 )
 class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
   @override
-  int get schemaVersion => 9;
+  int get schemaVersion => 10;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -353,6 +375,10 @@ class AppDatabase extends _$AppDatabase {
         // From below v8, the v8 rebuild above already created sales from
         // today's definition, receipt_id included.
         if (from >= 8) await m.addColumn(sales, sales.receiptId);
+      }
+      if (from < 10) {
+        // v10: the business profile printed on receipts.
+        await m.createTable(businessProfiles);
       }
     },
   );

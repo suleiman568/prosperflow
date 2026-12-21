@@ -13,6 +13,7 @@ import '../../widgets/skeleton.dart';
 import '../../sync/sync_engine.dart';
 import '../../widgets/app_tab_bar.dart';
 import '../../widgets/sync_widgets.dart';
+import '../business_profile/business_profile_screen.dart';
 import '../login/login_screen.dart';
 
 /// Screen 2 — Dashboard.
@@ -310,6 +311,7 @@ class DashboardScreen extends StatelessWidget {
                         },
                       ),
                     ),
+                    const _ReceiptSetupCard(),
                   ],
                 ),
               ),
@@ -318,6 +320,76 @@ class DashboardScreen extends StatelessWidget {
         ),
       ),
       bottomNavigationBar: const AppTabBar(active: AppTab.home),
+    );
+  }
+}
+
+/// Shown until the trader has told us their business name: receipts need it
+/// at the top, and nothing else in the app asks for it. Once set, the
+/// details are edited from the receipt itself.
+class _ReceiptSetupCard extends StatelessWidget {
+  const _ReceiptSetupCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final store = AppScope.of(context);
+    return SyncStateBuilder(
+      builder: (_, syncState) => StreamBuilder<BusinessProfile?>(
+        stream: store.watchBusinessProfile(),
+        builder: (context, snapshot) {
+          // Hidden until the stream has answered (null data is also how a
+          // StreamBuilder starts) and while restoring: the profile may simply
+          // not have arrived from the trader's other phone yet.
+          final answered = snapshot.connectionState == ConnectionState.active;
+          if (!answered || snapshot.data != null || syncState.restoring) {
+            return const SizedBox.shrink();
+          }
+          return Padding(
+            padding: const EdgeInsets.only(top: AppShape.cardGap),
+            child: AppCard(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              semanticLabel: 'Set up your receipts',
+              onTap: () =>
+                  Navigator.of(context).pushNamed(BusinessProfileScreen.route),
+              child: Row(
+                children: [
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: const BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: AppColors.inputBg,
+                    ),
+                    child: const Icon(
+                      Icons.receipt_long_outlined,
+                      size: 18,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(width: AppShape.gapMd),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Set up your receipts', style: AppText.listTitle),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Add your business name and phone number',
+                          style: AppText.cardMeta,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Icon(
+                    Icons.chevron_right_rounded,
+                    color: AppColors.textSecondary,
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 }
