@@ -258,6 +258,7 @@ class DriftStore implements DataStore {
               stock: 0,
               buyPrice: buyPrice,
               sellPrice: sellPrice,
+              lowStockThreshold: const Value(Product.defaultLowStockAlert),
               updatedAt: now,
             ),
           );
@@ -290,6 +291,9 @@ class DriftStore implements DataStore {
         'unit': unit,
         'buy_price': buyPrice,
         'sell_price': sellPrice,
+        // Sent, not left to the server's column default (10): the pull that
+        // follows the push would otherwise bring 10 back over the 3 set here.
+        'low_stock_threshold': Product.defaultLowStockAlert,
         'updated_at': now.toIso8601String(),
       });
       await recomputeStock(id);
@@ -346,6 +350,50 @@ class DriftStore implements DataStore {
         'deleted': true,
         'updated_at': now.toIso8601String(),
       });
+    });
+  }
+
+  @override
+  Future<double> addStock(String productId, int quantity) async {
+    if (quantity < 1) {
+      throw ArgumentError.value(quantity, 'quantity', 'must be 1 or more');
+    }
+    return db.transaction(() async {
+      final product =
+          await (db.select(
+                db.products,
+              )..where((p) => p.id.equals(productId) & p.deleted.equals(false)))
+              .getSingleOrNull();
+      if (product == null) {
+        throw StateError('No product $productId to add stock to');
+      }
+      final id = _uuid.v4();
+      final now = DateTime.now();
+      // Stored exactly as a product's opening stock is — an event — and
+      // pushed as one. The total it leaves behind stays on this device.
+      await db
+          .into(db.stockAdjustments)
+          .insert(
+            StockAdjustmentsCompanion.insert(
+              id: id,
+              productId: productId,
+              delta: quantity,
+              reason: 'restock',
+              createdAt: now,
+            ),
+          );
+      await _appendOutbox('stock_adjustment', id, 'create', {
+        'id': id,
+        'product_id': productId,
+        'delta': quantity,
+        'reason': 'restock',
+        'created_at': now.toIso8601String(),
+      });
+      await recomputeStock(productId);
+      final after = await (db.select(
+        db.products,
+      )..where((p) => p.id.equals(productId))).getSingle();
+      return after.stock;
     });
   }
 
