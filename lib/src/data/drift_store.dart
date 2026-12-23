@@ -311,6 +311,9 @@ class DriftStore implements DataStore {
   }) async {
     final now = DateTime.now();
     await db.transaction(() async {
+      final before = await (db.select(
+        db.products,
+      )..where((p) => p.id.equals(id))).getSingleOrNull();
       await (db.update(db.products)..where((p) => p.id.equals(id))).write(
         ProductsCompanion(
           name: Value(name),
@@ -326,8 +329,11 @@ class DriftStore implements DataStore {
         'id': id,
         'name': name,
         'unit': unit,
-        'buy_price': buyPrice,
-        'sell_price': sellPrice,
+        // Prices only when they changed. A staff phone renaming a product
+        // must not push the old price it still holds over the new one the
+        // manager set on another phone.
+        if (before?.buyPrice != buyPrice) 'buy_price': buyPrice,
+        if (before?.sellPrice != sellPrice) 'sell_price': sellPrice,
         'low_stock_threshold': lowStockThreshold,
         'updated_at': now.toIso8601String(),
       });
@@ -377,7 +383,7 @@ class DriftStore implements DataStore {
             StockAdjustmentsCompanion.insert(
               id: id,
               productId: productId,
-              delta: quantity,
+              delta: quantity.toDouble(),
               reason: 'restock',
               createdAt: now,
             ),

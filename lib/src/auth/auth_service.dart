@@ -23,6 +23,10 @@ abstract class AuthService {
 
   Future<String?> resetPassword(String email);
 
+  /// Checks [password] is the signed-in account's own, without signing out.
+  /// Needs internet.
+  Future<String?> checkPassword(String password);
+
   Future<void> signOut();
 }
 
@@ -72,6 +76,13 @@ class FakeAuthService implements AuthService {
 
   @override
   Future<String?> resetPassword(String email) async => null;
+
+  /// The only password [checkPassword] accepts.
+  static const password = 'password';
+
+  @override
+  Future<String?> checkPassword(String password) async =>
+      password == FakeAuthService.password ? null : 'Wrong password';
 
   @override
   Future<void> signOut() async => _signedIn = false;

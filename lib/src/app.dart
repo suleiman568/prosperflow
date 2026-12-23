@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 
 import 'data/app_scope.dart';
+import 'manager/manager_lock.dart';
 import 'screens/business_profile/business_profile_screen.dart';
 import 'screens/credits/credits_screen.dart';
 import 'screens/dashboard/dashboard_screen.dart';
 import 'screens/expenses/expenses_screen.dart';
 import 'screens/login/login_screen.dart';
+import 'screens/manager/manager_screen.dart';
 import 'screens/products/products_screen.dart';
 import 'screens/record_sale/record_sale_screen.dart';
 import 'screens/reports/reports_screen.dart';
@@ -38,7 +40,7 @@ class ProsperFlowApp extends StatelessWidget {
         // leave the user's choice untouched.
         return MediaQuery.withClampedTextScaling(
           maxScaleFactor: 1.3,
-          child: child ?? const SizedBox.shrink(),
+          child: ManagerScope(child: child ?? const SizedBox.shrink()),
         );
       },
       initialRoute: AppScope.authOf(context).isSignedIn
@@ -53,6 +55,7 @@ class ProsperFlowApp extends StatelessWidget {
         ReportsScreen.route: (_) => const ReportsScreen(),
         CreditsScreen.route: (_) => const CreditsScreen(),
         BusinessProfileScreen.route: (_) => const BusinessProfileScreen(),
+        ManagerScreen.route: (_) => const ManagerScreen(),
       },
     );
   }

@@ -1,0 +1,350 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:prosperflow/src/data/memory_store.dart';
+import 'package:prosperflow/src/data/models.dart';
+import 'package:prosperflow/src/manager/manager_lock.dart';
+import 'package:prosperflow/src/manager/manager_pin.dart';
+import 'package:prosperflow/src/screens/manager/manager_screen.dart';
+import 'package:prosperflow/src/screens/products/products_screen.dart';
+import 'package:prosperflow/src/screens/reports/reports_screen.dart';
+import 'package:prosperflow/src/screens/stock_history/stock_history_screen.dart';
+import 'package:prosperflow/src/sync/sync_engine.dart';
+
+import 'helpers.dart';
+
+class _RestoringSync extends NoopSyncEngine {
+  @override
+  SyncState get state => const SyncState(
+    online: true,
+    pendingSales: 0,
+    pendingTotal: 0,
+    restoring: true,
+  );
+}
+
+void main() {
+  const pin = '4821';
+  final pinHash = hashManagerPin(pin);
+
+  Future<MemoryStore> pump(
+    WidgetTester tester,
+    Widget screen, {
+    bool withPin = true,
+    SyncEngine? sync,
+  }) async {
+    usePhoneSurface(tester);
+    final store = fixtureStore();
+    if (withPin) await store.saveManagerPinHash(pinHash);
+    await pumpWithStore(tester, screen, store: store, sync: sync);
+    await tester.pumpAndSettle();
+    return store;
+  }
+
+  Future<void> typePin(WidgetTester tester, String digits) async {
+    await tester.enterText(find.byType(TextField).last, digits);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> chooseFromFirstCard(WidgetTester tester, String item) async {
+    await tester.tap(find.byTooltip('More').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(item));
+    await tester.pumpAndSettle();
+  }
+
+  Future<double> palmStock(MemoryStore store) async =>
+      (await store.watchProducts().first).first.stock;
+
+  final pinDialog = find.widgetWithText(AlertDialog, 'Manager PIN');
+
+  group('Products', () {
+    testWidgets('reducing stock asks for the PIN, then a reason', (
+      tester,
+    ) async {
+      final store = await pump(tester, const ProductsScreen());
+      await chooseFromFirstCard(tester, 'Reduce stock');
+      expect(pinDialog, findsOneWidget);
+
+      await typePin(tester, '1111');
+      expect(find.text('Wrong PIN'), findsOneWidget);
+      await typePin(tester, pin);
+      expect(find.text('Manager unlocked'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), '1.5');
+      final save = find.widgetWithText(FilledButton, 'Reduce stock');
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(find.text('⚠ Choose a reason'), findsOneWidget);
+      expect(await palmStock(store), 42);
+
+      await tester.tap(find.text('Damaged or broken'));
+      await tester.pump();
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(await palmStock(store), 40.5);
+      expect(find.textContaining('stock is now 40.5'), findsOneWidget);
+    });
+
+    testWidgets('taking out more than there is says how many there are', (
+      tester,
+    ) async {
+      final store = await pump(tester, const ProductsScreen(), withPin: false);
+      await chooseFromFirstCard(tester, 'Reduce stock');
+      await tester.enterText(find.byType(TextField), '43');
+      await tester.tap(find.text('Lost or stolen'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Reduce stock'));
+      await tester.pumpAndSettle();
+      expect(find.text('⚠ Only 42 in stock'), findsOneWidget);
+      expect(await palmStock(store), 42);
+    });
+
+    testWidgets('staff can add stock and rename without the PIN', (
+      tester,
+    ) async {
+      final store = await pump(tester, const ProductsScreen());
+      await chooseFromFirstCard(tester, 'Add stock');
+      expect(pinDialog, findsNothing);
+      await tester.enterText(find.byType(TextField), '5');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(await palmStock(store), 47);
+
+      await chooseFromFirstCard(tester, 'Edit');
+      await tester.enterText(find.byType(TextField).first, 'Palm Oil');
+      await tester.tap(find.text('Save Changes'));
+      await tester.pumpAndSettle();
+      expect(pinDialog, findsNothing);
+      expect((await store.watchProducts().first).first.name, 'Palm Oil');
+    });
+
+    testWidgets('a price change needs the PIN, and Cancel keeps the sheet', (
+      tester,
+    ) async {
+      final store = await pump(tester, const ProductsScreen());
+      await chooseFromFirstCard(tester, 'Edit');
+      await tester.enterText(find.byType(TextField).at(3), '9500');
+      await tester.tap(find.text('Save Changes'));
+      await tester.pumpAndSettle();
+      expect(pinDialog, findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect((await store.watchProducts().first).first.sellPrice, 9200);
+      expect(find.text('9,500'), findsOneWidget);
+
+      await tester.tap(find.text('Save Changes'));
+      await tester.pumpAndSettle();
+      await typePin(tester, pin);
+      expect((await store.watchProducts().first).first.sellPrice, 9500);
+      expect(find.text('Edit Product'), findsNothing);
+    });
+
+    testWidgets('every way to delete a product needs the PIN', (tester) async {
+      final store = await pump(tester, const ProductsScreen());
+      await chooseFromFirstCard(tester, 'Delete');
+      expect(pinDialog, findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+
+      await tester.longPress(find.text('Palm Oil (25L)'));
+      await tester.pumpAndSettle();
+      expect(pinDialog, findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+
+      await tester.drag(find.text('Palm Oil (25L)'), const Offset(-380, 0));
+      await tester.pumpAndSettle();
+      expect(pinDialog, findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(await store.watchProducts().first, hasLength(4));
+    });
+
+    testWidgets(
+      'a phone still restoring does not take "no PIN" for an answer',
+      (tester) async {
+        await pump(
+          tester,
+          const ProductsScreen(),
+          withPin: false,
+          sync: _RestoringSync(),
+        );
+        await chooseFromFirstCard(tester, 'Reduce stock');
+        expect(find.textContaining('Wait until your data'), findsOneWidget);
+        expect(find.widgetWithText(FilledButton, 'Reduce stock'), findsNothing);
+      },
+    );
+
+    testWidgets('locks itself after 3 minutes, and by hand', (tester) async {
+      await pump(tester, const ProductsScreen());
+      await chooseFromFirstCard(tester, 'Delete');
+      await typePin(tester, pin);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.text('Manager unlocked'), findsOneWidget);
+
+      await tester.pump(ManagerLock.unlockedFor);
+      await tester.pumpAndSettle();
+      expect(find.text('Manager unlocked'), findsNothing);
+
+      await chooseFromFirstCard(tester, 'Delete');
+      await typePin(tester, pin);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Lock now'));
+      await tester.pumpAndSettle();
+      await chooseFromFirstCard(tester, 'Delete');
+      expect(pinDialog, findsOneWidget);
+    });
+
+    testWidgets('five wrong PINs start a wait that the right one cannot skip', (
+      tester,
+    ) async {
+      await pump(tester, const ProductsScreen());
+      await chooseFromFirstCard(tester, 'Reduce stock');
+      for (var i = 0; i < 5; i++) {
+        await typePin(tester, '000$i');
+      }
+      expect(find.textContaining('Try again in 1 minute'), findsOneWidget);
+      await typePin(tester, pin);
+      expect(pinDialog, findsOneWidget);
+      expect(find.text('Manager unlocked'), findsNothing);
+    });
+  });
+
+  group('Sales', () {
+    Future<void> openSaleMenu(WidgetTester tester, String item) async {
+      await tester.tap(find.byTooltip('Edit or delete sale').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(item));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('editing from Reports corrects the sale', (tester) async {
+      final store = await pump(tester, const ReportsScreen());
+      await tester.scrollUntilVisible(
+        find.text('Palm Oil (25L)').last,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Palm Oil (25L)').last);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byTooltip('Edit or delete sale').first);
+      await openSaleMenu(tester, 'Edit sale');
+      await typePin(tester, pin);
+
+      await tester.enterText(find.byKey(const Key('edit-sale-qty')), '1.5');
+      await tester.tap(find.text('Credit').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Total: ₦13,800'), findsOneWidget);
+      await tester.tap(find.text('Save Changes'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining("Type the customer's name"), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const Key('edit-sale-customer')),
+        'Bola',
+      );
+      await tester.tap(find.text('Save Changes'));
+      await tester.pumpAndSettle();
+
+      final sale = (await store.sale('s1'))!;
+      expect((sale.qty, sale.total), (1.5, 13800));
+      expect(
+        (await store.watchOwedCredits().first).map((c) => c.customerName),
+        contains('Bola'),
+      );
+    });
+
+    testWidgets('stock history reaches an old sale and shows its deletion', (
+      tester,
+    ) async {
+      final store = await pump(tester, const StockHistoryScreen());
+      expect(find.text('Today'), findsOneWidget);
+      expect(find.text('Bottled Water (500ml)'), findsOneWidget);
+      await tester.tap(find.byTooltip('Edit or delete sale').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete sale'));
+      await tester.pumpAndSettle();
+      await typePin(tester, pin);
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+
+      expect(await store.sale('c3'), isNull);
+      expect(find.textContaining('Sale deleted, stock put back'), findsOne);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('Manager PIN screen', () {
+    testWidgets('sets a PIN once both entries match', (tester) async {
+      final store = await pump(tester, const ManagerScreen(), withPin: false);
+      expect(find.text('PIN is off'), findsOneWidget);
+      await tester.tap(find.text('Set a PIN'));
+      await tester.pumpAndSettle();
+      await typePin(tester, pin);
+      await typePin(tester, '9999');
+      expect(find.textContaining("didn't match"), findsOneWidget);
+      await typePin(tester, pin);
+      await typePin(tester, pin);
+      expect(find.text('PIN is on'), findsOneWidget);
+      final saved = (await store.watchManagerPinHash().first)!;
+      expect(checkManagerPin(pin, saved), isTrue);
+    });
+
+    testWidgets('turning it off needs the PIN', (tester) async {
+      final store = await pump(tester, const ManagerScreen());
+      await tester.tap(find.text('Turn off PIN'));
+      await tester.pumpAndSettle();
+      await typePin(tester, pin);
+      await tester.tap(find.text('Turn off'));
+      await tester.pumpAndSettle();
+      expect(await store.watchManagerPinHash().first, isNull);
+    });
+
+    testWidgets('a forgotten PIN is replaced with the account password', (
+      tester,
+    ) async {
+      final store = await pump(tester, const ManagerScreen());
+      await tester.tap(find.text('Forgot PIN?'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'nope');
+      await tester.tap(find.text('Continue'));
+      await tester.pumpAndSettle();
+      expect(find.text('Wrong password'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'password');
+      await tester.tap(find.text('Continue'));
+      await tester.pumpAndSettle();
+      await typePin(tester, '7070');
+      await typePin(tester, '7070');
+      final saved = (await store.watchManagerPinHash().first)!;
+      expect(checkManagerPin('7070', saved), isTrue);
+    });
+  });
+
+  testWidgets('fits a small phone with large text', (tester) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    final store = fixtureStore();
+    await store.saveManagerPinHash(pinHash);
+    await store.reduceStock(
+      productId: 'p1',
+      quantity: 0.5,
+      reason: StockReduction.correction,
+    );
+    for (final screen in const [ManagerScreen(), StockHistoryScreen()]) {
+      await pumpWithStore(tester, screen, store: store);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+    await tester.tap(find.byTooltip('Edit or delete sale').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit sale'));
+    await tester.pumpAndSettle();
+    await typePin(tester, pin);
+    expect(find.text('Save Changes'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}

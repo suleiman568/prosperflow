@@ -179,6 +179,13 @@ class MemoryStore implements DataStore {
       throw StateError('No product $productId to add stock to');
     }
     final p = _products[index];
+    _adjustments.add((
+      id: _uuid.v4(),
+      productId: productId,
+      delta: quantity.toDouble(),
+      reason: 'restock',
+      at: DateTime.now(),
+    ));
     _products[index] = Product(
       id: p.id,
       name: p.name,

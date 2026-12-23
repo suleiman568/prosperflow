@@ -59,6 +59,9 @@ class CardOverflowMenu extends StatelessWidget {
     required this.onDelete,
     this.onEdit,
     this.onAddStock,
+    this.onReduceStock,
+    this.onStockHistory,
+    this.guard,
   });
 
   /// Confirm-dialog title, e.g. 'Delete Palm Oil (25L)?'.
@@ -74,6 +77,16 @@ class CardOverflowMenu extends StatelessWidget {
 
   /// When set, the menu gains an Add stock item at the top.
   final VoidCallback? onAddStock;
+
+  /// When set, the menu gains a Reduce stock item under Add stock.
+  final VoidCallback? onReduceStock;
+
+  /// When set, the menu gains a Stock history item.
+  final VoidCallback? onStockHistory;
+
+  /// Asked before the delete confirmation; false stops there. Used for
+  /// deletions that need the manager PIN.
+  final Future<bool> Function(BuildContext context)? guard;
 
   @override
   Widget build(BuildContext context) {
@@ -92,6 +105,16 @@ class CardOverflowMenu extends StatelessWidget {
           onAddStock?.call();
           return;
         }
+        if (value == 'reduce-stock') {
+          onReduceStock?.call();
+          return;
+        }
+        if (value == 'stock-history') {
+          onStockHistory?.call();
+          return;
+        }
+        if (guard != null && !await guard!(context)) return;
+        if (!context.mounted) return;
         final confirmed = await showDeleteConfirmDialog(
           context,
           title: title,
@@ -113,6 +136,38 @@ class CardOverflowMenu extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Text('Add stock', style: AppText.listTitle),
+              ],
+            ),
+          ),
+        if (onReduceStock != null)
+          PopupMenuItem(
+            value: 'reduce-stock',
+            height: 40,
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.indeterminate_check_box_rounded,
+                  size: 16,
+                  color: AppColors.credit,
+                ),
+                const SizedBox(width: 8),
+                Text('Reduce stock', style: AppText.listTitle),
+              ],
+            ),
+          ),
+        if (onStockHistory != null)
+          PopupMenuItem(
+            value: 'stock-history',
+            height: 40,
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.history_rounded,
+                  size: 16,
+                  color: AppColors.textPrimary,
+                ),
+                const SizedBox(width: 8),
+                Text('Stock history', style: AppText.listTitle),
               ],
             ),
           ),
@@ -174,6 +229,7 @@ class DeletableCard extends StatelessWidget {
     required this.message,
     required this.onDelete,
     required this.child,
+    this.guard,
   });
 
   /// Stable identity for the dismissed row (the entity's id).
@@ -188,13 +244,22 @@ class DeletableCard extends StatelessWidget {
   final Future<void> Function() onDelete;
   final Widget child;
 
-  Future<void> _longPressDelete(BuildContext context) async {
+  /// See [CardOverflowMenu.guard].
+  final Future<bool> Function(BuildContext context)? guard;
+
+  Future<bool> _confirm(BuildContext context) async {
+    if (guard != null && !await guard!(context)) return false;
+    if (!context.mounted) return false;
     final confirmed = await showDeleteConfirmDialog(
       context,
       title: title,
       message: message,
     );
-    if (confirmed == true) await onDelete();
+    return confirmed == true;
+  }
+
+  Future<void> _longPressDelete(BuildContext context) async {
+    if (await _confirm(context)) await onDelete();
   }
 
   @override
@@ -202,8 +267,7 @@ class DeletableCard extends StatelessWidget {
     return Dismissible(
       key: ValueKey(itemKey),
       direction: DismissDirection.endToStart,
-      confirmDismiss: (_) =>
-          showDeleteConfirmDialog(context, title: title, message: message),
+      confirmDismiss: (_) => _confirm(context),
       onDismissed: (_) => onDelete(),
       background: Container(
         alignment: Alignment.centerRight,

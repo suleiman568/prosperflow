@@ -20,6 +20,7 @@ import '../receipt/receipt_screen.dart';
 import '../../widgets/app_tab_bar.dart';
 import '../../widgets/header_back_button.dart';
 import '../../widgets/money_text.dart';
+import '../../widgets/sale_menu.dart';
 import '../../widgets/screen_title.dart';
 import '../../widgets/app_toast.dart';
 import '../../widgets/restoring_state.dart';
@@ -626,7 +627,7 @@ class _ProductGroupCard extends StatelessWidget {
                             context,
                           ).push(ReceiptScreen.routeFor(saleId: entry.saleId)),
                           child: Padding(
-                            padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+                            padding: const EdgeInsets.fromLTRB(14, 4, 2, 4),
                             child: Row(
                               children: [
                                 Expanded(
@@ -688,6 +689,7 @@ class _ProductGroupCard extends StatelessWidget {
                                   color: AppColors.textSecondary,
                                   semanticLabel: 'Open receipt',
                                 ),
+                                SaleMenu(saleId: entry.saleId),
                               ],
                             ),
                           ),
