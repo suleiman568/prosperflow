@@ -569,8 +569,8 @@ typedef _SaveProduct =
     Future<void> Function(
       String name,
       String unit,
-      int buyPrice,
-      int sellPrice,
+      int? buyPrice,
+      int? sellPrice,
       int lowStockThreshold,
     );
 
@@ -630,14 +630,17 @@ class _EditProductSheetState extends State<_EditProductSheet> {
       return;
     }
     // Only a price change needs the manager; staff can fix a name.
-    final priceChanged =
-        buy != widget.product.buyPrice || sell != widget.product.sellPrice;
+    // Null for a price left alone, so saving can't put back one that has
+    // changed on another phone since this sheet opened.
+    final newBuy = buy == widget.product.buyPrice ? null : buy;
+    final newSell = sell == widget.product.sellPrice ? null : sell;
+    final priceChanged = newBuy != null || newSell != null;
     if (priceChanged && !await requireManager(context)) return;
     if (!mounted || _saving) return;
     setState(() => _saving = true);
     final navigator = Navigator.of(context);
     try {
-      await widget.onSave(name, unit, buy, sell, threshold);
+      await widget.onSave(name, unit, newBuy, newSell, threshold);
     } catch (_) {
       // Keep the sheet open so nothing typed is lost, and release the button.
       if (mounted) {

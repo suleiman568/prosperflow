@@ -879,7 +879,10 @@ class DriftSyncEngine implements SyncEngine {
       _emit();
       return;
     }
-    if (nothingToRestore) await _markRestored(trader);
+    if (nothingToRestore) {
+      await _markRestored(trader);
+      await _markManagerChecked(trader);
+    }
     _restoreOwner = trader;
     _restoring = !await _hasRestored(trader);
     _restoredRows = 0;
@@ -903,6 +906,21 @@ class DriftSyncEngine implements SyncEngine {
           .into(_db.meta)
           .insertOnConflictUpdate(
             MetaCompanion.insert(key: _restoreKey(trader), value: 'yes'),
+          );
+    });
+  }
+
+  /// Lets [DriftStore.managerPinKnown] believe an absent PIN from here on.
+  Future<void> _markManagerChecked(String trader) async {
+    await _db.transaction(() async {
+      await _assertStillOwnedBy(trader);
+      await _db
+          .into(_db.meta)
+          .insertOnConflictUpdate(
+            MetaCompanion.insert(
+              key: DriftStore.managerCheckedKey(trader),
+              value: 'yes',
+            ),
           );
     });
   }
@@ -980,6 +998,8 @@ class DriftSyncEngine implements SyncEngine {
           if (page.cursor == null) break;
           cursor = page.cursor;
         }
+        // Asked and answered, even if the answer was that there is no PIN.
+        if (entity == 'manager_settings') await _markManagerChecked(trader);
       }
       // Only once every entity is through. A pull that dies half way has
       // brought down products but not the sales against them, and calling that

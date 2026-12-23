@@ -144,8 +144,8 @@ class MemoryStore implements DataStore {
     required String id,
     required String name,
     required String unit,
-    required int buyPrice,
-    required int sellPrice,
+    required int? buyPrice,
+    required int? sellPrice,
     required int lowStockThreshold,
   }) async {
     final index = _products.indexWhere((p) => p.id == id);
@@ -156,8 +156,8 @@ class MemoryStore implements DataStore {
       name: name,
       unit: unit,
       stock: current.stock,
-      buyPrice: buyPrice,
-      sellPrice: sellPrice,
+      buyPrice: buyPrice ?? current.buyPrice,
+      sellPrice: sellPrice ?? current.sellPrice,
       lowStockThreshold: lowStockThreshold,
     );
     _notify();
@@ -220,9 +220,9 @@ class MemoryStore implements DataStore {
     () => _statsSince(DateTime.now().subtract(const Duration(days: 7))),
   );
 
-  /// Receipt id → (number, amount paid). The memory store has one phone, so
+  /// Receipt id → number. The memory store has one phone, so
   /// its device code is fixed.
-  final _receipts = <String, ({String number, int amountPaid})>{};
+  final _receipts = <String, String>{};
   int _receiptSeq = 0;
 
   @override
@@ -243,10 +243,7 @@ class MemoryStore implements DataStore {
     final total = (qty * price).round();
     final saleId = _uuid.v4();
     final receiptId = _uuid.v4();
-    _receipts[receiptId] = (
-      number: formatReceiptNumber('MEM0', ++_receiptSeq),
-      amountPaid: method == PaymentMethod.credit ? 0 : total,
-    );
+    _receipts[receiptId] = formatReceiptNumber('MEM0', ++_receiptSeq);
 
     _sales.add(
       Sale(
@@ -395,7 +392,6 @@ class MemoryStore implements DataStore {
         ),
       );
     }
-    _settleReceipt(before.receiptId);
     _notify();
   }
 
@@ -408,21 +404,7 @@ class MemoryStore implements DataStore {
     _saleChanges[saleId] = DateTime.now();
     _credits.removeWhere((c) => c.saleId == saleId);
     _moveStock(sale.productId, sale.qty);
-    _settleReceipt(sale.receiptId);
     _notify();
-  }
-
-  void _settleReceipt(String? receiptId) {
-    final stored = _receipts[receiptId];
-    if (receiptId == null || stored == null) return;
-    _receipts[receiptId] = (
-      number: stored.number,
-      amountPaid: _sales
-          .where(
-            (s) => s.receiptId == receiptId && s.method != PaymentMethod.credit,
-          )
-          .fold(0, (sum, s) => sum + s.total),
-    );
   }
 
   @override
@@ -470,6 +452,10 @@ class MemoryStore implements DataStore {
     _notify();
   }
 
+  /// Nothing to ask: this store has no server behind it.
+  @override
+  Future<bool> managerPinKnown() async => true;
+
   @override
   Future<PinAttempts> pinAttempts() async => _pinAttempts;
 
@@ -479,18 +465,13 @@ class MemoryStore implements DataStore {
 
   @override
   Future<Receipt?> receipt(String receiptId) async {
-    final stored = _receipts[receiptId];
+    final number = _receipts[receiptId];
     final sales = [
       for (final sale in _salesWithCurrentNames)
         if (sale.receiptId == receiptId) sale,
     ];
-    if (stored == null || sales.isEmpty) return null;
-    return receiptFromSales(
-      id: receiptId,
-      number: stored.number,
-      amountPaid: stored.amountPaid,
-      sales: sales,
-    );
+    if (number == null || sales.isEmpty) return null;
+    return receiptFromSales(id: receiptId, number: number, sales: sales);
   }
 
   @override

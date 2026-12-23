@@ -9,18 +9,15 @@ import 'package:prosperflow/src/screens/manager/manager_screen.dart';
 import 'package:prosperflow/src/screens/products/products_screen.dart';
 import 'package:prosperflow/src/screens/reports/reports_screen.dart';
 import 'package:prosperflow/src/screens/stock_history/stock_history_screen.dart';
-import 'package:prosperflow/src/sync/sync_engine.dart';
 
 import 'helpers.dart';
 
-class _RestoringSync extends NoopSyncEngine {
+/// A phone that has not reached the server since manager mode was installed.
+class _UncheckedStore extends MemoryStore {
+  _UncheckedStore() : super(products: fixtureProducts);
+
   @override
-  SyncState get state => const SyncState(
-    online: true,
-    pendingSales: 0,
-    pendingTotal: 0,
-    restoring: true,
-  );
+  Future<bool> managerPinKnown() async => false;
 }
 
 void main() {
@@ -31,12 +28,12 @@ void main() {
     WidgetTester tester,
     Widget screen, {
     bool withPin = true,
-    SyncEngine? sync,
+    MemoryStore? using,
   }) async {
     usePhoneSurface(tester);
-    final store = fixtureStore();
+    final store = using ?? fixtureStore();
     if (withPin) await store.saveManagerPinHash(pinHash);
-    await pumpWithStore(tester, screen, store: store, sync: sync);
+    await pumpWithStore(tester, screen, store: store);
     await tester.pumpAndSettle();
     return store;
   }
@@ -161,17 +158,53 @@ void main() {
     });
 
     testWidgets(
-      'a phone still restoring does not take "no PIN" for an answer',
+      'a phone that never asked the server does not assume "no PIN"',
       (tester) async {
         await pump(
           tester,
           const ProductsScreen(),
           withPin: false,
-          sync: _RestoringSync(),
+          using: _UncheckedStore(),
         );
         await chooseFromFirstCard(tester, 'Reduce stock');
-        expect(find.textContaining('Wait until your data'), findsOneWidget);
+        expect(find.textContaining('Connect to the internet'), findsOneWidget);
         expect(find.widgetWithText(FilledButton, 'Reduce stock'), findsNothing);
+      },
+    );
+
+    testWidgets('a confirmation left open past the lock asks again', (
+      tester,
+    ) async {
+      final store = await pump(tester, const ProductsScreen());
+      await chooseFromFirstCard(tester, 'Delete');
+      await typePin(tester, pin);
+      await tester.pump(ManagerLock.unlockedFor);
+      await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+      await tester.pumpAndSettle();
+      expect(pinDialog, findsOneWidget);
+      expect(await store.watchProducts().first, hasLength(4));
+      await typePin(tester, pin);
+      expect(await store.watchProducts().first, hasLength(3));
+    });
+
+    testWidgets(
+      'renaming keeps a price that changed while the sheet was open',
+      (tester) async {
+        final store = await pump(tester, const ProductsScreen());
+        await chooseFromFirstCard(tester, 'Edit');
+        await store.updateProduct(
+          id: 'p1',
+          name: 'Palm Oil (25L)',
+          unit: 'bottles',
+          buyPrice: null,
+          sellPrice: 9900,
+          lowStockThreshold: 10,
+        );
+        await tester.enterText(find.byType(TextField).first, 'Palm Oil');
+        await tester.tap(find.text('Save Changes'));
+        await tester.pumpAndSettle();
+        final saved = (await store.watchProducts().first).first;
+        expect((saved.name, saved.sellPrice), ('Palm Oil', 9900));
       },
     );
 
@@ -299,6 +332,20 @@ void main() {
       await tester.tap(find.text('Turn off'));
       await tester.pumpAndSettle();
       expect(await store.watchManagerPinHash().first, isNull);
+    });
+
+    testWidgets('turning it off asks again once the lock has closed', (
+      tester,
+    ) async {
+      final store = await pump(tester, const ManagerScreen());
+      await tester.tap(find.text('Turn off PIN'));
+      await tester.pumpAndSettle();
+      await typePin(tester, pin);
+      await tester.pump(ManagerLock.unlockedFor);
+      await tester.tap(find.text('Turn off'));
+      await tester.pumpAndSettle();
+      expect(pinDialog, findsOneWidget);
+      expect(await store.watchManagerPinHash().first, pinHash);
     });
 
     testWidgets('a forgotten PIN is replaced with the account password', (

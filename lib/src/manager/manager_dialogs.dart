@@ -14,17 +14,24 @@ import 'manager_pin.dart';
 /// ahead. Call before anything only a manager may do.
 ///
 /// Goes straight through when no PIN has been set, or when it was entered in
-/// the last few minutes.
+/// the last few minutes. Call it again after a confirmation or a form, right
+/// before the change: either can sit open for longer than the lock does.
 Future<bool> requireManager(BuildContext context) async {
-  final sync = AppScope.syncOf(context);
-  final pinHash = await AppScope.of(context).watchManagerPinHash().first;
+  final store = AppScope.of(context);
+  // Asked first: a PIN landing between the two reads is then still seen.
+  final known = await store.managerPinKnown();
+  final pinHash = await store.watchManagerPinHash().first;
   if (!context.mounted) return false;
   if (pinHash == null) {
-    // On a phone still bringing the shop's data down, "no PIN" may only mean
-    // it has not arrived. Waiting is what stops a fresh sign-in being a way
-    // around it.
-    if (!sync.state.restoring) return true;
-    showAppToast(context, '⏳ Wait until your data is restored, then try again');
+    // No PIN on a phone that has never asked the server may only mean it has
+    // not arrived. Waiting is what stops a fresh sign-in, or an update made
+    // offline, being a way around it.
+    if (known) return true;
+    showAppToast(
+      context,
+      '📴 Connect to the internet so this phone can check for a manager PIN, '
+      'then try again',
+    );
     return false;
   }
   if (ManagerLock.of(context).isUnlocked) return true;

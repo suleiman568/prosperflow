@@ -584,8 +584,8 @@ class _GatedStore extends MemoryStore {
     required String id,
     required String name,
     required String unit,
-    required int buyPrice,
-    required int sellPrice,
+    required int? buyPrice,
+    required int? sellPrice,
     required int lowStockThreshold,
   }) async {
     await gate.future;

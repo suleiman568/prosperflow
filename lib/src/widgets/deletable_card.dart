@@ -84,8 +84,8 @@ class CardOverflowMenu extends StatelessWidget {
   /// When set, the menu gains a Stock history item.
   final VoidCallback? onStockHistory;
 
-  /// Asked before the delete confirmation; false stops there. Used for
-  /// deletions that need the manager PIN.
+  /// Asked before the delete confirmation and again after it; false stops
+  /// there. Used for deletions that need the manager PIN.
   final Future<bool> Function(BuildContext context)? guard;
 
   @override
@@ -120,7 +120,11 @@ class CardOverflowMenu extends StatelessWidget {
           title: title,
           message: message,
         );
-        if (confirmed == true) await onDelete();
+        if (confirmed != true) return;
+        if (guard != null && (!context.mounted || !await guard!(context))) {
+          return;
+        }
+        await onDelete();
       },
       itemBuilder: (_) => [
         if (onAddStock != null)
@@ -255,7 +259,10 @@ class DeletableCard extends StatelessWidget {
       title: title,
       message: message,
     );
-    return confirmed == true;
+    if (confirmed != true) return false;
+    // Again: the confirmation can outlast the manager's unlocked minutes.
+    if (guard == null) return true;
+    return context.mounted && await guard!(context);
   }
 
   Future<void> _longPressDelete(BuildContext context) async {

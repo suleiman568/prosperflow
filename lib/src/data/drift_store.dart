@@ -305,8 +305,8 @@ class DriftStore implements DataStore {
     required String id,
     required String name,
     required String unit,
-    required int buyPrice,
-    required int sellPrice,
+    required int? buyPrice,
+    required int? sellPrice,
     required int lowStockThreshold,
   }) async {
     final now = DateTime.now();
@@ -318,8 +318,8 @@ class DriftStore implements DataStore {
         ProductsCompanion(
           name: Value(name),
           unit: Value(unit),
-          buyPrice: Value(buyPrice),
-          sellPrice: Value(sellPrice),
+          buyPrice: Value.absentIfNull(buyPrice),
+          sellPrice: Value.absentIfNull(sellPrice),
           lowStockThreshold: Value(lowStockThreshold),
           updatedAt: Value(now),
           synced: const Value(false),
@@ -332,8 +332,10 @@ class DriftStore implements DataStore {
         // Prices only when they changed. A staff phone renaming a product
         // must not push the old price it still holds over the new one the
         // manager set on another phone.
-        if (before?.buyPrice != buyPrice) 'buy_price': buyPrice,
-        if (before?.sellPrice != sellPrice) 'sell_price': sellPrice,
+        if (buyPrice != null && buyPrice != before?.buyPrice)
+          'buy_price': buyPrice,
+        if (sellPrice != null && sellPrice != before?.sellPrice)
+          'sell_price': sellPrice,
         'low_stock_threshold': lowStockThreshold,
         'updated_at': now.toIso8601String(),
       });
@@ -634,7 +636,6 @@ class DriftStore implements DataStore {
           now: now,
         );
       }
-      await _settleReceipt(before.receiptId);
     });
   }
 
@@ -688,31 +689,6 @@ class DriftStore implements DataStore {
     );
   }
 
-  /// Brings a receipt's amount paid back in line with the sales on it.
-  Future<void> _settleReceipt(String? receiptId) async {
-    if (receiptId == null) return;
-    final receipt = await (db.select(
-      db.receipts,
-    )..where((r) => r.id.equals(receiptId))).getSingleOrNull();
-    // Not pulled to this phone yet, so there is nothing here to correct.
-    if (receipt == null) return;
-    final amountPaid = (await _salesOn(receiptId))
-        .where((s) => s.method != PaymentMethod.credit)
-        .fold(0, (sum, s) => sum + s.total);
-    if (amountPaid == receipt.amountPaid) return;
-    await (db.update(db.receipts)..where((r) => r.id.equals(receiptId))).write(
-      ReceiptsCompanion(
-        amountPaid: Value(amountPaid),
-        synced: const Value(false),
-      ),
-    );
-    await _appendOutbox('receipt', receiptId, 'update', {
-      'id': receiptId,
-      'receipt_no': receipt.receiptNo,
-      'amount_paid': amountPaid,
-    });
-  }
-
   @override
   Future<void> deleteSale(String saleId) async {
     await db.transaction(() async {
@@ -736,7 +712,6 @@ class DriftStore implements DataStore {
         'updated_at': now.toIso8601String(),
       });
       await recomputeStock(row.productId);
-      await _settleReceipt(row.receiptId);
     });
   }
 
@@ -881,6 +856,22 @@ class DriftStore implements DataStore {
     });
   }
 
+  /// Meta key saying this device has asked the server for [trader]'s manager
+  /// settings at least once. Under [restoreKeyPrefix], so it is cleared with
+  /// the restore markers when the phone changes hands.
+  static String managerCheckedKey(String trader) =>
+      '${restoreKeyPrefix}manager:$trader';
+
+  @override
+  Future<bool> managerPinKnown() async {
+    final trader = await ownerOf(db);
+    if (trader == null) return false;
+    final row = await (db.select(
+      db.meta,
+    )..where((m) => m.key.equals(managerCheckedKey(trader)))).getSingleOrNull();
+    return row != null;
+  }
+
   @override
   Future<PinAttempts> pinAttempts() async {
     final row = await (db.select(
@@ -935,12 +926,7 @@ class DriftStore implements DataStore {
     // A receipt pulled ahead of its sales has nothing to print yet.
     final sales = await _salesOn(receiptId);
     if (sales.isEmpty) return null;
-    return receiptFromSales(
-      id: row.id,
-      number: row.receiptNo,
-      amountPaid: row.amountPaid,
-      sales: sales,
-    );
+    return receiptFromSales(id: row.id, number: row.receiptNo, sales: sales);
   }
 
   @override

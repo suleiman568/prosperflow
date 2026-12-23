@@ -13,6 +13,9 @@ import 'package:prosperflow/src/data/models.dart';
 import 'package:prosperflow/src/manager/manager_lock.dart';
 import 'package:prosperflow/src/manager/manager_pin.dart';
 import 'package:prosperflow/src/sync/pull_ingest.dart';
+import 'package:prosperflow/src/sync/sync_backend.dart';
+import 'package:prosperflow/src/sync/sync_engine.dart';
+import 'package:prosperflow/src/telemetry/error_reporter.dart';
 
 Future<String> _addProduct(DataStore store, {int stock = 10}) async {
   await store.addProduct(
@@ -47,6 +50,26 @@ Future<String> _sell(
 
 Future<double> _stock(DataStore store) async =>
     (await store.watchProducts().first).last.stock;
+
+class _EmptyServer implements SyncBackend {
+  @override
+  bool get canPush => true;
+
+  @override
+  Future<void> apply(
+    String entity,
+    String op,
+    Map<String, dynamic> payload, {
+    required String trader,
+  }) async {}
+
+  @override
+  Future<PullPage> fetchSince(
+    String entity,
+    PullCursor? cursor, {
+    int limit = 200,
+  }) async => const PullPage(rows: [], cursor: null);
+}
 
 void main() {
   // Everything a trader can see must behave the same on a phone and in the
@@ -357,11 +380,9 @@ void main() {
       expect(rows.map((r) => r.$1), [
         'sale.update',
         'credit.create',
-        'receipt.update',
         'sale.update',
       ]);
       expect(rows.first.$2, containsPair('qty', 0.5));
-      expect(rows[2].$2, containsPair('amount_paid', 0));
       expect(rows.last.$2, containsPair('deleted', true));
     });
 
@@ -412,6 +433,46 @@ void main() {
         checkManagerPin('4821', (await store.watchManagerPinHash().first)!),
         isTrue,
       );
+    });
+
+    test('a receipt adds up whichever phone wrote its sale last', () async {
+      final product = await _addProduct(store);
+      final sale = await _sell(store, product);
+      // Another phone's edit lands; the receipt row still says 3,200.
+      await db.customStatement(
+        'UPDATE sales SET qty = 3, total = 4800, synced = 1',
+      );
+      final receipt = (await store.receiptForSale(sale))!;
+      expect((receipt.total, receipt.amountPaid), (4800, 4800));
+    });
+
+    test('"no PIN" is only believed once the server has been asked', () async {
+      // An updated phone: fully restored long ago, never asked about a PIN.
+      await db
+          .into(db.meta)
+          .insert(
+            MetaCompanion.insert(
+              key: '${DriftStore.restoreKeyPrefix}trader-a',
+              value: 'yes',
+            ),
+          );
+      expect(await store.managerPinKnown(), isFalse);
+
+      final engine = DriftSyncEngine(
+        db,
+        _EmptyServer(),
+        connectivity: const Stream.empty(),
+        reporter: const NoopErrorReporter(),
+      );
+      addTearDown(engine.dispose);
+      await engine.syncNow();
+      expect(await store.managerPinKnown(), isTrue);
+
+      await store.bindToTrader('trader-b');
+      expect(await store.managerPinKnown(), isFalse);
+      // A brand new account has no PIN to wait for.
+      await engine.refreshRestoreState(nothingToRestore: true);
+      expect(await store.managerPinKnown(), isTrue);
     });
 
     test('a debt disappears even when only its sale was deleted', () async {

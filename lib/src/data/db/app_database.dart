@@ -110,7 +110,8 @@ class Receipts extends Table {
   /// e.g. "7K3F-0042". See receipts/receipt_number.dart.
   TextColumn get receiptNo => text()();
 
-  /// Whole Naira taken at the till; 0 on a credit sale.
+  /// Whole Naira taken at the till; 0 on a credit sale. As first recorded: a
+  /// printed receipt works it out from the sales, which can be edited.
   IntColumn get amountPaid => integer()();
 
   DateTimeColumn get soldAt => dateTime()();

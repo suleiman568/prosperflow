@@ -62,7 +62,7 @@ class _ManagerScreenState extends State<ManagerScreen> {
       confirmLabel: 'Turn off',
       destructive: true,
     );
-    if (!sure) return;
+    if (!sure || !mounted || !await requireManager(context)) return;
     try {
       await store.saveManagerPinHash(null);
       _toast('Manager PIN is off');

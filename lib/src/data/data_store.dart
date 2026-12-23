@@ -109,14 +109,18 @@ abstract class DataStore {
   /// unitPrice/unitCost snapshots were frozen at sale time — but product
   /// names resolve at read time, so a rename relabels history everywhere.
   ///
+  /// A null price is left as it is. Pass one only when the trader changed
+  /// it, so saving a new name can't put back a price that has since been
+  /// changed on another phone.
+  ///
   /// Known behavior: edits sync as plain updates with no versioning, so if
   /// two devices edit the same product offline, whichever syncs last wins.
   Future<void> updateProduct({
     required String id,
     required String name,
     required String unit,
-    required int buyPrice,
-    required int sellPrice,
+    required int? buyPrice,
+    required int? sellPrice,
     required int lowStockThreshold,
   });
 
@@ -205,6 +209,11 @@ abstract class DataStore {
 
   /// The hash of the manager PIN, or null when none is set.
   Stream<String?> watchManagerPinHash();
+
+  /// Whether this phone has ever asked the server for the manager PIN. Until
+  /// it has, no PIN here may only mean it has not arrived: a new phone still
+  /// restoring, or one just updated to the first version with a PIN.
+  Future<bool> managerPinKnown();
 
   /// Sets the manager PIN's hash for every phone on this account, or turns
   /// the PIN off with null.

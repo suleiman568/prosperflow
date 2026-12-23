@@ -58,7 +58,8 @@ class SaleMenu extends StatelessWidget {
           '${sale.method == PaymentMethod.credit ? ' and credits' : ''}. '
           'Stock history will show it was deleted.',
     );
-    if (confirmed != true) return;
+    if (confirmed != true || !context.mounted) return;
+    if (!await requireManager(context)) return;
     try {
       await store.deleteSale(saleId);
       AppHaptics.warning();
