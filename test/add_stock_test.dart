@@ -372,7 +372,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(BottomSheet), findsOneWidget, reason: '"$typed"');
         expect(
-          find.text('⚠ Enter how many you\'re adding — 1 or more'),
+          find.text('⚠ Enter a whole number, 1 or more'),
           findsOneWidget,
           reason: '"$typed"',
         );
@@ -383,12 +383,30 @@ void main() {
       expect(row.stock, 42);
     });
 
-    testWidgets('only whole numbers can be typed', (tester) async {
-      await pump(tester);
+    testWidgets('a decimal is refused, never read as a bigger number', (
+      tester,
+    ) async {
+      // Dropping the point would turn 1.5 into 15 and book 15 bottles.
+      final store = await pump(tester);
       await openAddStock(tester);
       final field = inSheet(find.byType(TextField));
-      await tester.enterText(field, '-3.5');
-      expect(tester.widget<TextField>(field).controller!.text, '35');
+
+      for (final typed in ['0.5', '1.5', '1,5', '-3.5', '-3']) {
+        await tester.enterText(field, typed);
+        await tester.tap(find.widgetWithText(PrimaryButton, 'Save'));
+        await tester.pumpAndSettle();
+        expect(find.byType(BottomSheet), findsOneWidget, reason: typed);
+        expect(tester.widget<TextField>(field).controller!.text, typed);
+        expect(
+          find.text('⚠ Enter a whole number, 1 or more'),
+          findsOneWidget,
+          reason: typed,
+        );
+      }
+      final row = (await store.watchProducts().first).firstWhere(
+        (p) => p.id == palm.id,
+      );
+      expect(row.stock, 42);
     });
 
     testWidgets('a double tap on Save adds the stock once', (tester) async {

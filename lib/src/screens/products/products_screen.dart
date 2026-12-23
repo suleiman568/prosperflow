@@ -781,9 +781,14 @@ class _AddStockSheetState extends State<_AddStockSheet> {
     // A second tap while the first save is in flight would add the stock
     // twice, so it is ignored rather than queued.
     if (_saving) return;
-    final quantity = int.tryParse(_quantity.text.trim());
+    // Digits only, checked here rather than filtered as typed: a filter drops
+    // the point from "1.5" and would book 15.
+    final typed = _quantity.text.trim();
+    final quantity = RegExp(r'^\d+$').hasMatch(typed)
+        ? int.tryParse(typed)
+        : null;
     if (quantity == null || quantity < 1) {
-      showAppToast(context, "⚠ Enter how many you're adding — 1 or more");
+      showAppToast(context, '⚠ Enter a whole number, 1 or more');
       return;
     }
     setState(() => _saving = true);
@@ -838,7 +843,7 @@ class _AddStockSheetState extends State<_AddStockSheet> {
               FilledInput(
                 hint: '12',
                 controller: _quantity,
-                digitsOnly: true,
+                keyboardType: TextInputType.number,
                 textInputAction: TextInputAction.done,
               ),
               const SizedBox(height: 22),
