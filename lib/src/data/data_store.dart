@@ -124,6 +124,21 @@ abstract class DataStore {
   /// any other update). Past sales referencing it stay intact in reports.
   Future<void> deleteProduct(String id);
 
+  /// Puts [quantity] more of a product into stock — a restock — and returns
+  /// the product's stock afterwards.
+  ///
+  /// Recorded as an event (a stock adjustment), never as a new total, so it
+  /// merges with sales made on other devices; the product's stock is then
+  /// re-derived from its events. Not a sale and not an expense: Reports do
+  /// not change.
+  ///
+  /// Whole numbers in, but a decimal out: half sales can leave 1.5 on the
+  /// shelf, and adding 12 to that makes 13.5.
+  ///
+  /// Throws [ArgumentError] unless [quantity] is at least 1, and
+  /// [StateError] for a product that is unknown or deleted.
+  Future<double> addStock(String productId, int quantity);
+
   Stream<SalesStats> watchTodayStats();
 
   /// Rolling last-7-days window.

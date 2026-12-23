@@ -8,10 +8,21 @@ import '../theme/tokens.dart';
 /// Only system-driven pops are guarded — a successful save that calls
 /// `Navigator.pop` directly is unaffected. Pair with `enableDrag: false` on the
 /// sheet so a drag-dismiss (which bypasses [PopScope]) can't slip past it.
+///
+/// While [busy] reports a save in flight, back and scrim taps are ignored
+/// outright. Asking then would open a dialog over the sheet, and the save's
+/// own `Navigator.pop` would close that dialog instead of the sheet — leaving
+/// the sheet stuck open after a save that went through.
 class DiscardGuard extends StatelessWidget {
-  const DiscardGuard({super.key, required this.isDirty, required this.child});
+  const DiscardGuard({
+    super.key,
+    required this.isDirty,
+    this.busy,
+    required this.child,
+  });
 
   final bool Function() isDirty;
+  final bool Function()? busy;
   final Widget child;
 
   @override
@@ -20,6 +31,7 @@ class DiscardGuard extends StatelessWidget {
       canPop: false,
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
+        if (busy?.call() ?? false) return;
         final navigator = Navigator.of(context);
         if (!isDirty() || await confirmDiscard(context)) {
           navigator.pop();
