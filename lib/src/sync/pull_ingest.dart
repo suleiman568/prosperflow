@@ -57,6 +57,10 @@ class PullIngest {
             await _credit(row);
           case 'stock_adjustment':
             await _stockAdjustment(row);
+          case 'receipt':
+            await _receipt(row);
+          case 'business_profile':
+            await _businessProfile(row);
         }
       }
     });
@@ -130,6 +134,44 @@ class PullIngest {
             customerName: Value(row['customer_name'] as String?),
             location: Value(row['location'] as String?),
             soldAt: DateTime.parse(row['sold_at'] as String),
+            // Absent from servers that predate receipts, and null on sales
+            // made by phones still on an older build.
+            receiptId: Value(row['receipt_id'] as String?),
+            synced: const Value(true),
+          ),
+        );
+  }
+
+  Future<void> _receipt(Map<String, dynamic> row) async {
+    final id = row['id'] as String;
+    if (await _hasUnpushed('receipts', 'id', id)) return;
+    await db
+        .into(db.receipts)
+        .insertOnConflictUpdate(
+          ReceiptsCompanion.insert(
+            id: id,
+            receiptNo: row['receipt_no'] as String,
+            amountPaid: row['amount_paid'] as int,
+            soldAt: DateTime.parse(row['sold_at'] as String),
+            synced: const Value(true),
+          ),
+        );
+  }
+
+  Future<void> _businessProfile(Map<String, dynamic> row) async {
+    final id = row['id'] as String;
+    if (await _hasUnpushed('business_profiles', 'id', id)) return;
+    await db
+        .into(db.businessProfiles)
+        .insertOnConflictUpdate(
+          // No logo here: it never leaves the phone it was chosen on, and an
+          // upsert only writes the columns it is given, so this phone's logo
+          // survives the pull.
+          BusinessProfilesCompanion.insert(
+            id: id,
+            name: row['name'] as String,
+            phone: Value(row['phone'] as String?),
+            updatedAt: DateTime.parse(row['updated_at'] as String),
             synced: const Value(true),
           ),
         );

@@ -6,6 +6,8 @@ import 'package:uuid/uuid.dart';
 import 'data_store.dart';
 import 'db/app_database.dart';
 import 'models.dart';
+import '../receipts/receipt_builder.dart';
+import '../receipts/receipt_number.dart';
 import '../utils/qty.dart';
 
 /// Drift/SQLite-backed [DataStore] — the production implementation.
@@ -32,6 +34,14 @@ class DriftStore implements DataStore {
   /// restart: a trader who closes the app mid-restore and reopens it should be
   /// told their data is still coming, not that they have none.
   static const restoreKeyPrefix = 'restored:';
+
+  /// Meta key holding this phone's receipt code ("7K3F"). Picked once and
+  /// kept for the life of the install; it is about the phone, not the
+  /// trader, so binding a new trader leaves it alone.
+  static const receiptCodeKey = 'receipt_device_code';
+
+  /// Meta key holding the last receipt sequence number this phone issued.
+  static const receiptSeqKey = 'receipt_seq';
 
   /// The trader this database currently belongs to, or null while it is
   /// unclaimed.
@@ -116,6 +126,8 @@ class DriftStore implements DataStore {
         await db.delete(db.expenses).go();
         await db.delete(db.stockAdjustments).go();
         await db.delete(db.products).go();
+        await db.delete(db.receipts).go();
+        await db.delete(db.businessProfiles).go();
         // The pull cursors have to go with the data they describe. They say
         // "this device has everything up to here", which was true of the
         // previous trader's ledger and says nothing about this one's. Left in
@@ -168,6 +180,7 @@ class DriftStore implements DataStore {
     customerName: row.customerName,
     location: row.location,
     soldAt: row.soldAt,
+    receiptId: row.receiptId,
   );
 
   Expense _expense(ExpenseRow row) => Expense(
@@ -353,8 +366,28 @@ class DriftStore implements DataStore {
   Stream<SalesStats> watchWeekStats() =>
       _watchStatsSince(() => DateTime.now().subtract(const Duration(days: 7)));
 
+  /// Issues this phone's next receipt number. Call inside the transaction
+  /// that saves the receipt, so a failed save gives its number back.
+  Future<String> _nextReceiptNumber() async {
+    Future<String?> read(String key) async => (await (db.select(
+      db.meta,
+    )..where((m) => m.key.equals(key))).getSingleOrNull())?.value;
+    Future<void> write(String key, String value) => db
+        .into(db.meta)
+        .insertOnConflictUpdate(MetaCompanion.insert(key: key, value: value));
+
+    var code = await read(receiptCodeKey);
+    if (code == null) {
+      code = newReceiptDeviceCode();
+      await write(receiptCodeKey, code);
+    }
+    final seq = (int.tryParse(await read(receiptSeqKey) ?? '') ?? 0) + 1;
+    await write(receiptSeqKey, '$seq');
+    return formatReceiptNumber(code, seq);
+  }
+
   @override
-  Future<void> recordSale({
+  Future<String> recordSale({
     required String productId,
     required double qty,
     required PaymentMethod method,
@@ -363,11 +396,12 @@ class DriftStore implements DataStore {
     String? customerName,
     String? location,
   }) async {
-    await db.transaction(() async {
+    return db.transaction(() async {
       final product = await (db.select(
         db.products,
       )..where((p) => p.id.equals(productId))).getSingle();
       final saleId = _uuid.v4();
+      final receiptId = _uuid.v4();
       final now = DateTime.now();
       final price = unitPrice ?? product.sellPrice;
       // Keep the normal price only when this sale deviates from it.
@@ -375,6 +409,28 @@ class DriftStore implements DataStore {
       // Rounded to whole Naira: half a ₦1,600 bottle is ₦800, and money
       // stays integer everywhere.
       final total = (qty * price).round();
+      // Credit is all-or-nothing for now: nothing changes hands at the till.
+      final amountPaid = method == PaymentMethod.credit ? 0 : total;
+
+      // The receipt goes out first, so the server never holds a sale that
+      // points at a receipt it hasn't heard of.
+      final receiptNo = await _nextReceiptNumber();
+      await db
+          .into(db.receipts)
+          .insert(
+            ReceiptsCompanion.insert(
+              id: receiptId,
+              receiptNo: receiptNo,
+              amountPaid: amountPaid,
+              soldAt: now,
+            ),
+          );
+      await _appendOutbox('receipt', receiptId, 'create', {
+        'id': receiptId,
+        'receipt_no': receiptNo,
+        'amount_paid': amountPaid,
+        'sold_at': now.toIso8601String(),
+      });
 
       await db
           .into(db.sales)
@@ -392,6 +448,7 @@ class DriftStore implements DataStore {
               customerName: Value(customerName),
               location: Value(location),
               soldAt: now,
+              receiptId: Value(receiptId),
             ),
           );
       await _appendOutbox('sale', saleId, 'create', {
@@ -407,6 +464,7 @@ class DriftStore implements DataStore {
         'customer_name': customerName,
         'location': location,
         'sold_at': now.toIso8601String(),
+        'receipt_id': receiptId,
       });
 
       // No stock write goes to the server here. The sale itself is the event;
@@ -439,10 +497,122 @@ class DriftStore implements DataStore {
           'updated_at': now.toIso8601String(),
         });
       }
+      return receiptId;
     });
   }
 
+  /// Sales on [receiptId], named with their products' current names.
+  Future<List<Sale>> _salesOn(String receiptId) async {
+    final rows = await (db.select(
+      db.sales,
+    )..where((s) => s.receiptId.equals(receiptId))).get();
+    return _named(rows);
+  }
+
+  Future<List<Sale>> _named(List<SaleRow> rows) async {
+    if (rows.isEmpty) return const [];
+    final ids = {for (final r in rows) r.productId};
+    final products = await (db.select(
+      db.products,
+    )..where((p) => p.id.isIn(ids))).get();
+    final names = {for (final p in products) p.id: p.name};
+    return [for (final r in rows) _sale(r, names)];
+  }
+
+  @override
+  Future<Receipt?> receipt(String receiptId) async {
+    final row = await (db.select(
+      db.receipts,
+    )..where((r) => r.id.equals(receiptId))).getSingleOrNull();
+    if (row == null) return null;
+    // A receipt pulled ahead of its sales has nothing to print yet.
+    final sales = await _salesOn(receiptId);
+    if (sales.isEmpty) return null;
+    return receiptFromSales(
+      id: row.id,
+      number: row.receiptNo,
+      amountPaid: row.amountPaid,
+      sales: sales,
+    );
+  }
+
+  @override
+  Future<Receipt?> receiptForSale(String saleId) async {
+    final row = await (db.select(
+      db.sales,
+    )..where((s) => s.id.equals(saleId))).getSingleOrNull();
+    if (row == null) return null;
+    final receiptId = row.receiptId;
+    // A sale naming a receipt this phone hasn't pulled yet gets null, not a
+    // stand-in: a made-up number sent to a customer would never match the
+    // one on the receipt they were given.
+    if (receiptId != null) return receipt(receiptId);
+    return legacyReceipt((await _named([row])).single);
+  }
+
   // -------------------------------------------------------------- expenses
+
+  // ------------------------------------------------------ business profile
+
+  @override
+  Stream<BusinessProfile?> watchBusinessProfile() {
+    // Only this trader's row: the table is wiped when another trader binds,
+    // and the row's id is the trader's id.
+    return db.select(db.businessProfiles).watch().map((rows) {
+      final row = rows.firstOrNull;
+      if (row == null) return null;
+      return BusinessProfile(name: row.name, phone: row.phone, logo: row.logo);
+    });
+  }
+
+  @override
+  Future<void> saveBusinessProfile({
+    required String name,
+    String? phone,
+    Uint8List? logo,
+  }) async {
+    await db.transaction(() async {
+      final trader = await ownerOf(db);
+      // The profile is keyed by the trader; with nobody bound there is no
+      // row to write and nothing the server would accept.
+      if (trader == null) throw StateError('No trader bound to this device');
+      final existing = await (db.select(
+        db.businessProfiles,
+      )..where((b) => b.id.equals(trader))).getSingleOrNull();
+      final now = DateTime.now();
+      await db
+          .into(db.businessProfiles)
+          .insertOnConflictUpdate(
+            BusinessProfilesCompanion.insert(
+              id: trader,
+              name: name,
+              phone: Value(phone),
+              logo: Value(logo),
+              updatedAt: now,
+              synced: const Value(false),
+            ),
+          );
+      final fields = {
+        'name': name,
+        'phone': phone,
+        'updated_at': now.toIso8601String(),
+      };
+      // A create on the server is first-writer-wins, so on its own it would
+      // drop this phone's values whenever another phone set the profile up
+      // first. The update that follows it applies them either way — last
+      // save wins, which is what a trader editing their name expects.
+      if (existing == null) {
+        await _appendOutbox('business_profile', trader, 'create', {
+          'id': trader,
+          ...fields,
+        });
+      }
+      await _appendOutbox('business_profile', trader, 'update', {
+        'id': trader,
+        ...fields,
+      });
+    });
+  }
 
   @override
   Stream<List<Expense>> watchExpenses() {

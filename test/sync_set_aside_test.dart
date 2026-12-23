@@ -39,6 +39,10 @@ class _ScriptedBackend implements SyncBackend {
     Map<String, dynamic> payload, {
     required String trader,
   }) async {
+    // Every sale is printed on a receipt that is pushed just ahead of it.
+    // These tests are about sales, credits and their ordering, so the
+    // receipts go through uncounted; receipt_data_test covers them.
+    if (entity == 'receipt') return;
     attempts++;
     final error = verdict(entity, payload);
     if (error != null) throw error;
@@ -163,6 +167,16 @@ void main() {
             .getSingle())
         .entityId;
   }
+
+  /// Server-wide detection is about every row a run tried being refused.
+  /// The fake server waves receipts through, so those tests queue expenses,
+  /// which carry no receipt.
+  Future<void> spend() => store.addExpense(
+    description: 'Transport',
+    amount: 500,
+    category: ExpenseCategory.transport,
+    spentOn: DateTime.now(),
+  );
 
   Future<List<OutboxRow>> outbox() =>
       (db.select(db.outbox)..orderBy([(o) => OrderingTerm.asc(o.seq)])).get();
@@ -351,7 +365,7 @@ void main() {
     test('is detected when the same refusal hits three rows in a row, and '
         'undoes what that run set aside', () async {
       for (var i = 0; i < 4; i++) {
-        await sell();
+        await spend();
       }
       final backend = _ScriptedBackend((e, p) => pg('42501'));
 
@@ -368,7 +382,7 @@ void main() {
 
     test('applies to unknown errors too, before any attempt counts', () async {
       for (var i = 0; i < 3; i++) {
-        await sell();
+        await spend();
       }
       final backend = _ScriptedBackend((e, p) => StateError('mystery'));
 
@@ -381,9 +395,9 @@ void main() {
     });
 
     test('is detected when every row tried was refused', () async {
-      await sell();
-      await sell();
-      await sell();
+      await spend();
+      await spend();
+      await spend();
       var n = 0;
       // Three different refusals, so no run of three: but nothing got in.
       final backend = _ScriptedBackend(
@@ -587,7 +601,7 @@ void main() {
       'a blocked row whose stuck root is gone goes out on the next sync',
       () async {
         final sale = await sell();
-        final row = (await outbox()).single;
+        final row = (await outbox()).singleWhere((r) => r.entity == 'sale');
         // Left behind by an earlier run: blocked by a row that no longer exists.
         await (db.update(db.outbox)..where((o) => o.seq.equals(row.seq))).write(
           const OutboxCompanion(
@@ -679,7 +693,7 @@ void main() {
     'watchStuck lists a blocked row whose root is gone on its own',
     () async {
       await sell();
-      final row = (await outbox()).single;
+      final row = (await outbox()).singleWhere((r) => r.entity == 'sale');
       await (db.update(db.outbox)..where((o) => o.seq.equals(row.seq))).write(
         const OutboxCompanion(
           status: Value(OutboxStatus.blocked),

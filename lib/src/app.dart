@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'data/app_scope.dart';
+import 'screens/business_profile/business_profile_screen.dart';
 import 'screens/credits/credits_screen.dart';
 import 'screens/dashboard/dashboard_screen.dart';
 import 'screens/expenses/expenses_screen.dart';
@@ -51,6 +52,7 @@ class ProsperFlowApp extends StatelessWidget {
         ExpensesScreen.route: (_) => const ExpensesScreen(),
         ReportsScreen.route: (_) => const ReportsScreen(),
         CreditsScreen.route: (_) => const CreditsScreen(),
+        BusinessProfileScreen.route: (_) => const BusinessProfileScreen(),
       },
     );
   }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:uuid/uuid.dart';
 
@@ -6,6 +7,8 @@ import '../utils/qty.dart';
 import '../utils/streams.dart';
 import 'data_store.dart';
 import 'models.dart';
+import '../receipts/receipt_builder.dart';
+import '../receipts/receipt_number.dart';
 
 /// In-memory [DataStore] used on the web (where SQLite isn't bundled) and
 /// as a fixture-friendly double in widget tests. Behavior matches
@@ -44,6 +47,7 @@ class MemoryStore implements DataStore {
       _expenses.clear();
       _credits.clear();
       _deletedIds.clear();
+      _profile = null;
     }
     _traderId = traderId;
     _notify();
@@ -72,6 +76,7 @@ class MemoryStore implements DataStore {
       customerName: sale.customerName,
       location: sale.location,
       soldAt: sale.soldAt,
+      receiptId: sale.receiptId,
     );
   }
 
@@ -171,8 +176,13 @@ class MemoryStore implements DataStore {
     () => _statsSince(DateTime.now().subtract(const Duration(days: 7))),
   );
 
+  /// Receipt id → (number, amount paid). The memory store has one phone, so
+  /// its device code is fixed.
+  final _receipts = <String, ({String number, int amountPaid})>{};
+  int _receiptSeq = 0;
+
   @override
-  Future<void> recordSale({
+  Future<String> recordSale({
     required String productId,
     required double qty,
     required PaymentMethod method,
@@ -188,6 +198,11 @@ class MemoryStore implements DataStore {
     final listPrice = price == product.sellPrice ? null : product.sellPrice;
     final total = (qty * price).round();
     final saleId = _uuid.v4();
+    final receiptId = _uuid.v4();
+    _receipts[receiptId] = (
+      number: formatReceiptNumber('MEM0', ++_receiptSeq),
+      amountPaid: method == PaymentMethod.credit ? 0 : total,
+    );
 
     _sales.add(
       Sale(
@@ -204,6 +219,7 @@ class MemoryStore implements DataStore {
         customerName: customerName,
         location: location,
         soldAt: now,
+        receiptId: receiptId,
       ),
     );
     _products[index] = Product(
@@ -227,6 +243,49 @@ class MemoryStore implements DataStore {
         ),
       );
     }
+    _notify();
+    return receiptId;
+  }
+
+  @override
+  Future<Receipt?> receipt(String receiptId) async {
+    final stored = _receipts[receiptId];
+    final sales = [
+      for (final sale in _salesWithCurrentNames)
+        if (sale.receiptId == receiptId) sale,
+    ];
+    if (stored == null || sales.isEmpty) return null;
+    return receiptFromSales(
+      id: receiptId,
+      number: stored.number,
+      amountPaid: stored.amountPaid,
+      sales: sales,
+    );
+  }
+
+  @override
+  Future<Receipt?> receiptForSale(String saleId) async {
+    final sale = _salesWithCurrentNames
+        .where((s) => s.id == saleId)
+        .firstOrNull;
+    if (sale == null) return null;
+    final receiptId = sale.receiptId;
+    if (receiptId != null) return receipt(receiptId);
+    return legacyReceipt(sale);
+  }
+
+  BusinessProfile? _profile;
+
+  @override
+  Stream<BusinessProfile?> watchBusinessProfile() => _watch(() => _profile);
+
+  @override
+  Future<void> saveBusinessProfile({
+    required String name,
+    String? phone,
+    Uint8List? logo,
+  }) async {
+    _profile = BusinessProfile(name: name, phone: phone, logo: logo);
     _notify();
   }
 

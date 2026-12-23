@@ -25,6 +25,7 @@ dependencies:
   sentry_flutter: 9.29.0
   # Transport errors (ClientException) are sorted in sync/sync_errors.dart.
   http: ^1.6.0
+  image_picker: ^1.2.3
 
 dev_dependencies:
   flutter_test:

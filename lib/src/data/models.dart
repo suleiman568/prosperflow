@@ -3,6 +3,8 @@
 /// writes sync safely (Backend Plan §3/§5).
 library;
 
+import 'dart:typed_data';
+
 import '../utils/qty.dart';
 
 enum PaymentMethod { cash, transfer, pos, credit }
@@ -62,6 +64,7 @@ class Sale {
     this.customerName,
     this.location,
     required this.soldAt,
+    this.receiptId,
   });
 
   final String id;
@@ -84,6 +87,10 @@ class Sale {
   final String? customerName;
   final String? location;
   final DateTime soldAt;
+
+  /// The receipt this sale is printed on; null for sales recorded before
+  /// receipts existed.
+  final String? receiptId;
 
   /// (sell − cost) × qty, or null when the cost wasn't recorded.
   int? get profit {
@@ -153,6 +160,7 @@ class PaymentBucket {
 /// One sale inside the Sales History detail expansion.
 class SaleHistoryEntry {
   const SaleHistoryEntry({
+    required this.saleId,
     required this.qty,
     required this.unitPrice,
     this.listPrice,
@@ -161,6 +169,9 @@ class SaleHistoryEntry {
     required this.method,
     required this.collected,
   });
+
+  /// The sale itself, so its receipt can be opened from history.
+  final String saleId;
 
   final double qty;
   final int unitPrice;
@@ -243,4 +254,104 @@ class TopProduct {
 
   /// Fraction of period sales revenue, 0..1.
   final double share;
+}
+
+/// One line on a receipt: what was sold, how much, and for what.
+class ReceiptLine {
+  const ReceiptLine({
+    required this.name,
+    required this.qty,
+    required this.unitPrice,
+    this.listPrice,
+    required this.total,
+  });
+
+  final String name;
+
+  /// Decimal: half a bottle prints as 0.5.
+  final double qty;
+
+  /// The price actually charged per unit.
+  final int unitPrice;
+
+  /// The normal price, when this line was sold below or above it; null
+  /// otherwise.
+  final int? listPrice;
+
+  /// What the customer paid for this line, whole Naira.
+  final int total;
+
+  /// True when the customer paid less than the normal price.
+  bool get isDiscounted => listPrice != null && listPrice! > unitPrice;
+
+  /// The price the receipt prints beside the item. A discounted line shows
+  /// the normal price, and the difference is gathered into one Discount
+  /// line under the subtotal, which is how customers expect to read it. A
+  /// line sold above its normal price just shows what was charged: there is
+  /// no discount to explain.
+  int get shownPrice => isDiscounted ? listPrice! : unitPrice;
+
+  /// This line at [shownPrice]. Equal to [total] unless discounted.
+  int get shownTotal => isDiscounted ? (qty * listPrice!).round() : total;
+}
+
+/// A sale as the customer sees it: a numbered receipt.
+///
+/// Totals are derived from [lines] rather than stored, so a receipt can never
+/// disagree with the sales it was built from.
+class Receipt {
+  const Receipt({
+    required this.id,
+    required this.number,
+    required this.soldAt,
+    required this.method,
+    this.customerName,
+    required this.amountPaid,
+    required this.lines,
+  });
+
+  final String id;
+
+  /// What the customer reads, e.g. "7K3F-0042", or "R-3F9A21" for a sale
+  /// made before receipts existed.
+  final String number;
+
+  final DateTime soldAt;
+  final PaymentMethod method;
+  final String? customerName;
+
+  /// Money taken at the till, whole Naira. Zero on a credit sale.
+  final int amountPaid;
+
+  final List<ReceiptLine> lines;
+
+  /// Sum of the lines at their normal prices.
+  int get subtotal => lines.fold(0, (sum, l) => sum + l.shownTotal);
+
+  /// What the customer actually owes for everything on the receipt.
+  int get total => lines.fold(0, (sum, l) => sum + l.total);
+
+  /// Money knocked off the normal prices. Zero when nothing was discounted,
+  /// and never negative: lines sold above their normal price are shown at
+  /// what was charged.
+  int get discount => subtotal - total;
+
+  /// What is still owed after [amountPaid]. Zero on a paid-up sale.
+  int get balance => total - amountPaid < 0 ? 0 : total - amountPaid;
+
+  bool get isCredit => method == PaymentMethod.credit;
+}
+
+/// The trader's business, as printed at the top of every receipt.
+class BusinessProfile {
+  const BusinessProfile({required this.name, this.phone, this.logo});
+
+  final String name;
+
+  /// As the trader typed it, e.g. "0803 412 7781". Null when left blank.
+  final String? phone;
+
+  /// PNG or JPEG bytes, kept on this phone only. Null prints the business's
+  /// initials instead.
+  final Uint8List? logo;
 }

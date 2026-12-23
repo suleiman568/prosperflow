@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../receipt/receipt_screen.dart';
 import '../../data/app_scope.dart';
 import '../../data/models.dart';
 import '../../sync/sync_engine.dart';
@@ -188,8 +189,9 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
     final navigator = Navigator.of(context);
     final customer = _customerController.text.trim();
     final location = _locationController.text.trim();
+    final String receiptId;
     try {
-      await AppScope.of(context).recordSale(
+      receiptId = await AppScope.of(context).recordSale(
         productId: product.id,
         qty: qty,
         method: _method,
@@ -211,17 +213,16 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
     }
     if (!mounted) return;
     AppHaptics.success();
-    showAppToast(
-      context,
-      AppScope.syncOf(context).state.online
-          ? '✅ Sale saved and backed up'
-          : '✅ Saved on phone! Will back up when online',
+    final saved = AppScope.syncOf(context).state.online
+        ? '✅ Sale saved and backed up'
+        : '✅ Saved on phone! Will back up when online';
+    // Straight to the receipt, in place of this form: the customer is
+    // usually still standing there, and Back/Done returns to where the trader
+    // came from rather than to a filled-in form. The confirmation rides along
+    // on the receipt screen, where a toast would cover the Share button.
+    navigator.pushReplacement(
+      ReceiptScreen.routeFor(receiptId: receiptId, savedNote: saved),
     );
-    if (navigator.canPop()) {
-      navigator.pop();
-    } else {
-      navigator.pushReplacementNamed('/dashboard');
-    }
   }
 
   @override

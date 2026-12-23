@@ -79,6 +79,54 @@ class Sales extends Table {
   TextColumn get customerName => text().nullable()();
   TextColumn get location => text().nullable()();
   DateTimeColumn get soldAt => dateTime()();
+
+  /// The receipt this sale is printed on (v9). Null on sales recorded before
+  /// receipts existed, and on sales pulled from a phone still on an older
+  /// build; those show a number derived from the sale's own id.
+  TextColumn get receiptId => text().nullable()();
+
+  BoolColumn get synced => boolean().withDefault(const Constant(false))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// A numbered receipt (v9). Holds only what its sales cannot tell you: the
+/// number the customer was given and the money taken at the till. Items and
+/// totals are read from the sales that point here, so the two can never
+/// disagree.
+@DataClassName('ReceiptRow')
+class Receipts extends Table {
+  TextColumn get id => text()();
+
+  /// e.g. "7K3F-0042". See receipts/receipt_number.dart.
+  TextColumn get receiptNo => text()();
+
+  /// Whole Naira taken at the till; 0 on a credit sale.
+  IntColumn get amountPaid => integer()();
+
+  DateTimeColumn get soldAt => dateTime()();
+  BoolColumn get synced => boolean().withDefault(const Constant(false))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// The trader's business, for receipt headers (v10). One row per trader:
+/// [id] is the trader's id, so two phones that each set it up offline write
+/// the same row rather than two.
+@DataClassName('BusinessProfileRow')
+class BusinessProfiles extends Table {
+  TextColumn get id => text()();
+  TextColumn get name => text()();
+  TextColumn get phone => text().nullable()();
+
+  /// Logo image bytes. Local only: never pushed or pulled, so a pull leaves
+  /// it alone and other phones print initials until a later change syncs
+  /// logos through storage.
+  BlobColumn get logo => blob().nullable()();
+
+  DateTimeColumn get updatedAt => dateTime()();
   BoolColumn get synced => boolean().withDefault(const Constant(false))();
 
   @override
@@ -205,13 +253,23 @@ class Outbox extends Table {
 }
 
 @DriftDatabase(
-  tables: [Products, Sales, Expenses, Credits, Outbox, Meta, StockAdjustments],
+  tables: [
+    Products,
+    Sales,
+    Expenses,
+    Credits,
+    Outbox,
+    Meta,
+    StockAdjustments,
+    Receipts,
+    BusinessProfiles,
+  ],
 )
 class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
   @override
-  int get schemaVersion => 8;
+  int get schemaVersion => 10;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -300,8 +358,27 @@ class AppDatabase extends _$AppDatabase {
         // v8: sales.qty and products.stock become REAL so half-bottle sales
         // record as 0.5. Rebuilding the tables copies every row across;
         // whole-number quantities keep their value exactly.
-        await m.alterTable(TableMigration(sales));
+        // receipt_id is v9's, but the rebuild uses today's definition: it
+        // must be created empty, not copied from a table that lacks it (an
+        // unresolved "receipt_id" in SQLite reads as the string literal).
+        await m.alterTable(
+          TableMigration(sales, newColumns: [sales.receiptId]),
+        );
         await m.alterTable(TableMigration(products));
+      }
+      if (from < 9) {
+        // v9: numbered receipts. Existing sales keep a null receipt id and
+        // show a number derived from their own id, so no phone has to invent
+        // (and sync) numbers for the past — two phones upgrading would invent
+        // different ones.
+        await m.createTable(receipts);
+        // From below v8, the v8 rebuild above already created sales from
+        // today's definition, receipt_id included.
+        if (from >= 8) await m.addColumn(sales, sales.receiptId);
+      }
+      if (from < 10) {
+        // v10: the business profile printed on receipts.
+        await m.createTable(businessProfiles);
       }
     },
   );

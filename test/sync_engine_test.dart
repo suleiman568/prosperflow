@@ -105,9 +105,10 @@ void main() {
     expect(result.pushedSales, 0);
     expect(backend.applied, isEmpty);
     expect(engine.state.pendingSales, 2);
-    // 2 sales + 1 credit. A sale no longer queues a product update: stock is
-    // derived from the sale itself, so there is no absolute total to push.
-    expect(engine.state.pendingTotal, 3);
+    // 2 receipts + 2 sales + 1 credit. A sale no longer queues a product
+    // update: stock is derived from the sale itself, so there is no absolute
+    // total to push.
+    expect(engine.state.pendingTotal, 5);
 
     // Reconnect → auto-flush.
     connectivity.add(true);
@@ -116,9 +117,11 @@ void main() {
     expect(engine.state.pendingTotal, 0);
     expect(engine.state.lastSyncAt, isNotNull);
 
-    // Seq order: sale, sale, credit.
+    // Seq order: each receipt just ahead of its sale, then the credit.
     expect(backend.applied.map((a) => '${a.$1}.${a.$2}').toList(), [
+      'receipt.create',
       'sale.create',
+      'receipt.create',
       'sale.create',
       'credit.create',
     ]);

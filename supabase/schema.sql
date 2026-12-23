@@ -170,6 +170,48 @@ create policy "traders manage own stock adjustments"
   using (trader_id = (select auth.uid()))
   with check (trader_id = (select auth.uid()));
 
+-- v9 addition: numbered receipts. A receipt holds only what its sales cannot
+-- say: the number the customer was given ("7K3F-0042": a per-phone code and
+-- that phone's own counter, so offline phones never clash) and the money
+-- taken at the till. Items and totals are read from the sales pointing here.
+--
+-- receipt_no is deliberately NOT unique. A refused insert would sit at the
+-- head of the phone's outbox and hold up every sale behind it; a duplicate
+-- number (two phones drawing the same 4-character code) is far less harm.
+-- Run BEFORE shipping v9 clients: their sales carry receipt_id, and a sale
+-- pushed before this column exists is refused.
+create table if not exists public.receipts (
+  id uuid primary key,
+  trader_id uuid not null references auth.users (id) on delete cascade,
+  receipt_no text not null,
+  amount_paid integer not null,      -- whole naira; 0 on a credit sale
+  sold_at timestamptz not null,      -- device clock at sale time
+  received_at timestamptz not null default now()
+);
+
+alter table public.sales add column if not exists receipt_id uuid;
+
+create index if not exists receipts_trader_sold_at_idx
+  on public.receipts (trader_id, sold_at);
+create index if not exists sales_receipt_idx on public.sales (receipt_id);
+
+-- v10 addition: the business printed at the top of every receipt. One row
+-- per trader, and its id IS the trader's id: two phones that both set the
+-- profile up offline write the same row instead of clashing, and the key
+-- stays named `id`, which the sync code pages and patches on. Phones first
+-- create the row (first writer wins) and then update it, so the most recent
+-- save is the one that sticks. The logo stays on the phone and is not here.
+-- Run BEFORE shipping v10 clients.
+create table if not exists public.business_profiles (
+  id uuid primary key,
+  trader_id uuid not null references auth.users (id) on delete cascade,
+  name text not null,
+  phone text,
+  updated_at timestamptz not null default now(),
+  received_at timestamptz not null default now(),
+  constraint business_profiles_one_per_trader check (id = trader_id)
+);
+
 -- v5 addition: a true server-clock watermark, for delta pulls.
 --
 -- Neither existing column can serve as a pull cursor. `received_at` is a
@@ -201,7 +243,8 @@ declare
   pk text;
 begin
   foreach t in array array['products', 'sales', 'expenses', 'credits',
-                           'stock_adjustments'] loop
+                           'stock_adjustments', 'receipts',
+                           'business_profiles'] loop
     -- credits are keyed on the sale they belong to; everything else on id.
     pk := case when t = 'credits' then 'sale_id' else 'id' end;
 
@@ -239,6 +282,8 @@ alter table public.products enable row level security;
 alter table public.sales enable row level security;
 alter table public.expenses enable row level security;
 alter table public.credits enable row level security;
+alter table public.receipts enable row level security;
+alter table public.business_profiles enable row level security;
 
 drop policy if exists "traders manage own products" on public.products;
 create policy "traders manage own products" on public.products
@@ -260,6 +305,18 @@ create policy "traders manage own expenses" on public.expenses
 
 drop policy if exists "traders manage own credits" on public.credits;
 create policy "traders manage own credits" on public.credits
+  for all to authenticated
+  using (trader_id = (select auth.uid()))
+  with check (trader_id = (select auth.uid()));
+
+drop policy if exists "traders manage own receipts" on public.receipts;
+create policy "traders manage own receipts" on public.receipts
+  for all to authenticated
+  using (trader_id = (select auth.uid()))
+  with check (trader_id = (select auth.uid()));
+
+drop policy if exists "traders manage own profile" on public.business_profiles;
+create policy "traders manage own profile" on public.business_profiles
   for all to authenticated
   using (trader_id = (select auth.uid()))
   with check (trader_id = (select auth.uid()));

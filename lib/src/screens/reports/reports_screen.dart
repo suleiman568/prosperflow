@@ -16,6 +16,7 @@ import '../../utils/motion.dart';
 import '../../utils/naira.dart';
 import '../../utils/plural.dart';
 import '../../widgets/app_card.dart';
+import '../receipt/receipt_screen.dart';
 import '../../widgets/app_tab_bar.dart';
 import '../../widgets/header_back_button.dart';
 import '../../widgets/money_text.dart';
@@ -618,62 +619,77 @@ class _ProductGroupCard extends StatelessWidget {
                     children: [
                       const Divider(height: 1, color: AppColors.divider),
                       for (final entry in group.entries)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Flexible(
-                                          child: Text(
-                                            '${formatQty(entry.qty)} × '
-                                            '${formatNaira(entry.unitPrice)}',
-                                            overflow: TextOverflow.ellipsis,
-                                            style: AppText.style(
-                                              FontWeight.w700,
-                                              12,
-                                              AppColors.textPrimary,
-                                            ),
-                                          ),
-                                        ),
-                                        if (entry.discounted) ...[
-                                          const SizedBox(width: 6),
+                        InkWell(
+                          // Opens the customer's receipt for this sale, so a
+                          // trader can resend it long after the sale.
+                          onTap: () => Navigator.of(
+                            context,
+                          ).push(ReceiptScreen.routeFor(saleId: entry.saleId)),
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
                                           Flexible(
                                             child: Text(
-                                              formatNaira(entry.listPrice!),
+                                              '${formatQty(entry.qty)} × '
+                                              '${formatNaira(entry.unitPrice)}',
                                               overflow: TextOverflow.ellipsis,
-                                              style: AppText.caption.copyWith(
-                                                decoration:
-                                                    TextDecoration.lineThrough,
+                                              style: AppText.style(
+                                                FontWeight.w700,
+                                                12,
+                                                AppColors.textPrimary,
                                               ),
                                             ),
                                           ),
+                                          if (entry.discounted) ...[
+                                            const SizedBox(width: 6),
+                                            Flexible(
+                                              child: Text(
+                                                formatNaira(entry.listPrice!),
+                                                overflow: TextOverflow.ellipsis,
+                                                style: AppText.caption.copyWith(
+                                                  decoration: TextDecoration
+                                                      .lineThrough,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
                                         ],
-                                      ],
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      '${formatTime(entry.soldAt)} · '
-                                      '${_methodLabel(entry)}'
-                                      '${entry.discounted ? ' · discounted' : ''}',
-                                      style: AppText.caption,
-                                    ),
-                                  ],
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        '${formatTime(entry.soldAt)} · '
+                                        '${_methodLabel(entry)}'
+                                        '${entry.discounted ? ' · discounted' : ''}',
+                                        style: AppText.caption,
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                              Text(
-                                _profitText(entry.profit),
-                                style: AppText.style(
-                                  FontWeight.w700,
-                                  12,
-                                  _profitColor(entry.profit),
+                                Text(
+                                  _profitText(entry.profit),
+                                  style: AppText.style(
+                                    FontWeight.w700,
+                                    12,
+                                    _profitColor(entry.profit),
+                                  ),
                                 ),
-                              ),
-                            ],
+                                const SizedBox(width: 6),
+                                const Icon(
+                                  Icons.receipt_long_outlined,
+                                  size: 18,
+                                  color: AppColors.textSecondary,
+                                  semanticLabel: 'Open receipt',
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                     ],
