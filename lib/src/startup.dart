@@ -199,7 +199,9 @@ Future<Startup> connectBackend({
     return StartupReady(
       store: store,
       auth: FakeAuthService(),
-      sync: NoopSyncEngine(lastSyncAt: DateTime.now()),
+      // Nothing is backed up here, so the engine says it is a preview rather
+      // than reporting a backup at startup time.
+      sync: NoopSyncEngine(preview: true),
     );
   }
 
