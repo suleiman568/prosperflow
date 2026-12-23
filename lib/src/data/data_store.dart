@@ -149,6 +149,58 @@ abstract class DataStore {
     String? location,
   });
 
+  /// Takes [quantity] of a product out of stock for [reason], as a stock
+  /// event of its own. Throws [NotEnoughStock] when there is less than that.
+  Future<void> reduceStock({
+    required String productId,
+    required double quantity,
+    required StockReduction reason,
+  });
+
+  /// The sale with [saleId], or null when it is unknown or deleted.
+  Future<Sale?> sale(String saleId);
+
+  /// Corrects a sale that was recorded wrongly. Stock, the credit, the
+  /// receipt and every report follow; the cost and time of sale stay as they
+  /// were. [customerName] replaces the saved name when given.
+  ///
+  /// Throws [NotEnoughStock] when a larger [qty] needs more than is left, and
+  /// [StateError] when the sale is unknown or deleted.
+  ///
+  /// Known behavior: like product edits, if two devices edit the same sale
+  /// offline, whichever syncs last wins.
+  Future<void> updateSale({
+    required String saleId,
+    required double qty,
+    required int unitPrice,
+    required PaymentMethod method,
+    String? customerName,
+  });
+
+  /// Soft-deletes a sale: its stock comes back, and it leaves every total,
+  /// report and the credits list. A sale already deleted is left alone.
+  Future<void> deleteSale(String saleId);
+
+  /// The latest [limit] stock movements, newest first, for one product or
+  /// for all of them. Deleted products are included.
+  Stream<List<StockEvent>> watchStockHistory({
+    String? productId,
+    required int limit,
+  });
+
+  /// The hash of the manager PIN, or null when none is set.
+  Stream<String?> watchManagerPinHash();
+
+  /// Sets the manager PIN's hash for every phone on this account, or turns
+  /// the PIN off with null.
+  Future<void> saveManagerPinHash(String? hash);
+
+  /// Wrong PIN entries on this phone. Kept across restarts, so closing the
+  /// app is not a way around the wait.
+  Future<PinAttempts> pinAttempts();
+
+  Future<void> savePinAttempts(PinAttempts attempts);
+
   /// The receipt with [receiptId], or null when this device has no such
   /// receipt (or no sale on it yet).
   Future<Receipt?> receipt(String receiptId);
@@ -208,6 +260,72 @@ DateTime? periodStart(ReportPeriod period, DateTime now) => switch (period) {
   ReportPeriod.month => now.subtract(const Duration(days: 30)),
   ReportPeriod.all => null,
 };
+
+/// Merges stock movements into one history: newest first, at most [limit].
+List<StockEvent> latestStockEvents(Iterable<StockEvent> events, int limit) {
+  final sorted = events.toList()
+    ..sort((a, b) {
+      final byTime = b.at.compareTo(a.at);
+      return byTime != 0 ? byTime : b.id.compareTo(a.id);
+    });
+  return sorted.take(limit).toList();
+}
+
+/// The rows a sale contributes to stock history: the sale, and once deleted,
+/// the stock coming back. Together a history's deltas still add up to the
+/// stock on hand.
+List<StockEvent> stockEventsOfSale(
+  Sale sale, {
+  required String unit,
+  required DateTime? changedAt,
+  required bool deleted,
+}) => [
+  StockEvent(
+    id: sale.id,
+    kind: StockEventKind.sale,
+    productId: sale.productId,
+    productName: sale.productName,
+    unit: unit,
+    delta: -sale.qty,
+    at: sale.soldAt,
+    saleId: deleted ? null : sale.id,
+    editedAt: deleted ? null : changedAt,
+  ),
+  if (deleted)
+    StockEvent(
+      id: '${sale.id}:deleted',
+      kind: StockEventKind.saleDeleted,
+      productId: sale.productId,
+      productName: sale.productName,
+      unit: unit,
+      delta: sale.qty,
+      at: changedAt ?? sale.soldAt,
+    ),
+];
+
+/// The history row for a stock adjustment stored with [reason].
+StockEvent stockEventOfAdjustment({
+  required String id,
+  required String productId,
+  required String productName,
+  required String unit,
+  required double delta,
+  required String reason,
+  required DateTime at,
+}) => StockEvent(
+  id: id,
+  kind: reason == 'opening'
+      ? StockEventKind.opening
+      : delta < 0
+      ? StockEventKind.reduced
+      : StockEventKind.added,
+  productId: productId,
+  productName: productName,
+  unit: unit,
+  delta: delta,
+  at: at,
+  reduction: StockReduction.values.asNameMap()[reason],
+);
 
 /// Shared aggregation used by both store implementations, so reports behave
 /// identically on every platform.

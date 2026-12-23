@@ -83,8 +83,8 @@ class StuckItem {
   /// The stuck row's outbox seq; pass it to [SyncEngine.retryStuck].
   final int seq;
 
-  /// `sale`, `credit`, `expense`, `product`, `stock_adjustment`, `receipt`
-  /// or `business_profile`.
+  /// `sale`, `credit`, `expense`, `product`, `stock_adjustment`, `receipt`,
+  /// `business_profile` or `manager_settings`.
   final String entity;
 
   /// What the trader will recognise: the product sold, the expense, etc.
@@ -217,6 +217,7 @@ class DriftSyncEngine implements SyncEngine {
     'expense',
     'credit',
     'business_profile',
+    'manager_settings',
   ];
 
   /// How far each pull rewinds before resuming.
@@ -828,6 +829,7 @@ class DriftSyncEngine implements SyncEngine {
         p['sold_at'] as String?,
       ),
       'business_profile' => ('Business details', null, null),
+      'manager_settings' => ('Manager PIN', null, null),
       _ => (row.entity, null, null),
     };
     return StuckItem(
@@ -1089,6 +1091,10 @@ class DriftSyncEngine implements SyncEngine {
         await (_db.update(_db.businessProfiles)
               ..where((b) => b.id.equals(entityId)))
             .write(const BusinessProfilesCompanion(synced: Value(true)));
+      case 'manager_settings':
+        await (_db.update(_db.managerSettings)
+              ..where((s) => s.id.equals(entityId)))
+            .write(const ManagerSettingsCompanion(synced: Value(true)));
     }
   }
 

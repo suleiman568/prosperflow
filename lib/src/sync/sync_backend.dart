@@ -128,6 +128,7 @@ class SupabaseSyncBackend implements SyncBackend {
     'stock_adjustment': 'stock_adjustments',
     'receipt': 'receipts',
     'business_profile': 'business_profiles',
+    'manager_settings': 'manager_settings',
   };
 
   @override

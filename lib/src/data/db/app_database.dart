@@ -85,6 +85,14 @@ class Sales extends Table {
   /// build; those show a number derived from the sale's own id.
   TextColumn get receiptId => text().nullable()();
 
+  /// A deleted sale (v11) stays as a row, so the deletion syncs like any other
+  /// change and stock history can still say it happened. Every total, report
+  /// and stock count leaves it out.
+  BoolColumn get deleted => boolean().withDefault(const Constant(false))();
+
+  /// When the sale was last edited or deleted (v11); null if it never was.
+  DateTimeColumn get updatedAt => dateTime().nullable()();
+
   BoolColumn get synced => boolean().withDefault(const Constant(false))();
 
   @override
@@ -179,13 +187,33 @@ class StockAdjustments extends Table {
 
   /// Signed: positive puts stock in, negative takes it out. Sales are not
   /// recorded here — they are already events in their own right.
-  IntColumn get delta => integer()();
+  ///
+  /// Real since v11, so half a broken bottle can be taken out.
+  RealColumn get delta => real()();
 
-  /// Why the stock moved: 'opening' when the product was created, and room
-  /// for restocks and corrections without another migration.
+  /// Why the stock moved: 'opening' when the product was created, 'restock'
+  /// when stock was added, or a [StockReduction] name when it was reduced.
   TextColumn get reason => text()();
 
   DateTimeColumn get createdAt => dateTime()();
+  BoolColumn get synced => boolean().withDefault(const Constant(false))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// The trader's manager settings (v11). One row per trader, keyed by the
+/// trader's id like [BusinessProfiles], so the same PIN holds on every phone
+/// signed in to the account.
+@DataClassName('ManagerSettingsRow')
+class ManagerSettings extends Table {
+  TextColumn get id => text()();
+
+  /// Salted hash of the manager PIN (see manager/manager_pin.dart); null when
+  /// no PIN is set. The PIN itself is never stored.
+  TextColumn get pinHash => text().nullable()();
+
+  DateTimeColumn get updatedAt => dateTime()();
   BoolColumn get synced => boolean().withDefault(const Constant(false))();
 
   @override
@@ -263,13 +291,14 @@ class Outbox extends Table {
     StockAdjustments,
     Receipts,
     BusinessProfiles,
+    ManagerSettings,
   ],
 )
 class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
   @override
-  int get schemaVersion => 10;
+  int get schemaVersion => 11;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -314,7 +343,7 @@ class AppDatabase extends _$AppDatabase {
             StockAdjustmentsCompanion.insert(
               id: openingId,
               productId: product.id,
-              delta: opening,
+              delta: opening.toDouble(),
               reason: 'opening',
               createdAt: product.updatedAt,
             ),
@@ -358,11 +387,15 @@ class AppDatabase extends _$AppDatabase {
         // v8: sales.qty and products.stock become REAL so half-bottle sales
         // record as 0.5. Rebuilding the tables copies every row across;
         // whole-number quantities keep their value exactly.
-        // receipt_id is v9's, but the rebuild uses today's definition: it
-        // must be created empty, not copied from a table that lacks it (an
-        // unresolved "receipt_id" in SQLite reads as the string literal).
+        // receipt_id is v9's, and deleted and updated_at are v11's, but the
+        // rebuild uses today's definition: they must be created empty, not
+        // copied from a table that lacks them (an unresolved "receipt_id" in
+        // SQLite reads as the string literal).
         await m.alterTable(
-          TableMigration(sales, newColumns: [sales.receiptId]),
+          TableMigration(
+            sales,
+            newColumns: [sales.receiptId, sales.deleted, sales.updatedAt],
+          ),
         );
         await m.alterTable(TableMigration(products));
       }
@@ -379,6 +412,17 @@ class AppDatabase extends _$AppDatabase {
       if (from < 10) {
         // v10: the business profile printed on receipts.
         await m.createTable(businessProfiles);
+      }
+      if (from < 11) {
+        // v11: manager PIN, editable sales, and halves in stock changes.
+        await m.createTable(managerSettings);
+        // From below v8 the rebuild above already added these two.
+        if (from >= 8) {
+          await m.addColumn(sales, sales.deleted);
+          await m.addColumn(sales, sales.updatedAt);
+        }
+        // From below v6 the table was just created with today's definition.
+        if (from >= 6) await m.alterTable(TableMigration(stockAdjustments));
       }
     },
   );

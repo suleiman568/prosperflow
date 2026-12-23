@@ -250,7 +250,7 @@ Future<void> seedDatabase(AppDatabase db) async {
                       seed.sales
                           .where((s) => s.productId == p.id)
                           .fold(0.0, (sum, s) => sum + s.qty))
-                  .round(),
+                  .roundToDouble(),
           reason: 'opening',
           createdAt: now,
           synced: const Value(true),

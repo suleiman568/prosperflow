@@ -151,7 +151,7 @@ create table if not exists public.stock_adjustments (
   id uuid primary key,
   trader_id uuid not null references auth.users (id) on delete cascade,
   product_id uuid not null,
-  delta integer not null, -- signed: positive in, negative out
+  delta numeric not null, -- signed: positive in, negative out; halves allowed
   reason text not null default 'opening',
   created_at timestamptz not null,
   received_at timestamptz not null default now()
@@ -212,6 +212,37 @@ create table if not exists public.business_profiles (
   constraint business_profiles_one_per_trader check (id = trader_id)
 );
 
+-- v11 addition: manager mode.
+--
+-- Sales can be corrected and deleted. A deletion is a flag, so it syncs like
+-- any other change; updated_at is null until the first edit.
+alter table public.sales
+  add column if not exists deleted boolean not null default false;
+alter table public.sales
+  add column if not exists updated_at timestamptz;
+
+-- Stock can be reduced by halves. Plain numeric, with no fixed scale, so a
+-- whole number still reads back as 5 and not 5.00: phones on an older build
+-- only understand whole numbers here. Re-running is a no-op.
+alter table public.stock_adjustments
+  alter column delta type numeric;
+
+-- The manager PIN, shared by every phone on the account. One row per trader,
+-- keyed by the trader's id like business_profiles. pin_hash is a salted hash,
+-- never the PIN; null means no PIN is set.
+--
+-- The PIN is a lock on the app's screens, not a server permission: staff and
+-- manager share one sign-in, so the server cannot tell them apart.
+-- Run BEFORE shipping v11 clients: they pull this table on every sync.
+create table if not exists public.manager_settings (
+  id uuid primary key,
+  trader_id uuid not null references auth.users (id) on delete cascade,
+  pin_hash text,
+  updated_at timestamptz not null default now(),
+  received_at timestamptz not null default now(),
+  constraint manager_settings_one_per_trader check (id = trader_id)
+);
+
 -- v5 addition: a true server-clock watermark, for delta pulls.
 --
 -- Neither existing column can serve as a pull cursor. `received_at` is a
@@ -244,7 +275,7 @@ declare
 begin
   foreach t in array array['products', 'sales', 'expenses', 'credits',
                            'stock_adjustments', 'receipts',
-                           'business_profiles'] loop
+                           'business_profiles', 'manager_settings'] loop
     -- credits are keyed on the sale they belong to; everything else on id.
     pk := case when t = 'credits' then 'sale_id' else 'id' end;
 
@@ -284,6 +315,7 @@ alter table public.expenses enable row level security;
 alter table public.credits enable row level security;
 alter table public.receipts enable row level security;
 alter table public.business_profiles enable row level security;
+alter table public.manager_settings enable row level security;
 
 drop policy if exists "traders manage own products" on public.products;
 create policy "traders manage own products" on public.products
@@ -317,6 +349,14 @@ create policy "traders manage own receipts" on public.receipts
 
 drop policy if exists "traders manage own profile" on public.business_profiles;
 create policy "traders manage own profile" on public.business_profiles
+  for all to authenticated
+  using (trader_id = (select auth.uid()))
+  with check (trader_id = (select auth.uid()));
+
+drop policy if exists "traders manage own manager settings"
+  on public.manager_settings;
+create policy "traders manage own manager settings"
+  on public.manager_settings
   for all to authenticated
   using (trader_id = (select auth.uid()))
   with check (trader_id = (select auth.uid()));

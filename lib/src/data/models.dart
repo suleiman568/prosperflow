@@ -15,6 +15,82 @@ enum ExpenseCategory { delivery, stock, rent, transport, other }
 
 enum CreditStatus { owed, paid }
 
+/// Why a manager took stock out. The names are stored and synced as the
+/// stock event's reason, so renaming one orphans past events.
+enum StockReduction {
+  damaged('Damaged or broken'),
+  expired('Expired'),
+  ownUse('Own use'),
+  missing('Lost or stolen'),
+  correction('Count correction');
+
+  const StockReduction(this.label);
+
+  final String label;
+}
+
+/// What moved a product's stock, one kind per sort of row in stock history.
+enum StockEventKind { opening, added, reduced, sale, saleDeleted }
+
+/// One movement in a product's stock history.
+class StockEvent {
+  const StockEvent({
+    required this.id,
+    required this.kind,
+    required this.productId,
+    required this.productName,
+    required this.unit,
+    required this.delta,
+    required this.at,
+    this.reduction,
+    this.saleId,
+    this.editedAt,
+  });
+
+  /// Unique within a history: a deleted sale appears twice, once as the sale
+  /// and once as its deletion.
+  final String id;
+  final StockEventKind kind;
+  final String productId;
+  final String productName;
+  final String unit;
+
+  /// Signed: positive put stock in, negative took it out.
+  final double delta;
+  final DateTime at;
+
+  /// Why stock was reduced; null for other kinds, and for a reason written by
+  /// a newer version of the app.
+  final StockReduction? reduction;
+
+  /// The sale behind this row. Null once that sale has been deleted, because
+  /// there is nothing left to open, edit or delete.
+  final String? saleId;
+
+  /// When the sale was last edited. [delta] is the quantity after the edit.
+  final DateTime? editedAt;
+}
+
+/// Thrown when a change needs more stock than there is.
+class NotEnoughStock implements Exception {
+  const NotEnoughStock(this.available);
+
+  final double available;
+
+  @override
+  String toString() => 'NotEnoughStock: only ${formatQty(available)} available';
+}
+
+/// Wrong manager PIN entries on this phone since the last right one.
+class PinAttempts {
+  const PinAttempts({required this.wrong, this.lastWrongAt});
+
+  static const none = PinAttempts(wrong: 0);
+
+  final int wrong;
+  final DateTime? lastWrongAt;
+}
+
 class Product {
   const Product({
     required this.id,
@@ -91,6 +167,9 @@ class Sale {
   /// The receipt this sale is printed on; null for sales recorded before
   /// receipts existed.
   final String? receiptId;
+
+  /// What the product normally sold for at the time of this sale.
+  int get normalPrice => listPrice ?? unitPrice;
 
   /// (sell − cost) × qty, or null when the cost wasn't recorded.
   int? get profit {
