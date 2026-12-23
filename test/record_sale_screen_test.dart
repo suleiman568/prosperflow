@@ -116,49 +116,134 @@ void main() {
     expect(find.text('₦2,500'), findsNWidgets(2));
   });
 
-  testWidgets('product picker scrolls and searches a long product list', (
+  group('product picker with many products on a small phone', () {
+    // 35 products on a 360x640 screen (a small Android phone): nowhere near
+    // all fit, so the sheet must scroll, say there is more, and search.
+    Future<void> openPicker(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final store = MemoryStore(
+        products: [
+          for (var i = 1; i <= 35; i++)
+            Product(
+              id: '00000000-0000-4000-8000-0000000001${i.toString().padLeft(2, '0')}',
+              name: 'Item $i',
+              unit: 'cartons',
+              stock: i.toDouble(),
+              buyPrice: 100,
+              sellPrice: 150,
+            ),
+        ],
+      );
+      await pumpWithStore(tester, const RecordSaleScreen(), store: store);
+      await tester.pump();
+      await tester.tap(find.text('Item 1'));
+      await tester.pumpAndSettle();
+      expect(find.text('Choose product'), findsOneWidget);
+      expect(tester.takeException(), isNull); // no overflow
+    }
+
+    Finder list() => find
+        .descendant(
+          of: find.byType(BottomSheet),
+          matching: find.byType(Scrollable),
+        )
+        .last;
+
+    testWidgets('shows the count, a scrollbar and a "more" hint', (
+      tester,
+    ) async {
+      await openPicker(tester);
+      expect(find.text('35 products'), findsOneWidget);
+      expect(find.text('More products'), findsOneWidget);
+      final bar = tester.widget<Scrollbar>(
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.byType(Scrollbar),
+        ),
+      );
+      expect(bar.thumbVisibility, isTrue);
+      expect(find.text('Item 35'), findsNothing); // off-screen at first
+    });
+
+    testWidgets('scrolls to the last product and the hint goes away', (
+      tester,
+    ) async {
+      await openPicker(tester);
+      await tester.scrollUntilVisible(
+        find.text('Item 35'),
+        300,
+        scrollable: list(),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('35 cartons in stock'), findsOneWidget);
+      expect(find.text('More products'), findsNothing);
+
+      await tester.tap(find.text('Item 35'));
+      await tester.pumpAndSettle();
+      expect(find.text('Choose product'), findsNothing);
+      expect(find.text('35 in stock'), findsOneWidget);
+    });
+
+    testWidgets('tapping the hint scrolls the list down', (tester) async {
+      await openPicker(tester);
+      final before = tester.state<ScrollableState>(list()).position.pixels;
+      await tester.tap(find.text('More products'));
+      await tester.pumpAndSettle();
+      final after = tester.state<ScrollableState>(list()).position.pixels;
+      expect(after, greaterThan(before));
+    });
+
+    testWidgets('search narrows the list and picks from it', (tester) async {
+      await openPicker(tester);
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.byType(TextField),
+        ),
+        'item 3',
+      );
+      await tester.pumpAndSettle();
+      // Item 3 and Item 30-35.
+      expect(find.text('7 of 35'), findsOneWidget);
+      expect(find.text('Item 2'), findsNothing);
+
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.byType(TextField),
+        ),
+        'zzz',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('No product matches "zzz"'), findsOneWidget);
+
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.byType(TextField),
+        ),
+        'item 34',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Item 34'));
+      await tester.pumpAndSettle();
+      expect(find.text('34 in stock'), findsOneWidget);
+    });
+  });
+
+  testWidgets('short product list has no search box or "more" hint', (
     tester,
   ) async {
-    // A real phone height: 20 products cannot all fit, so the last one must
-    // be reachable by scrolling or by search (it used to be cut off).
-    usePhoneSurface(tester, height: 800);
-    final store = MemoryStore(
-      products: [
-        for (var i = 1; i <= 20; i++)
-          Product(
-            id: '00000000-0000-4000-8000-0000000001${i.toString().padLeft(2, '0')}',
-            name: 'Item $i',
-            unit: 'cartons',
-            stock: i.toDouble(),
-            buyPrice: 100,
-            sellPrice: 150,
-          ),
-      ],
-    );
-    await pumpWithStore(tester, const RecordSaleScreen(), store: store);
+    usePhoneSurface(tester);
+    await pumpWithStore(tester, const RecordSaleScreen());
     await tester.pump();
-
-    await tester.tap(find.text('Item 1'));
+    await tester.tap(find.text('Palm Oil (25L)'));
     await tester.pumpAndSettle();
-    expect(find.text('Choose product'), findsOneWidget);
-    expect(tester.takeException(), isNull); // no overflow
-
-    await tester.scrollUntilVisible(
-      find.text('Item 20'),
-      200,
-      scrollable: find.byType(Scrollable).last,
-    );
-    expect(find.text('20 cartons in stock'), findsOneWidget);
-
-    await tester.enterText(find.byType(TextField).last, 'item 19');
-    await tester.pump();
-    expect(find.text('Item 19'), findsOneWidget);
-    expect(find.text('Item 2'), findsNothing);
-
-    await tester.tap(find.text('Item 19'));
-    await tester.pumpAndSettle();
-    expect(find.text('Choose product'), findsNothing);
-    expect(find.text('19 in stock'), findsOneWidget);
+    expect(find.text('4 products'), findsOneWidget);
+    expect(find.text('Search products'), findsNothing);
+    expect(find.text('More products'), findsNothing);
   });
 
   testWidgets('saving a sale writes to the store and decrements stock', (

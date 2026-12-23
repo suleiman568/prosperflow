@@ -7,6 +7,8 @@ import '../../data/models.dart';
 import '../../sync/sync_engine.dart';
 import '../../theme/tokens.dart';
 import '../../utils/naira.dart';
+import '../../utils/motion.dart';
+import '../../utils/plural.dart';
 import '../../utils/qty.dart';
 import '../../widgets/app_card.dart';
 import '../../widgets/money_text.dart';
@@ -1006,7 +1008,40 @@ class _ProductPickerSheet extends StatefulWidget {
 }
 
 class _ProductPickerSheetState extends State<_ProductPickerSheet> {
+  final _scroll = ScrollController();
   String _query = '';
+
+  /// True while products sit below the visible part of the list. Drives the
+  /// "More products" hint so a trader can see the list continues instead of
+  /// assuming the last visible row is the last product.
+  bool _moreBelow = false;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  bool _onScrollMetrics(ScrollMetrics m) {
+    final more = m.extentAfter > 1;
+    if (more != _moreBelow) setState(() => _moreBelow = more);
+    return false;
+  }
+
+  void _scrollDownAPage() {
+    if (!_scroll.hasClients) return;
+    final pos = _scroll.position;
+    final target = (pos.pixels + pos.viewportDimension * 0.8).clamp(
+      0.0,
+      pos.maxScrollExtent,
+    );
+    final duration = reducedMotion(context, const Duration(milliseconds: 250));
+    if (duration == Duration.zero) {
+      _scroll.jumpTo(target);
+    } else {
+      _scroll.animateTo(target, duration: duration, curve: Curves.easeOut);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1017,8 +1052,11 @@ class _ProductPickerSheetState extends State<_ProductPickerSheet> {
         : widget.products
               .where((p) => p.name.toLowerCase().contains(q))
               .toList();
-    final showSearch =
-        widget.products.length > _ProductPickerSheet.searchThreshold;
+    final total = widget.products.length;
+    final showSearch = total > _ProductPickerSheet.searchThreshold;
+    final countLabel = q.isEmpty
+        ? countNoun(total, 'product')
+        : '${visible.length} of $total';
 
     return Padding(
       // Lift the sheet above the keyboard while searching.
@@ -1032,7 +1070,16 @@ class _ProductPickerSheetState extends State<_ProductPickerSheet> {
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
-                child: Text('Choose product', style: AppText.screenTitle),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: [
+                    Expanded(
+                      child: Text('Choose product', style: AppText.screenTitle),
+                    ),
+                    Text(countLabel, style: AppText.cardMeta),
+                  ],
+                ),
               ),
               if (showSearch)
                 Padding(
@@ -1040,7 +1087,10 @@ class _ProductPickerSheetState extends State<_ProductPickerSheet> {
                   child: FilledInput(
                     hint: 'Search products',
                     textInputAction: TextInputAction.search,
-                    onChanged: (v) => setState(() => _query = v),
+                    onChanged: (v) {
+                      setState(() => _query = v);
+                      if (_scroll.hasClients) _scroll.jumpTo(0);
+                    },
                   ),
                 ),
               Flexible(
@@ -1056,42 +1106,118 @@ class _ProductPickerSheetState extends State<_ProductPickerSheet> {
                           ),
                         ),
                       )
-                    : ListView.builder(
-                        shrinkWrap: true,
-                        itemCount: visible.length,
-                        itemBuilder: (_, i) {
-                          final product = visible[i];
-                          return ListTile(
-                            onTap: () => widget.onPick(product),
-                            title: Text(
-                              product.name,
-                              style: AppText.style(
-                                FontWeight.w700,
-                                14,
-                                AppColors.textPrimary,
+                    : Stack(
+                        children: [
+                          NotificationListener<ScrollMetricsNotification>(
+                            onNotification: (n) => _onScrollMetrics(n.metrics),
+                            child: NotificationListener<ScrollNotification>(
+                              onNotification: (n) =>
+                                  _onScrollMetrics(n.metrics),
+                              // Always-visible thumb: on Android the default
+                              // scrollbar only appears mid-scroll, so a list
+                              // that has not been touched looks complete.
+                              child: Scrollbar(
+                                controller: _scroll,
+                                thumbVisibility: true,
+                                child: ListView.builder(
+                                  controller: _scroll,
+                                  shrinkWrap: true,
+                                  itemCount: visible.length,
+                                  itemBuilder: (_, i) =>
+                                      _productTile(visible[i]),
+                                ),
                               ),
                             ),
-                            // Unit included so same-named products sold in
-                            // different sizes ("sahala" by jarka vs bottles)
-                            // can be told apart. Kept under the name rather
-                            // than trailing: units are free text, and a long
-                            // one would squeeze the name on a narrow phone.
-                            subtitle: Text(
-                              '${formatQty(product.stock)} ${product.unit} in stock',
-                              style: AppText.style(
-                                FontWeight.w600,
-                                12,
-                                AppColors.positive,
-                              ),
+                          ),
+                          if (_moreBelow)
+                            Positioned(
+                              left: 0,
+                              right: 0,
+                              bottom: 0,
+                              child: _MoreBelowHint(onTap: _scrollDownAPage),
                             ),
-                            selected: product.id == widget.selectedId,
-                            selectedTileColor: AppColors.positiveTint,
-                          );
-                        },
+                        ],
                       ),
               ),
               const SizedBox(height: AppShape.gapSm),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _productTile(Product product) {
+    return ListTile(
+      onTap: () => widget.onPick(product),
+      title: Text(
+        product.name,
+        style: AppText.style(FontWeight.w700, 14, AppColors.textPrimary),
+      ),
+      // Unit included so same-named products sold in different sizes
+      // ("sahala" by jarka vs bottles) can be told apart. Kept under the
+      // name rather than trailing: units are free text, and a long one
+      // would squeeze the name on a narrow phone.
+      subtitle: Text(
+        '${formatQty(product.stock)} ${product.unit} in stock',
+        style: AppText.style(FontWeight.w600, 12, AppColors.positive),
+      ),
+      selected: product.id == widget.selectedId,
+      selectedTileColor: AppColors.positiveTint,
+    );
+  }
+}
+
+/// Fade plus "More products" chip pinned to the bottom of the picker list
+/// while rows remain below the fold. Tapping it scrolls down a page.
+class _MoreBelowHint extends StatelessWidget {
+  const _MoreBelowHint({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [AppColors.surface.withValues(alpha: 0), AppColors.surface],
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.only(top: 28, bottom: 6),
+        child: Center(
+          child: Semantics(
+            button: true,
+            label: 'More products below',
+            excludeSemantics: true,
+            child: Material(
+              color: AppColors.inputBg,
+              shape: const StadiumBorder(),
+              child: InkWell(
+                customBorder: const StadiumBorder(),
+                onTap: onTap,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 6,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('More products', style: AppText.cardMeta),
+                      const SizedBox(width: 4),
+                      const Icon(
+                        Icons.keyboard_arrow_down,
+                        size: 18,
+                        color: AppColors.textSecondary,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
       ),
