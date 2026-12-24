@@ -47,7 +47,8 @@ Future<bool?> showDeleteConfirmDialog(
   );
 }
 
-/// Visible three-dot menu on a card offering Delete (and optionally Edit) —
+/// Visible three-dot menu on a card offering Delete (and optionally Add stock
+/// and Edit) —
 /// the discoverable, mouse-friendly path (web/desktop) alongside swipe and
 /// long-press.
 class CardOverflowMenu extends StatelessWidget {
@@ -57,6 +58,7 @@ class CardOverflowMenu extends StatelessWidget {
     required this.message,
     required this.onDelete,
     this.onEdit,
+    this.onAddStock,
   });
 
   /// Confirm-dialog title, e.g. 'Delete Palm Oil (25L)?'.
@@ -69,6 +71,9 @@ class CardOverflowMenu extends StatelessWidget {
 
   /// When set, the menu gains an Edit item above Delete.
   final VoidCallback? onEdit;
+
+  /// When set, the menu gains an Add stock item at the top.
+  final VoidCallback? onAddStock;
 
   @override
   Widget build(BuildContext context) {
@@ -83,6 +88,10 @@ class CardOverflowMenu extends StatelessWidget {
           onEdit?.call();
           return;
         }
+        if (value == 'add-stock') {
+          onAddStock?.call();
+          return;
+        }
         final confirmed = await showDeleteConfirmDialog(
           context,
           title: title,
@@ -91,6 +100,22 @@ class CardOverflowMenu extends StatelessWidget {
         if (confirmed == true) await onDelete();
       },
       itemBuilder: (_) => [
+        if (onAddStock != null)
+          PopupMenuItem(
+            value: 'add-stock',
+            height: 40,
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.add_box_rounded,
+                  size: 16,
+                  color: AppColors.positive,
+                ),
+                const SizedBox(width: 8),
+                Text('Add stock', style: AppText.listTitle),
+              ],
+            ),
+          ),
         if (onEdit != null)
           PopupMenuItem(
             value: 'edit',
