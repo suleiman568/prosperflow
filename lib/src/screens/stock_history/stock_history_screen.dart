@@ -5,8 +5,10 @@ import '../../data/data_store.dart';
 import '../../data/models.dart';
 import '../../theme/tokens.dart';
 import '../../utils/dates.dart';
+import '../../utils/naira.dart';
 import '../../utils/qty.dart';
 import '../../widgets/app_card.dart';
+import '../../widgets/choice_pill.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/error_state.dart';
 import '../../widgets/header_back_button.dart';
@@ -16,8 +18,10 @@ import '../../widgets/screen_title.dart';
 import '../../widgets/sync_widgets.dart';
 import '../receipt/receipt_screen.dart';
 
-/// Every movement of stock, newest first: opening stock, stock added, stock
-/// taken out and why, sales, and deleted sales. For one [product] or for all.
+/// What happened in the shop, newest first. For one [product], every movement
+/// of its stock: added, taken out and why, sold, and sales deleted. For the
+/// whole shop, that plus credit payments and expenses, with the phone each was
+/// recorded on.
 ///
 /// Open to staff. It is where a manager sees what happened while they were
 /// away, and the way to a sale older than today.
@@ -41,7 +45,8 @@ class StockHistoryScreen extends StatefulWidget {
 
 class _StockHistoryScreenState extends State<StockHistoryScreen> {
   DataStore? _store;
-  Stream<List<StockEvent>>? _events;
+  Stream<List<HistoryEvent>>? _events;
+  _Show _show = _Show.all;
   int _limit = StockHistoryScreen.pageSize;
 
   @override
@@ -53,10 +58,25 @@ class _StockHistoryScreenState extends State<StockHistoryScreen> {
     _listen();
   }
 
-  void _listen() => _events = _store!.watchStockHistory(
-    productId: widget.product?.id,
-    limit: _limit,
-  );
+  void _listen() {
+    final store = _store!;
+    final product = widget.product;
+    _events = switch (_show) {
+      _ when product != null => store.watchStockHistory(
+        productId: product.id,
+        limit: _limit,
+      ),
+      _Show.all => store.watchHistory(limit: _limit),
+      _Show.stock => store.watchStockHistory(limit: _limit),
+      _Show.money => store.watchMoneyHistory(limit: _limit),
+    };
+  }
+
+  void _pick(_Show show) => setState(() {
+    _show = show;
+    _limit = StockHistoryScreen.pageSize;
+    _listen();
+  });
 
   void _showOlder() => setState(() {
     _limit += StockHistoryScreen.pageSize;
@@ -72,8 +92,26 @@ class _StockHistoryScreenState extends State<StockHistoryScreen> {
         child: Column(
           children: [
             _Header(product: product),
+            if (product == null)
+              Container(
+                alignment: Alignment.centerLeft,
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final show in _Show.values)
+                      ChoicePill(
+                        label: show.label,
+                        selected: _show == show,
+                        onTap: () => _pick(show),
+                      ),
+                  ],
+                ),
+              ),
             Expanded(
-              child: StreamBuilder<List<StockEvent>>(
+              child: StreamBuilder<List<HistoryEvent>>(
+                key: ValueKey(_show),
                 stream: _events,
                 builder: (context, snapshot) {
                   if (snapshot.hasError) {
@@ -84,15 +122,23 @@ class _StockHistoryScreenState extends State<StockHistoryScreen> {
                   final events = snapshot.data;
                   if (events == null) return const SizedBox.shrink();
                   if (events.isEmpty) {
-                    return const RefreshableViewport(
+                    return RefreshableViewport(
                       child: EmptyUnlessRestoring(
-                        empty: EmptyState(
-                          icon: Icons.history_rounded,
-                          title: 'No stock changes yet',
-                          message:
-                              'Sales, stock you add and stock you take out '
-                              'will show here.',
-                        ),
+                        empty: _show == _Show.money
+                            ? const EmptyState(
+                                icon: Icons.history_rounded,
+                                title: 'No money entries yet',
+                                message:
+                                    'Credit payments and expenses recorded '
+                                    'from now on will show here.',
+                              )
+                            : const EmptyState(
+                                icon: Icons.history_rounded,
+                                title: 'Nothing here yet',
+                                message:
+                                    'Sales, stock you add and stock you take '
+                                    'out will show here.',
+                              ),
                       ),
                     );
                   }
@@ -112,6 +158,16 @@ class _StockHistoryScreenState extends State<StockHistoryScreen> {
   }
 }
 
+enum _Show {
+  all('All'),
+  stock('Stock'),
+  money('Money');
+
+  const _Show(this.label);
+
+  final String label;
+}
+
 class _EventList extends StatelessWidget {
   const _EventList({
     required this.events,
@@ -119,7 +175,7 @@ class _EventList extends StatelessWidget {
     required this.onShowOlder,
   });
 
-  final List<StockEvent> events;
+  final List<HistoryEvent> events;
   final bool showProduct;
   final VoidCallback? onShowOlder;
 
@@ -164,7 +220,13 @@ class _EventList extends StatelessWidget {
               )
             else
               const SizedBox(height: AppShape.gapSm),
-            _EventCard(event: event, showProduct: showProduct),
+            switch (event) {
+              StockEvent() => _EventCard(
+                event: event,
+                showProduct: showProduct,
+              ),
+              MoneyEvent() => _MoneyCard(event: event),
+            },
           ],
         );
       },
@@ -276,6 +338,80 @@ class _EventCard extends StatelessWidget {
   }
 }
 
+class _MoneyCard extends StatelessWidget {
+  const _MoneyCard({required this.event});
+
+  final MoneyEvent event;
+
+  @override
+  Widget build(BuildContext context) {
+    final (icon, color, tint, kind, sign) = switch (event.kind) {
+      MoneyEventKind.creditPaid => (
+        Icons.payments_rounded,
+        AppColors.positive,
+        AppColors.positiveTint,
+        'Credit paid',
+        '+',
+      ),
+      MoneyEventKind.expenseAdded => (
+        Icons.receipt_rounded,
+        AppColors.negative,
+        AppColors.negativeTint,
+        'Expense',
+        '−',
+      ),
+      MoneyEventKind.expenseDeleted => (
+        Icons.undo_rounded,
+        AppColors.credit,
+        AppColors.creditTint,
+        'Expense deleted',
+        '+',
+      ),
+    };
+    return AppCard(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: Row(
+        children: [
+          Container(
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(shape: BoxShape.circle, color: tint),
+            child: Icon(icon, size: 16, color: color),
+          ),
+          const SizedBox(width: AppShape.gapMd),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  event.title.isEmpty ? 'No name' : event.title,
+                  style: AppText.listTitle,
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '$kind · ${formatTime(event.at)} · ${event.phone}',
+                  style: AppText.caption,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: AppShape.gapSm),
+          Text(
+            '$sign${formatNaira(event.amount)}',
+            style: AppText.style(
+              FontWeight.w800,
+              15,
+              event.kind == MoneyEventKind.expenseAdded
+                  ? AppColors.textPrimary
+                  : AppColors.positive,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _Header extends StatelessWidget {
   const _Header({required this.product});
 
@@ -297,8 +433,8 @@ class _Header extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const ScreenTitle(
-                  'Stock history',
+                ScreenTitle(
+                  product == null ? 'History' : 'Stock history',
                   overflow: TextOverflow.ellipsis,
                 ),
                 if (product != null)

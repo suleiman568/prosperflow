@@ -27,8 +27,9 @@ void main() {
     await pumpWithStore(tester, const ReportsScreen());
     await tester.pump();
 
-    IconButton exportButton() =>
-        tester.widget<IconButton>(find.byType(IconButton));
+    // After the History button.
+    final exportFinder = find.byType(IconButton).last;
+    IconButton exportButton() => tester.widget<IconButton>(exportFinder);
     expect(exportButton().onPressed, isNotNull); // enabled at rest
 
     // Kick off a CSV export; it hangs at the share step.
@@ -46,7 +47,7 @@ void main() {
     expect(shares, 1);
 
     // A tap while busy can't open the export sheet again.
-    await tester.tap(find.byType(IconButton), warnIfMissed: false);
+    await tester.tap(exportFinder, warnIfMissed: false);
     await tester.pump();
     expect(find.text('CSV spreadsheet'), findsNothing);
     expect(shares, 1);

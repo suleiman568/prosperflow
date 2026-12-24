@@ -304,6 +304,58 @@ void main() {
         expect(await store.watchStockHistory(limit: 2).first, hasLength(2));
       });
 
+      test('credit payments and expenses are logged once, with date, amount '
+          'and phone, and stay logged', () async {
+        final sale = await _sell(
+          store,
+          product,
+          method: PaymentMethod.credit,
+          customer: 'Chioma',
+        );
+        await store.markCreditPaid(sale);
+        await store.markCreditPaid(sale); // a double tap is one payment
+        await store.savePhoneName('Front counter');
+        final now = DateTime.now();
+        for (final (what, day) in [
+          ('Fuel', now),
+          ('Rent', DateTime(2026, 1, 5)),
+        ]) {
+          await store.addExpense(
+            description: what,
+            amount: 5000,
+            category: ExpenseCategory.other,
+            spentOn: day,
+          );
+        }
+        final fuel = (await store.watchExpenses().first).first.id;
+        await store.deleteExpense(fuel);
+        await store.deleteExpense(fuel);
+        await store.deleteSale(sale);
+
+        final log = await store.watchMoneyHistory(limit: 50).first;
+        MoneyEvent only(MoneyEventKind kind, String title) =>
+            log.singleWhere((e) => e.kind == kind && e.title == title);
+        expect(log, hasLength(4));
+        final paid = only(MoneyEventKind.creditPaid, 'Chioma');
+        expect(paid.amount, 3200);
+        expect(paid.phone, startsWith('Phone '));
+        expect(paid.at.difference(now).inMinutes.abs(), 0);
+        expect(
+          only(MoneyEventKind.expenseAdded, 'Fuel').phone,
+          'Front counter',
+        );
+        only(MoneyEventKind.expenseAdded, 'Rent (for 5 January 2026)');
+        only(MoneyEventKind.expenseDeleted, 'Fuel');
+
+        final all = await store.watchHistory(limit: 50).first;
+        expect(all.whereType<MoneyEvent>(), hasLength(4));
+        expect(all.whereType<StockEvent>(), hasLength(3));
+        expect(await store.watchHistory(limit: 2).first, hasLength(2));
+
+        await store.bindToTrader('trader-b');
+        expect(await store.watchMoneyHistory(limit: 50).first, isEmpty);
+      });
+
       test('the PIN and wrong tries go when another trader signs in', () async {
         await store.saveManagerPinHash('hash');
         await store.savePinAttempts(
@@ -425,8 +477,33 @@ void main() {
       await ingest.apply('manager_settings', [
         {'id': 'trader-a', 'pin_hash': hash, 'updated_at': at},
       ], trader: 'trader-a');
+      await ingest.apply('activity', [
+        {
+          'id': 'log-1',
+          'kind': 'creditPaid',
+          'amount': 3200,
+          'title': 'Chioma',
+          'phone': 'Back store',
+          'ref_id': sale,
+          'created_at': at,
+        },
+        // From a newer version: kept, but not shown by this one.
+        {
+          'id': 'log-2',
+          'kind': 'somethingNew',
+          'amount': 1,
+          'title': '',
+          'phone': 'Back store',
+          'ref_id': sale,
+          'created_at': at,
+        },
+      ], trader: 'trader-a');
       await ingest.settleStock();
 
+      expect(
+        (await store.watchMoneyHistory(limit: 9).first).single.phone,
+        'Back store',
+      );
       expect(await _stock(store), 9.5);
       expect(await store.sale(sale), isNull);
       expect(
@@ -508,6 +585,7 @@ void main() {
     final raw = sqlite.sqlite3.open(file.path);
     raw.execute('''
       DROP TABLE manager_settings;
+      DROP TABLE activity_log;
       ALTER TABLE sales DROP COLUMN deleted;
       ALTER TABLE sales DROP COLUMN updated_at;
       CREATE TABLE old_adjustments ("id" TEXT NOT NULL, "product_id" TEXT NOT NULL, "delta" INTEGER NOT NULL, "reason" TEXT NOT NULL, "created_at" INTEGER NOT NULL, "synced" INTEGER NOT NULL DEFAULT 0 CHECK ("synced" IN (0, 1)), PRIMARY KEY ("id"));
@@ -533,6 +611,40 @@ void main() {
     expect(await _stock(store), 14.5);
     await store.saveManagerPinHash('hash');
     expect(await store.watchManagerPinHash().first, 'hash');
+  });
+
+  test('v11 → v12 adds the log to a phone already on manager mode', () async {
+    final dir = await Directory.systemTemp.createTemp('prosperflow_v12');
+    final file = File('${dir.path}/app.db');
+    addTearDown(() => dir.delete(recursive: true));
+
+    final setup = AppDatabase(NativeDatabase(file));
+    final old = DriftStore(setup);
+    await old.bindToTrader('trader-a');
+    final product = await _addProduct(old);
+    final sale = await _sell(
+      old,
+      product,
+      method: PaymentMethod.credit,
+      customer: 'Chioma',
+    );
+    await old.saveManagerPinHash('hash');
+    await setup.close();
+    final raw = sqlite.sqlite3.open(file.path);
+    raw.execute('DROP TABLE activity_log; PRAGMA user_version = 11;');
+    raw.dispose();
+
+    final db = AppDatabase(NativeDatabase(file));
+    addTearDown(db.close);
+    final store = DriftStore(db);
+    expect(await store.watchManagerPinHash().first, 'hash');
+    await store.markCreditPaid(sale);
+    final log = await store.watchMoneyHistory(limit: 9).first;
+    expect(log.single.title, 'Chioma');
+    final sent = await (db.select(
+      db.outbox,
+    )..where((o) => o.entity.equals('activity'))).get();
+    expect(sent.single.op, 'create');
   });
 
   group('PIN', () {

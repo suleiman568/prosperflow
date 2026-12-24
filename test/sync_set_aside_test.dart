@@ -372,7 +372,8 @@ void main() {
       final result = await start(backend).syncNow();
 
       expect(result.failed, isTrue);
-      expect(backend.attempts, 3);
+      // Three expenses, and the history entries of the first two between them.
+      expect(backend.attempts, 5);
       expect(
         (await outbox()).map((r) => r.status),
         everyElement(OutboxStatus.pending),

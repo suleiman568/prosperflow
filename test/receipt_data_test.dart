@@ -453,6 +453,7 @@ void main() {
       DROP TABLE receipts;
       DROP TABLE business_profiles;
       DROP TABLE manager_settings;
+      DROP TABLE activity_log;
       ALTER TABLE sales DROP COLUMN receipt_id;
       ALTER TABLE sales DROP COLUMN deleted;
       ALTER TABLE sales DROP COLUMN updated_at;

@@ -163,7 +163,9 @@ void main() {
     final result = await engine.syncNow();
 
     expect(result.failed, isFalse);
-    final (entity, op, payload) = backend.applied.single;
+    // The payment, then its entry in the history.
+    expect(backend.applied.map((a) => a.$1), ['credit', 'activity']);
+    final (entity, op, payload) = backend.applied.first;
     expect(entity, 'credit');
     expect(op, 'update');
     expect(payload['sale_id'], credit.saleId);

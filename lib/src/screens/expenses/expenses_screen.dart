@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../data/app_scope.dart';
 import '../../data/models.dart';
+import '../../manager/manager_dialogs.dart';
 import '../../theme/tokens.dart';
 import '../../utils/dates.dart';
 import '../../utils/haptics.dart';
@@ -171,6 +172,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                                 'The -${formatNaira(expense.amount)} '
                                 'expense will leave your totals and reports.',
                             onDelete: () => _deleteExpense(expense),
+                            guard: requireManager,
                             child: _ExpenseCard(
                               expense: expense,
                               menu: CardOverflowMenu(
@@ -180,6 +182,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                                     'expense will leave your totals and '
                                     'reports.',
                                 onDelete: () => _deleteExpense(expense),
+                                guard: requireManager,
                               ),
                             ),
                           ),

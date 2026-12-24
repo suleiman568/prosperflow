@@ -100,9 +100,9 @@ void main() {
       expect(after.expensesCount, before.expensesCount - 1);
 
       final outbox = await db.select(db.outbox).get();
-      expect(outbox.single.entity, 'expense');
-      expect(outbox.single.op, 'update');
-      expect(outbox.single.payloadJson, contains('"deleted":true'));
+      expect(outbox.map((r) => r.entity), ['expense', 'activity']);
+      expect(outbox.first.op, 'update');
+      expect(outbox.first.payloadJson, contains('"deleted":true'));
     },
   );
 
