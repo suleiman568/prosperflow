@@ -229,6 +229,41 @@ void main() {
       expect(engine!.state.stuckTotal, 2);
     });
 
+    test('holds back the history entry of a payment or expense', () async {
+      final sale = await sell(credit: true);
+      await store.markCreditPaid(sale);
+      await spend();
+      var refuse = true;
+      final backend = _ScriptedBackend(
+        (e, p) => refuse && (e == 'expense' || p['status'] == 'paid')
+            ? pg('23514')
+            : null,
+      );
+      final engine = start(backend);
+      await engine.syncNow();
+
+      expect(backend.applied.map((a) => a.$1), isNot(contains('activity')));
+      final rows = await outbox();
+      expect(rows.map((r) => (r.entity, r.status)), [
+        ('credit', OutboxStatus.stuck),
+        ('activity', OutboxStatus.blocked),
+        ('expense', OutboxStatus.stuck),
+        ('activity', OutboxStatus.blocked),
+      ]);
+
+      // Retried together, change first.
+      refuse = false;
+      backend.applied.clear();
+      await engine.retryStuck();
+      await engine.syncNow();
+      expect(backend.applied.map((a) => a.$1), [
+        'credit',
+        'activity',
+        'expense',
+        'activity',
+      ]);
+    });
+
     test('is not retried by later syncs, and is reported only once', () async {
       final refused = await sell();
       final backend = _ScriptedBackend(
@@ -372,8 +407,7 @@ void main() {
       final result = await start(backend).syncNow();
 
       expect(result.failed, isTrue);
-      // Three expenses, and the history entries of the first two between them.
-      expect(backend.attempts, 5);
+      expect(backend.attempts, 3);
       expect(
         (await outbox()).map((r) => r.status),
         everyElement(OutboxStatus.pending),

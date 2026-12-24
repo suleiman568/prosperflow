@@ -7,6 +7,7 @@ import '../data/db/app_database.dart';
 import '../utils/qty.dart';
 import '../utils/streams.dart';
 import '../data/drift_store.dart';
+import '../data/models.dart' show MoneyEventKind;
 import '../telemetry/error_reporter.dart';
 import 'sync_backend.dart';
 import 'sync_errors.dart';
@@ -746,6 +747,14 @@ class DriftSyncEngine implements SyncEngine {
       case 'credit':
         // A credit is keyed by its sale's id.
         keys.add('sale:${row.entityId}');
+      case 'activity':
+        // A history entry waits for the payment or expense it describes, so
+        // no other phone reads "Credit paid" beside a credit still owed.
+        final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+        final about = payload['kind'] == MoneyEventKind.creditPaid.name
+            ? 'credit'
+            : 'expense';
+        keys.add('$about:${payload['ref_id']}');
     }
     return keys;
   }
