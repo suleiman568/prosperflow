@@ -1,0 +1,336 @@
+import 'package:flutter/material.dart';
+
+import '../data/app_scope.dart';
+import '../data/models.dart';
+import '../manager/manager_dialogs.dart';
+import '../theme/tokens.dart';
+import '../utils/dates.dart';
+import '../utils/haptics.dart';
+import '../utils/naira.dart';
+import '../utils/qty.dart';
+import 'app_toast.dart';
+import 'choice_pill.dart';
+import 'deletable_card.dart';
+import 'discard_dialog.dart';
+import 'filled_input.dart';
+import 'primary_button.dart';
+
+/// Edit and Delete for one recorded sale. Both need the manager PIN.
+class SaleMenu extends StatelessWidget {
+  const SaleMenu({super.key, required this.saleId});
+
+  final String saleId;
+
+  Future<void> _edit(BuildContext context) async {
+    if (!await requireManager(context) || !context.mounted) return;
+    final sale = await AppScope.of(context).sale(saleId);
+    if (sale == null || !context.mounted) return;
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      // enableDrag off so a drag-dismiss can't bypass the DiscardGuard.
+      enableDrag: false,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (_) => _EditSaleSheet(sale: sale),
+    );
+    if (saved != true || !context.mounted) return;
+    AppHaptics.success();
+    showAppToast(context, '✅ Sale updated');
+  }
+
+  Future<void> _delete(BuildContext context) async {
+    if (!await requireManager(context) || !context.mounted) return;
+    final store = AppScope.of(context);
+    // Held now: once the sale is gone, so is the row this menu sits on.
+    final host = Navigator.of(context).context;
+    final sale = await store.sale(saleId);
+    if (sale == null || !context.mounted) return;
+    final confirmed = await showDeleteConfirmDialog(
+      context,
+      title: 'Delete this sale?',
+      message:
+          '${sale.productName} × ${formatQty(sale.qty)}, '
+          '${formatNaira(sale.total)}. The stock goes back, and the sale '
+          'leaves your reports'
+          '${sale.method == PaymentMethod.credit ? ' and credits' : ''}. '
+          'Stock history will show it was deleted.',
+    );
+    if (confirmed != true || !context.mounted) return;
+    if (!await requireManager(context)) return;
+    try {
+      await store.deleteSale(saleId);
+      AppHaptics.warning();
+      if (host.mounted) {
+        showAppToast(host, '✅ Sale deleted');
+      }
+    } catch (_) {
+      if (host.mounted) {
+        showAppToast(host, "⚠ Couldn't delete the sale. Please try again.");
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<String>(
+      tooltip: 'Edit or delete sale',
+      color: AppColors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppShape.controlRadius),
+      ),
+      onSelected: (value) =>
+          value == 'edit' ? _edit(context) : _delete(context),
+      itemBuilder: (_) => [
+        PopupMenuItem(
+          value: 'edit',
+          child: Text('Edit sale', style: AppText.listTitle),
+        ),
+        PopupMenuItem(
+          value: 'delete',
+          child: Text(
+            'Delete sale',
+            style: AppText.style(FontWeight.w700, 13, AppColors.negative),
+          ),
+        ),
+      ],
+      child: const SizedBox(
+        width: 44,
+        height: 44,
+        child: Icon(Icons.more_vert, size: 18, color: AppColors.placeholder),
+      ),
+    );
+  }
+}
+
+class _EditSaleSheet extends StatefulWidget {
+  const _EditSaleSheet({required this.sale});
+
+  final Sale sale;
+
+  @override
+  State<_EditSaleSheet> createState() => _EditSaleSheetState();
+}
+
+class _EditSaleSheetState extends State<_EditSaleSheet> {
+  late final _qty = TextEditingController(text: formatQty(widget.sale.qty));
+  late final _price = TextEditingController(
+    text: groupDigits('${widget.sale.unitPrice}'),
+  );
+  late final _customer = TextEditingController(
+    text: widget.sale.customerName ?? '',
+  );
+  late PaymentMethod _method = widget.sale.method;
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _qty.dispose();
+    _price.dispose();
+    _customer.dispose();
+    super.dispose();
+  }
+
+  bool get _isDirty =>
+      parseQty(_qty.text) != widget.sale.qty ||
+      parseAmount(_price.text) != widget.sale.unitPrice ||
+      _method != widget.sale.method ||
+      _customer.text.trim() != (widget.sale.customerName ?? '');
+
+  Future<void> _submit() async {
+    if (_saving) return;
+    final qty = parseQty(_qty.text);
+    final price = parseAmount(_price.text);
+    final customer = _customer.text.trim();
+    if (qty == null) {
+      setState(() => _error = 'Type the quantity, like 2 or 0.5');
+      return;
+    }
+    if (price == null || price < 1) {
+      setState(() => _error = 'Type the price');
+      return;
+    }
+    if (_method == PaymentMethod.credit && customer.isEmpty) {
+      setState(() => _error = "Type the customer's name for a credit sale");
+      return;
+    }
+    final store = AppScope.of(context);
+    final navigator = Navigator.of(context);
+    if (!_isDirty) {
+      navigator.pop(false);
+      return;
+    }
+    // Asks again only if the sheet was left open past the auto-lock.
+    if (!await requireManager(context) || !mounted || _saving) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await store.updateSale(
+        saleId: widget.sale.id,
+        qty: qty,
+        unitPrice: price,
+        method: _method,
+        customerName: _method == PaymentMethod.credit ? customer : null,
+      );
+      navigator.pop(true);
+    } on NotEnoughStock catch (e) {
+      _fail('Only ${formatQty(e.available)} available for this sale');
+    } catch (_) {
+      _fail("Couldn't save the sale. Please try again.");
+    }
+  }
+
+  void _fail(String message) {
+    if (!mounted) return;
+    setState(() {
+      _saving = false;
+      _error = message;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sale = widget.sale;
+    final qty = parseQty(_qty.text);
+    final price = parseAmount(_price.text);
+    final error = _error;
+    return DiscardGuard(
+      isDirty: () => _isDirty,
+      busy: () => _saving,
+      child: Padding(
+        padding: EdgeInsets.only(
+          left: 20,
+          right: 20,
+          top: 18,
+          bottom: MediaQuery.of(context).viewInsets.bottom + 20,
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Edit sale', style: AppText.screenTitle),
+              const SizedBox(height: AppShape.gapXs),
+              Text(
+                '${sale.productName} · ${formatDayMonthYear(sale.soldAt)}, '
+                '${formatTime(sale.soldAt)}',
+                style: AppText.cardMeta,
+              ),
+              const SizedBox(height: AppShape.gapLg),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: _Field(
+                      label: 'QTY',
+                      child: FilledInput(
+                        key: const Key('edit-sale-qty'),
+                        hint: '1',
+                        controller: _qty,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        textInputAction: TextInputAction.next,
+                        onChanged: (_) => setState(() {}),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: AppShape.gridGap),
+                  Expanded(
+                    child: _Field(
+                      label: 'PRICE EACH (₦)',
+                      child: FilledInput(
+                        key: const Key('edit-sale-price'),
+                        hint: '1,600',
+                        controller: _price,
+                        groupThousands: true,
+                        textInputAction: TextInputAction.done,
+                        onChanged: (_) => setState(() {}),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppShape.cardGap),
+              _Field(
+                label: 'PAYMENT',
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final (method, label) in const [
+                      (PaymentMethod.cash, 'Cash'),
+                      (PaymentMethod.transfer, 'Transfer'),
+                      (PaymentMethod.pos, 'POS'),
+                      (PaymentMethod.credit, 'Credit'),
+                    ])
+                      ChoicePill(
+                        label: label,
+                        selected: _method == method,
+                        onTap: () => setState(() => _method = method),
+                      ),
+                  ],
+                ),
+              ),
+              if (_method == PaymentMethod.credit) ...[
+                const SizedBox(height: AppShape.cardGap),
+                _Field(
+                  label: 'CUSTOMER NAME',
+                  child: FilledInput(
+                    key: const Key('edit-sale-customer'),
+                    hint: 'Chioma Ojo',
+                    controller: _customer,
+                    textInputAction: TextInputAction.done,
+                  ),
+                ),
+              ],
+              const SizedBox(height: AppShape.cardGap),
+              Text(
+                'Total: ${qty == null || price == null ? '—' : formatNaira((qty * price).round())}',
+                style: AppText.cardTitle,
+              ),
+              const SizedBox(height: 2),
+              Text(
+                'Stock, reports and the receipt change too. If you already '
+                'sent the receipt, send it again.',
+                style: AppText.caption,
+              ),
+              if (error != null) ...[
+                const SizedBox(height: AppShape.gapMd),
+                SheetError(error),
+              ],
+              const SizedBox(height: 22),
+              PrimaryButton(
+                label: 'Save Changes',
+                busy: _saving,
+                onPressed: _submit,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Field extends StatelessWidget {
+  const _Field({required this.label, required this.child});
+
+  final String label;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(label, style: AppText.fieldLabel),
+      const SizedBox(height: 6),
+      child,
+    ],
+  );
+}

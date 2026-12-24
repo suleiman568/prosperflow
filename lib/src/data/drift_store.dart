@@ -43,6 +43,9 @@ class DriftStore implements DataStore {
   /// Meta key holding the last receipt sequence number this phone issued.
   static const receiptSeqKey = 'receipt_seq';
 
+  /// Meta key holding wrong manager PIN entries, as "count|time".
+  static const pinAttemptsKey = 'pin_attempts';
+
   /// The trader this database currently belongs to, or null while it is
   /// unclaimed.
   ///
@@ -77,7 +80,8 @@ class DriftStore implements DataStore {
           'SELECT MAX(0, '
           '(SELECT COALESCE(SUM(delta), 0) FROM stock_adjustments '
           ' WHERE product_id = ?1) - '
-          '(SELECT COALESCE(SUM(qty), 0) FROM sales WHERE product_id = ?1)'
+          '(SELECT COALESCE(SUM(qty), 0) FROM sales '
+          ' WHERE product_id = ?1 AND deleted = 0)'
           ') AS n',
           variables: [Variable<String>(productId)],
           readsFrom: {db.stockAdjustments, db.sales},
@@ -102,7 +106,8 @@ class DriftStore implements DataStore {
       'UPDATE products SET stock = MAX(0, '
       '(SELECT COALESCE(SUM(delta), 0) FROM stock_adjustments '
       ' WHERE product_id = products.id) - '
-      '(SELECT COALESCE(SUM(qty), 0) FROM sales WHERE product_id = products.id)'
+      '(SELECT COALESCE(SUM(qty), 0) FROM sales '
+      ' WHERE product_id = products.id AND deleted = 0)'
       ')',
       updates: {db.products},
       updateKind: UpdateKind.update,
@@ -128,6 +133,10 @@ class DriftStore implements DataStore {
         await db.delete(db.products).go();
         await db.delete(db.receipts).go();
         await db.delete(db.businessProfiles).go();
+        await db.delete(db.managerSettings).go();
+        await (db.delete(
+          db.meta,
+        )..where((m) => m.key.equals(pinAttemptsKey))).go();
         // The pull cursors have to go with the data they describe. They say
         // "this device has everything up to here", which was true of the
         // previous trader's ledger and says nothing about this one's. Left in
@@ -262,7 +271,7 @@ class DriftStore implements DataStore {
             StockAdjustmentsCompanion.insert(
               id: openingId,
               productId: id,
-              delta: stock,
+              delta: stock.toDouble(),
               reason: 'opening',
               createdAt: now,
             ),
@@ -296,18 +305,21 @@ class DriftStore implements DataStore {
     required String id,
     required String name,
     required String unit,
-    required int buyPrice,
-    required int sellPrice,
+    required int? buyPrice,
+    required int? sellPrice,
     required int lowStockThreshold,
   }) async {
     final now = DateTime.now();
     await db.transaction(() async {
+      final before = await (db.select(
+        db.products,
+      )..where((p) => p.id.equals(id))).getSingleOrNull();
       await (db.update(db.products)..where((p) => p.id.equals(id))).write(
         ProductsCompanion(
           name: Value(name),
           unit: Value(unit),
-          buyPrice: Value(buyPrice),
-          sellPrice: Value(sellPrice),
+          buyPrice: Value.absentIfNull(buyPrice),
+          sellPrice: Value.absentIfNull(sellPrice),
           lowStockThreshold: Value(lowStockThreshold),
           updatedAt: Value(now),
           synced: const Value(false),
@@ -317,8 +329,13 @@ class DriftStore implements DataStore {
         'id': id,
         'name': name,
         'unit': unit,
-        'buy_price': buyPrice,
-        'sell_price': sellPrice,
+        // Prices only when they changed. A staff phone renaming a product
+        // must not push the old price it still holds over the new one the
+        // manager set on another phone.
+        if (buyPrice != null && buyPrice != before?.buyPrice)
+          'buy_price': buyPrice,
+        if (sellPrice != null && sellPrice != before?.sellPrice)
+          'sell_price': sellPrice,
         'low_stock_threshold': lowStockThreshold,
         'updated_at': now.toIso8601String(),
       });
@@ -368,7 +385,7 @@ class DriftStore implements DataStore {
             StockAdjustmentsCompanion.insert(
               id: id,
               productId: productId,
-              delta: quantity,
+              delta: quantity.toDouble(),
               reason: 'restock',
               createdAt: now,
             ),
@@ -391,7 +408,7 @@ class DriftStore implements DataStore {
   // ----------------------------------------------------------------- sales
 
   Stream<SalesStats> _watchStatsSince(DateTime Function() start) {
-    final query = db.select(db.sales);
+    final query = db.select(db.sales)..where((s) => s.deleted.equals(false));
     return query.watch().map((rows) {
       final since = start();
       var total = 0;
@@ -549,11 +566,344 @@ class DriftStore implements DataStore {
     });
   }
 
+  /// The sale row for [saleId], unless it has been deleted.
+  Future<SaleRow?> _liveSale(String saleId) =>
+      (db.select(db.sales)
+            ..where((s) => s.id.equals(saleId) & s.deleted.equals(false)))
+          .getSingleOrNull();
+
+  @override
+  Future<Sale?> sale(String saleId) async {
+    final row = await _liveSale(saleId);
+    return row == null ? null : (await _named([row])).single;
+  }
+
+  @override
+  Future<void> updateSale({
+    required String saleId,
+    required double qty,
+    required int unitPrice,
+    required PaymentMethod method,
+    String? customerName,
+  }) async {
+    await db.transaction(() async {
+      final before = await sale(saleId);
+      if (before == null) throw StateError('No sale $saleId to edit');
+      final product = await (db.select(
+        db.products,
+      )..where((p) => p.id.equals(before.productId))).getSingleOrNull();
+      final available = roundQty((product?.stock ?? 0) + before.qty);
+      if (qty > before.qty && qty > available) throw NotEnoughStock(available);
+
+      final now = DateTime.now();
+      final total = (qty * unitPrice).round();
+      final customer = customerName ?? before.customerName;
+      final normal = before.normalPrice;
+      final listPrice = unitPrice == normal ? null : normal;
+      await (db.update(db.sales)..where((s) => s.id.equals(saleId))).write(
+        SalesCompanion(
+          qty: Value(qty),
+          unitPrice: Value(unitPrice),
+          listPrice: Value(listPrice),
+          total: Value(total),
+          method: Value(method),
+          customerName: Value(customer),
+          updatedAt: Value(now),
+          synced: const Value(false),
+        ),
+      );
+      await _appendOutbox('sale', saleId, 'update', {
+        'id': saleId,
+        // Unchanged, but what the review sheet names a refused change by.
+        'product_id': before.productId,
+        'sold_at': before.soldAt.toIso8601String(),
+        'qty': qtyJson(qty),
+        'unit_price': unitPrice,
+        'list_price': listPrice,
+        'total': total,
+        'method': method.name,
+        'customer_name': customer,
+        'updated_at': now.toIso8601String(),
+      });
+      await recomputeStock(before.productId);
+
+      if (method == PaymentMethod.credit) {
+        await _creditForEditedSale(
+          before,
+          customer: customer ?? '',
+          amount: total,
+          product: '${before.productName} × ${formatQty(qty)}',
+          now: now,
+        );
+      }
+    });
+  }
+
+  /// Opens or corrects the credit behind an edited sale. [before] is the sale
+  /// as it was: one that has only now become a credit starts out owed, even
+  /// over a leftover credit from an earlier edit.
+  Future<void> _creditForEditedSale(
+    Sale before, {
+    required String customer,
+    required int amount,
+    required String product,
+    required DateTime now,
+  }) async {
+    final existing = await (db.select(
+      db.credits,
+    )..where((c) => c.saleId.equals(before.id))).getSingleOrNull();
+    final reopened = before.method != PaymentMethod.credit;
+    final paid =
+        existing != null && existing.status == CreditStatus.paid && !reopened;
+    final paidAt = paid ? existing.paidAt : null;
+    final status = paid ? CreditStatus.paid : CreditStatus.owed;
+    await db
+        .into(db.credits)
+        .insertOnConflictUpdate(
+          CreditsCompanion.insert(
+            saleId: before.id,
+            customerName: customer,
+            amount: amount,
+            product: product,
+            status: status,
+            soldAt: before.soldAt,
+            paidAt: Value(paidAt),
+            updatedAt: now,
+            synced: const Value(false),
+          ),
+        );
+    await _appendOutbox(
+      'credit',
+      before.id,
+      existing == null ? 'create' : 'update',
+      {
+        'sale_id': before.id,
+        'customer_name': customer,
+        'amount': amount,
+        'product': product,
+        'status': status.name,
+        'sold_at': before.soldAt.toIso8601String(),
+        'paid_at': paidAt?.toIso8601String(),
+        'updated_at': now.toIso8601String(),
+      },
+    );
+  }
+
+  @override
+  Future<void> deleteSale(String saleId) async {
+    await db.transaction(() async {
+      final row = await _liveSale(saleId);
+      if (row == null) return;
+      final now = DateTime.now();
+      await (db.update(db.sales)..where((s) => s.id.equals(saleId))).write(
+        SalesCompanion(
+          deleted: const Value(true),
+          updatedAt: Value(now),
+          synced: const Value(false),
+        ),
+      );
+      await _appendOutbox('sale', saleId, 'update', {
+        'id': saleId,
+        'product_id': row.productId,
+        'sold_at': row.soldAt.toIso8601String(),
+        'qty': qtyJson(row.qty),
+        'total': row.total,
+        'deleted': true,
+        'updated_at': now.toIso8601String(),
+      });
+      await recomputeStock(row.productId);
+    });
+  }
+
+  // --------------------------------------------------------------- stock
+
+  @override
+  Future<void> reduceStock({
+    required String productId,
+    required double quantity,
+    required StockReduction reason,
+  }) async {
+    if (quantity <= 0) {
+      throw ArgumentError.value(quantity, 'quantity', 'must be above 0');
+    }
+    await db.transaction(() async {
+      final product = await (db.select(
+        db.products,
+      )..where((p) => p.id.equals(productId))).getSingle();
+      if (quantity > product.stock) throw NotEnoughStock(product.stock);
+      final id = _uuid.v4();
+      final now = DateTime.now();
+      await db
+          .into(db.stockAdjustments)
+          .insert(
+            StockAdjustmentsCompanion.insert(
+              id: id,
+              productId: productId,
+              delta: -quantity,
+              reason: reason.name,
+              createdAt: now,
+            ),
+          );
+      await _appendOutbox('stock_adjustment', id, 'create', {
+        'id': id,
+        'product_id': productId,
+        'delta': qtyJson(-quantity),
+        'reason': reason.name,
+        'created_at': now.toIso8601String(),
+      });
+      await recomputeStock(productId);
+    });
+  }
+
+  @override
+  Stream<List<StockEvent>> watchStockHistory({
+    String? productId,
+    required int limit,
+  }) => db
+      .customSelect(
+        'SELECT 1',
+        readsFrom: {db.stockAdjustments, db.sales, db.products},
+      )
+      .watch()
+      .asyncMap((_) => _stockHistory(productId, limit));
+
+  Future<List<StockEvent>> _stockHistory(String? productId, int limit) async {
+    // Each source gives its own newest [limit]; the newest [limit] overall
+    // can only come from those.
+    final adjustments = db.select(db.stockAdjustments)
+      ..orderBy([(a) => OrderingTerm.desc(a.createdAt)])
+      ..limit(limit);
+    final sold = db.select(db.sales)
+      ..orderBy([(s) => OrderingTerm.desc(s.soldAt)])
+      ..limit(limit);
+    final deleted = db.select(db.sales)
+      ..where((s) => s.deleted.equals(true))
+      ..orderBy([(s) => OrderingTerm.desc(s.updatedAt)])
+      ..limit(limit);
+    if (productId != null) {
+      adjustments.where((a) => a.productId.equals(productId));
+      sold.where((s) => s.productId.equals(productId));
+      deleted.where((s) => s.productId.equals(productId));
+    }
+    final products = {
+      for (final p in await db.select(db.products).get()) p.id: p,
+    };
+    final names = products.map((id, p) => MapEntry(id, p.name));
+    // By id: a recently deleted sale is in both lists.
+    final sales = {
+      for (final row in [...await sold.get(), ...await deleted.get()])
+        row.id: row,
+    };
+    return latestStockEvents([
+      for (final a in await adjustments.get())
+        stockEventOfAdjustment(
+          id: a.id,
+          productId: a.productId,
+          productName: names[a.productId] ?? 'Unknown product',
+          unit: products[a.productId]?.unit ?? '',
+          delta: a.delta,
+          reason: a.reason,
+          at: a.createdAt,
+        ),
+      for (final row in sales.values)
+        ...stockEventsOfSale(
+          _sale(row, names),
+          unit: products[row.productId]?.unit ?? '',
+          changedAt: row.updatedAt,
+          deleted: row.deleted,
+        ),
+    ], limit);
+  }
+
+  // ------------------------------------------------------------- manager
+
+  @override
+  Stream<String?> watchManagerPinHash() => db
+      .select(db.managerSettings)
+      .watch()
+      .map((rows) => rows.firstOrNull?.pinHash);
+
+  @override
+  Future<void> saveManagerPinHash(String? hash) async {
+    await db.transaction(() async {
+      final trader = await ownerOf(db);
+      if (trader == null) throw StateError('No trader bound to this device');
+      final existing = await (db.select(
+        db.managerSettings,
+      )..where((s) => s.id.equals(trader))).getSingleOrNull();
+      final now = DateTime.now();
+      await db
+          .into(db.managerSettings)
+          .insertOnConflictUpdate(
+            ManagerSettingsCompanion.insert(
+              id: trader,
+              pinHash: Value(hash),
+              updatedAt: now,
+              synced: const Value(false),
+            ),
+          );
+      final payload = {
+        'id': trader,
+        'pin_hash': hash,
+        'updated_at': now.toIso8601String(),
+      };
+      // Create then update, for the reason saveBusinessProfile gives: the
+      // server keeps the first create, and the update makes this save stick.
+      if (existing == null) {
+        await _appendOutbox('manager_settings', trader, 'create', payload);
+      }
+      await _appendOutbox('manager_settings', trader, 'update', payload);
+    });
+  }
+
+  /// Meta key saying this device has asked the server for [trader]'s manager
+  /// settings at least once. Under [restoreKeyPrefix], so it is cleared with
+  /// the restore markers when the phone changes hands.
+  static String managerCheckedKey(String trader) =>
+      '${restoreKeyPrefix}manager:$trader';
+
+  @override
+  Future<bool> managerPinKnown() async {
+    final trader = await ownerOf(db);
+    if (trader == null) return false;
+    final row = await (db.select(
+      db.meta,
+    )..where((m) => m.key.equals(managerCheckedKey(trader)))).getSingleOrNull();
+    return row != null;
+  }
+
+  @override
+  Future<PinAttempts> pinAttempts() async {
+    final row = await (db.select(
+      db.meta,
+    )..where((m) => m.key.equals(pinAttemptsKey))).getSingleOrNull();
+    final parts = row?.value.split('|');
+    if (parts == null || parts.length != 2) return PinAttempts.none;
+    return PinAttempts(
+      wrong: int.tryParse(parts[0]) ?? 0,
+      lastWrongAt: DateTime.tryParse(parts[1]),
+    );
+  }
+
+  @override
+  Future<void> savePinAttempts(PinAttempts attempts) => db
+      .into(db.meta)
+      .insertOnConflictUpdate(
+        MetaCompanion.insert(
+          key: pinAttemptsKey,
+          value:
+              '${attempts.wrong}|'
+              '${attempts.lastWrongAt?.toIso8601String() ?? ''}',
+        ),
+      );
+
   /// Sales on [receiptId], named with their products' current names.
   Future<List<Sale>> _salesOn(String receiptId) async {
-    final rows = await (db.select(
-      db.sales,
-    )..where((s) => s.receiptId.equals(receiptId))).get();
+    final rows =
+        await (db.select(db.sales)..where(
+              (s) => s.receiptId.equals(receiptId) & s.deleted.equals(false),
+            ))
+            .get();
     return _named(rows);
   }
 
@@ -576,19 +926,12 @@ class DriftStore implements DataStore {
     // A receipt pulled ahead of its sales has nothing to print yet.
     final sales = await _salesOn(receiptId);
     if (sales.isEmpty) return null;
-    return receiptFromSales(
-      id: row.id,
-      number: row.receiptNo,
-      amountPaid: row.amountPaid,
-      sales: sales,
-    );
+    return receiptFromSales(id: row.id, number: row.receiptNo, sales: sales);
   }
 
   @override
   Future<Receipt?> receiptForSale(String saleId) async {
-    final row = await (db.select(
-      db.sales,
-    )..where((s) => s.id.equals(saleId))).getSingleOrNull();
+    final row = await _liveSale(saleId);
     if (row == null) return null;
     final receiptId = row.receiptId;
     // A sale naming a receipt this phone hasn't pulled yet gets null, not a
@@ -727,7 +1070,22 @@ class DriftStore implements DataStore {
   @override
   Stream<List<Credit>> watchOwedCredits() {
     final query = db.select(db.credits)
-      ..where((c) => c.status.equalsValue(CreditStatus.owed))
+      ..where(
+        (c) =>
+            c.status.equalsValue(CreditStatus.owed) &
+            // A credit lives and dies with its sale: once the sale is deleted
+            // or edited to another payment method, nothing is owed. Read from
+            // the sale rather than written to the credit, so two phones can
+            // never disagree about it.
+            c.saleId.isNotInQuery(
+              db.selectOnly(db.sales)
+                ..addColumns([db.sales.id])
+                ..where(
+                  db.sales.deleted.equals(true) |
+                      db.sales.method.equalsValue(PaymentMethod.credit).not(),
+                ),
+            ),
+      )
       ..orderBy([(c) => OrderingTerm.desc(c.soldAt)]);
     return query.watch().map((rows) => rows.map(_credit).toList());
   }
@@ -787,9 +1145,13 @@ class DriftStore implements DataStore {
     final productRows = await db.select(db.products).get();
     final names = {for (final p in productRows) p.id: p.name};
 
-    final saleRows = await (db.select(
-      db.sales,
-    )..where((s) => s.soldAt.isBiggerOrEqualValue(startOfToday(now)))).get();
+    final saleRows =
+        await (db.select(db.sales)..where(
+              (s) =>
+                  s.soldAt.isBiggerOrEqualValue(startOfToday(now)) &
+                  s.deleted.equals(false),
+            ))
+            .get();
 
     final paidRows = await (db.select(
       db.credits,
@@ -815,7 +1177,7 @@ class DriftStore implements DataStore {
     // Filter in SQL (like _computeReport) so a long sales history isn't
     // loaded into memory just to be discarded; buildExportBundle applies
     // the same strict window again, harmlessly, for store parity.
-    var salesQuery = db.select(db.sales);
+    var salesQuery = db.select(db.sales)..where((s) => s.deleted.equals(false));
     if (since != null) {
       salesQuery = salesQuery..where((s) => s.soldAt.isBiggerThanValue(since));
     }
@@ -848,7 +1210,7 @@ class DriftStore implements DataStore {
     final productRows = await db.select(db.products).get();
     final names = {for (final p in productRows) p.id: p.name};
 
-    var salesQuery = db.select(db.sales);
+    var salesQuery = db.select(db.sales)..where((s) => s.deleted.equals(false));
     if (since != null) {
       salesQuery = salesQuery..where((s) => s.soldAt.isBiggerThanValue(since));
     }

@@ -5,15 +5,19 @@ library;
 import '../data/models.dart';
 import 'receipt_number.dart';
 
-/// A receipt from the stored [number] and [amountPaid] plus the [sales]
-/// printed on it. [sales] must not be empty.
+/// A receipt from the stored [number] plus the [sales] printed on it. [sales]
+/// must not be empty.
+///
+/// The amount paid is worked out from the sales, not read from the receipt
+/// row. Sales can be edited, on two phones at once, and a paid figure kept
+/// and synced separately could end up disagreeing with the total above it.
+/// Credit is all-or-nothing, so the sales say everything there is to know.
 ///
 /// Payment method, customer and time come from the first sale: every sale on
 /// one receipt is recorded together, so they share them.
 Receipt receiptFromSales({
   required String id,
   required String number,
-  required int amountPaid,
   required List<Sale> sales,
 }) {
   final ordered = List.of(sales)
@@ -28,7 +32,7 @@ Receipt receiptFromSales({
     soldAt: first.soldAt,
     method: first.method,
     customerName: first.customerName,
-    amountPaid: amountPaid,
+    amountPaid: ordered.fold(0, (sum, sale) => sum + _paidOn(sale)),
     lines: [for (final sale in ordered) lineOf(sale)],
   );
 }
@@ -44,9 +48,11 @@ Receipt legacyReceipt(Sale sale) => Receipt(
   soldAt: sale.soldAt,
   method: sale.method,
   customerName: sale.customerName,
-  amountPaid: sale.method == PaymentMethod.credit ? 0 : sale.total,
+  amountPaid: _paidOn(sale),
   lines: [lineOf(sale)],
 );
+
+int _paidOn(Sale sale) => sale.method == PaymentMethod.credit ? 0 : sale.total;
 
 ReceiptLine lineOf(Sale sale) => ReceiptLine(
   name: sale.productName,

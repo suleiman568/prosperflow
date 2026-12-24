@@ -48,6 +48,11 @@ class MemoryStore implements DataStore {
       _credits.clear();
       _deletedIds.clear();
       _profile = null;
+      _adjustments.clear();
+      _saleChanges.clear();
+      _deletedSales.clear();
+      _managerPinHash = null;
+      _pinAttempts = PinAttempts.none;
     }
     _traderId = traderId;
     _notify();
@@ -112,9 +117,17 @@ class MemoryStore implements DataStore {
     required int buyPrice,
     required int sellPrice,
   }) async {
+    final id = _uuid.v4();
+    _adjustments.add((
+      id: _uuid.v4(),
+      productId: id,
+      delta: stock.toDouble(),
+      reason: 'opening',
+      at: DateTime.now(),
+    ));
     _products.add(
       Product(
-        id: _uuid.v4(),
+        id: id,
         name: name,
         unit: unit,
         stock: stock.toDouble(),
@@ -131,8 +144,8 @@ class MemoryStore implements DataStore {
     required String id,
     required String name,
     required String unit,
-    required int buyPrice,
-    required int sellPrice,
+    required int? buyPrice,
+    required int? sellPrice,
     required int lowStockThreshold,
   }) async {
     final index = _products.indexWhere((p) => p.id == id);
@@ -143,8 +156,8 @@ class MemoryStore implements DataStore {
       name: name,
       unit: unit,
       stock: current.stock,
-      buyPrice: buyPrice,
-      sellPrice: sellPrice,
+      buyPrice: buyPrice ?? current.buyPrice,
+      sellPrice: sellPrice ?? current.sellPrice,
       lowStockThreshold: lowStockThreshold,
     );
     _notify();
@@ -166,6 +179,13 @@ class MemoryStore implements DataStore {
       throw StateError('No product $productId to add stock to');
     }
     final p = _products[index];
+    _adjustments.add((
+      id: _uuid.v4(),
+      productId: productId,
+      delta: quantity.toDouble(),
+      reason: 'restock',
+      at: DateTime.now(),
+    ));
     _products[index] = Product(
       id: p.id,
       name: p.name,
@@ -200,9 +220,9 @@ class MemoryStore implements DataStore {
     () => _statsSince(DateTime.now().subtract(const Duration(days: 7))),
   );
 
-  /// Receipt id → (number, amount paid). The memory store has one phone, so
+  /// Receipt id → number. The memory store has one phone, so
   /// its device code is fixed.
-  final _receipts = <String, ({String number, int amountPaid})>{};
+  final _receipts = <String, String>{};
   int _receiptSeq = 0;
 
   @override
@@ -223,10 +243,7 @@ class MemoryStore implements DataStore {
     final total = (qty * price).round();
     final saleId = _uuid.v4();
     final receiptId = _uuid.v4();
-    _receipts[receiptId] = (
-      number: formatReceiptNumber('MEM0', ++_receiptSeq),
-      amountPaid: method == PaymentMethod.credit ? 0 : total,
-    );
+    _receipts[receiptId] = formatReceiptNumber('MEM0', ++_receiptSeq);
 
     _sales.add(
       Sale(
@@ -246,15 +263,7 @@ class MemoryStore implements DataStore {
         receiptId: receiptId,
       ),
     );
-    _products[index] = Product(
-      id: product.id,
-      name: product.name,
-      unit: product.unit,
-      stock: roundQty(product.stock - qty).clamp(0, double.infinity),
-      buyPrice: product.buyPrice,
-      sellPrice: product.sellPrice,
-      lowStockThreshold: product.lowStockThreshold,
-    );
+    _moveStock(productId, -qty);
     if (method == PaymentMethod.credit) {
       _credits.add(
         Credit(
@@ -271,20 +280,198 @@ class MemoryStore implements DataStore {
     return receiptId;
   }
 
+  /// Stock changes made here that are not sales, like DriftStore's events.
+  final _adjustments =
+      <
+        ({
+          String id,
+          String productId,
+          double delta,
+          String reason,
+          DateTime at,
+        })
+      >[];
+
+  /// Sale id → when it was last edited or deleted.
+  final _saleChanges = <String, DateTime>{};
+
+  /// Deleted sales, out of [_sales] so no total counts them, kept for stock
+  /// history.
+  final _deletedSales = <Sale>[];
+
+  void _moveStock(String productId, double delta) {
+    final index = _products.indexWhere((p) => p.id == productId);
+    if (index == -1) return;
+    final product = _products[index];
+    _products[index] = Product(
+      id: product.id,
+      name: product.name,
+      unit: product.unit,
+      stock: roundQty(product.stock + delta).clamp(0, double.infinity),
+      buyPrice: product.buyPrice,
+      sellPrice: product.sellPrice,
+      lowStockThreshold: product.lowStockThreshold,
+    );
+  }
+
+  double _stockOf(String productId) =>
+      _products.where((p) => p.id == productId).firstOrNull?.stock ?? 0;
+
+  @override
+  Future<void> reduceStock({
+    required String productId,
+    required double quantity,
+    required StockReduction reason,
+  }) async {
+    if (quantity <= 0) {
+      throw ArgumentError.value(quantity, 'quantity', 'must be above 0');
+    }
+    final stock = _stockOf(productId);
+    if (quantity > stock) throw NotEnoughStock(stock);
+    _adjustments.add((
+      id: _uuid.v4(),
+      productId: productId,
+      delta: -quantity,
+      reason: reason.name,
+      at: DateTime.now(),
+    ));
+    _moveStock(productId, -quantity);
+    _notify();
+  }
+
+  @override
+  Future<Sale?> sale(String saleId) async =>
+      _salesWithCurrentNames.where((s) => s.id == saleId).firstOrNull;
+
+  @override
+  Future<void> updateSale({
+    required String saleId,
+    required double qty,
+    required int unitPrice,
+    required PaymentMethod method,
+    String? customerName,
+  }) async {
+    final before = await sale(saleId);
+    if (before == null) throw StateError('No sale $saleId to edit');
+    final available = roundQty(_stockOf(before.productId) + before.qty);
+    if (qty > before.qty && qty > available) throw NotEnoughStock(available);
+
+    final total = (qty * unitPrice).round();
+    final customer = customerName ?? before.customerName;
+    _sales[_sales.indexWhere((s) => s.id == saleId)] = Sale(
+      id: before.id,
+      productId: before.productId,
+      productName: before.productName,
+      qty: qty,
+      unitPrice: unitPrice,
+      unitCost: before.unitCost,
+      listPrice: unitPrice == before.normalPrice ? null : before.normalPrice,
+      total: total,
+      method: method,
+      fulfilment: before.fulfilment,
+      customerName: customer,
+      location: before.location,
+      soldAt: before.soldAt,
+      receiptId: before.receiptId,
+    );
+    _saleChanges[saleId] = DateTime.now();
+    _moveStock(before.productId, before.qty - qty);
+
+    final old = _credits.where((c) => c.saleId == saleId).firstOrNull;
+    _credits.removeWhere((c) => c.saleId == saleId);
+    if (method == PaymentMethod.credit) {
+      _credits.add(
+        Credit(
+          saleId: saleId,
+          customerName: customer ?? '',
+          amount: total,
+          product: '${before.productName} × ${formatQty(qty)}',
+          status: old?.status ?? CreditStatus.owed,
+          soldAt: before.soldAt,
+          paidAt: old?.paidAt,
+        ),
+      );
+    }
+    _notify();
+  }
+
+  @override
+  Future<void> deleteSale(String saleId) async {
+    final index = _sales.indexWhere((s) => s.id == saleId);
+    if (index == -1) return;
+    final sale = _sales.removeAt(index);
+    _deletedSales.add(sale);
+    _saleChanges[saleId] = DateTime.now();
+    _credits.removeWhere((c) => c.saleId == saleId);
+    _moveStock(sale.productId, sale.qty);
+    _notify();
+  }
+
+  @override
+  Stream<List<StockEvent>> watchStockHistory({
+    String? productId,
+    required int limit,
+  }) => _watch(() {
+    final products = {for (final p in _products) p.id: p};
+    bool wanted(String id) => productId == null || id == productId;
+    List<StockEvent> eventsOf(Sale sale, {required bool deleted}) =>
+        stockEventsOfSale(
+          _withCurrentName(sale),
+          unit: products[sale.productId]?.unit ?? '',
+          changedAt: _saleChanges[sale.id],
+          deleted: deleted,
+        );
+    return latestStockEvents([
+      for (final a in _adjustments)
+        if (wanted(a.productId))
+          stockEventOfAdjustment(
+            id: a.id,
+            productId: a.productId,
+            productName: products[a.productId]?.name ?? 'Unknown product',
+            unit: products[a.productId]?.unit ?? '',
+            delta: a.delta,
+            reason: a.reason,
+            at: a.at,
+          ),
+      for (final sale in _sales)
+        if (wanted(sale.productId)) ...eventsOf(sale, deleted: false),
+      for (final sale in _deletedSales)
+        if (wanted(sale.productId)) ...eventsOf(sale, deleted: true),
+    ], limit);
+  });
+
+  String? _managerPinHash;
+  PinAttempts _pinAttempts = PinAttempts.none;
+
+  @override
+  Stream<String?> watchManagerPinHash() => _watch(() => _managerPinHash);
+
+  @override
+  Future<void> saveManagerPinHash(String? hash) async {
+    _managerPinHash = hash;
+    _notify();
+  }
+
+  /// Nothing to ask: this store has no server behind it.
+  @override
+  Future<bool> managerPinKnown() async => true;
+
+  @override
+  Future<PinAttempts> pinAttempts() async => _pinAttempts;
+
+  @override
+  Future<void> savePinAttempts(PinAttempts attempts) async =>
+      _pinAttempts = attempts;
+
   @override
   Future<Receipt?> receipt(String receiptId) async {
-    final stored = _receipts[receiptId];
+    final number = _receipts[receiptId];
     final sales = [
       for (final sale in _salesWithCurrentNames)
         if (sale.receiptId == receiptId) sale,
     ];
-    if (stored == null || sales.isEmpty) return null;
-    return receiptFromSales(
-      id: receiptId,
-      number: stored.number,
-      amountPaid: stored.amountPaid,
-      sales: sales,
-    );
+    if (number == null || sales.isEmpty) return null;
+    return receiptFromSales(id: receiptId, number: number, sales: sales);
   }
 
   @override

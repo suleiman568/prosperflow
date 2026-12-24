@@ -451,7 +451,11 @@ void main() {
     final at = DateTime(2026, 12, 18).millisecondsSinceEpoch ~/ 1000;
     raw.execute('''
       DROP TABLE receipts;
+      DROP TABLE business_profiles;
+      DROP TABLE manager_settings;
       ALTER TABLE sales DROP COLUMN receipt_id;
+      ALTER TABLE sales DROP COLUMN deleted;
+      ALTER TABLE sales DROP COLUMN updated_at;
       INSERT INTO sales (id, product_id, qty, unit_price, unit_cost, total,
                          method, fulfilment, sold_at, synced)
       VALUES ('$oldSaleId', '$product', 0.5, 1600, 1200, 800, 'cash',

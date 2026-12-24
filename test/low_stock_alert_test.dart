@@ -165,7 +165,9 @@ void main() {
         'Current stock: 42 bottles',
       );
       expect(
-        find.text('Sales take it down. Use Add stock to put more in.'),
+        find.text(
+          'Sales take it down. Use Add stock or Reduce stock to change it.',
+        ),
         findsOneWidget,
       );
       // Name, unit, buy, sell, alert — nothing to type a stock into.

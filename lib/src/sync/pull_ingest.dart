@@ -61,6 +61,8 @@ class PullIngest {
             await _receipt(row);
           case 'business_profile':
             await _businessProfile(row);
+          case 'manager_settings':
+            await _managerSettings(row);
         }
       }
     });
@@ -137,6 +139,10 @@ class PullIngest {
             // Absent from servers that predate receipts, and null on sales
             // made by phones still on an older build.
             receiptId: Value(row['receipt_id'] as String?),
+            deleted: Value((row['deleted'] as bool?) ?? false),
+            updatedAt: Value(
+              DateTime.tryParse((row['updated_at'] as String?) ?? ''),
+            ),
             synced: const Value(true),
           ),
         );
@@ -171,6 +177,21 @@ class PullIngest {
             id: id,
             name: row['name'] as String,
             phone: Value(row['phone'] as String?),
+            updatedAt: DateTime.parse(row['updated_at'] as String),
+            synced: const Value(true),
+          ),
+        );
+  }
+
+  Future<void> _managerSettings(Map<String, dynamic> row) async {
+    final id = row['id'] as String;
+    if (await _hasUnpushed('manager_settings', 'id', id)) return;
+    await db
+        .into(db.managerSettings)
+        .insertOnConflictUpdate(
+          ManagerSettingsCompanion.insert(
+            id: id,
+            pinHash: Value(row['pin_hash'] as String?),
             updatedAt: DateTime.parse(row['updated_at'] as String),
             synced: const Value(true),
           ),
@@ -230,7 +251,8 @@ class PullIngest {
           StockAdjustmentsCompanion.insert(
             id: id,
             productId: row['product_id'] as String,
-            delta: row['delta'] as int,
+            // A decimal on the server since stock can be reduced by halves.
+            delta: roundQty(row['delta'] as num),
             reason: (row['reason'] as String?) ?? 'opening',
             createdAt: DateTime.parse(row['created_at'] as String),
             synced: const Value(true),

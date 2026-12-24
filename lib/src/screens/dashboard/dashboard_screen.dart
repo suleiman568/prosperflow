@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../brand/brand_lockup.dart';
 import '../../data/app_scope.dart';
 import '../../data/models.dart';
+import '../../manager/manager_lock.dart';
 import '../../theme/tokens.dart';
 import '../../utils/dates.dart';
 import '../../utils/plural.dart';
@@ -15,6 +16,7 @@ import '../../widgets/app_tab_bar.dart';
 import '../../widgets/sync_widgets.dart';
 import '../business_profile/business_profile_screen.dart';
 import '../login/login_screen.dart';
+import '../manager/manager_screen.dart';
 
 /// Screen 2 — Dashboard.
 ///
@@ -404,7 +406,12 @@ class _AppBar extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           const Flexible(
-            child: BrandLockup.horizontal(fontSize: 18, isHeader: true),
+            // Shrinks before it would push the buttons off a small phone.
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: BrandLockup.horizontal(fontSize: 18, isHeader: true),
+            ),
           ),
           Row(
             children: [
@@ -414,11 +421,19 @@ class _AppBar extends StatelessWidget {
               ),
               const SizedBox(width: 14),
               _CircleIconButton(
+                icon: Icons.lock_outline_rounded,
+                label: 'Manager PIN',
+                onTap: () =>
+                    Navigator.of(context).pushNamed(ManagerScreen.route),
+              ),
+              const SizedBox(width: 14),
+              _CircleIconButton(
                 icon: Icons.power_settings_new_rounded,
                 onTap: () async {
                   final navigator = Navigator.of(context);
                   final auth = AppScope.authOf(context);
                   final reporter = AppScope.reporterOf(context);
+                  final managerLock = ManagerLock.maybeOf(context);
                   final confirmed = await confirmDialog(
                     context,
                     title: 'Sign out?',
@@ -427,6 +442,7 @@ class _AppBar extends StatelessWidget {
                     destructive: true,
                   );
                   if (!confirmed) return;
+                  managerLock?.lock();
                   await auth.signOut();
                   // Cleared here rather than on the next sign-in: between the
                   // two, anything this phone reports would otherwise still
@@ -444,9 +460,14 @@ class _AppBar extends StatelessWidget {
 }
 
 class _CircleIconButton extends StatelessWidget {
-  const _CircleIconButton({required this.icon, required this.onTap});
+  const _CircleIconButton({
+    required this.icon,
+    required this.onTap,
+    this.label,
+  });
 
   final IconData icon;
+  final String? label;
   final VoidCallback onTap;
 
   @override
@@ -461,7 +482,12 @@ class _CircleIconButton extends StatelessWidget {
           shape: BoxShape.circle,
           color: AppColors.inputBg,
         ),
-        child: Icon(icon, size: 16, color: AppColors.textPrimary),
+        child: Icon(
+          icon,
+          size: 16,
+          color: AppColors.textPrimary,
+          semanticLabel: label,
+        ),
       ),
     );
   }

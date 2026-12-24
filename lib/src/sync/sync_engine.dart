@@ -83,8 +83,8 @@ class StuckItem {
   /// The stuck row's outbox seq; pass it to [SyncEngine.retryStuck].
   final int seq;
 
-  /// `sale`, `credit`, `expense`, `product`, `stock_adjustment`, `receipt`
-  /// or `business_profile`.
+  /// `sale`, `credit`, `expense`, `product`, `stock_adjustment`, `receipt`,
+  /// `business_profile` or `manager_settings`.
   final String entity;
 
   /// What the trader will recognise: the product sold, the expense, etc.
@@ -217,6 +217,7 @@ class DriftSyncEngine implements SyncEngine {
     'expense',
     'credit',
     'business_profile',
+    'manager_settings',
   ];
 
   /// How far each pull rewinds before resuming.
@@ -828,6 +829,7 @@ class DriftSyncEngine implements SyncEngine {
         p['sold_at'] as String?,
       ),
       'business_profile' => ('Business details', null, null),
+      'manager_settings' => ('Manager PIN', null, null),
       _ => (row.entity, null, null),
     };
     return StuckItem(
@@ -877,7 +879,10 @@ class DriftSyncEngine implements SyncEngine {
       _emit();
       return;
     }
-    if (nothingToRestore) await _markRestored(trader);
+    if (nothingToRestore) {
+      await _markRestored(trader);
+      await _markManagerChecked(trader);
+    }
     _restoreOwner = trader;
     _restoring = !await _hasRestored(trader);
     _restoredRows = 0;
@@ -901,6 +906,21 @@ class DriftSyncEngine implements SyncEngine {
           .into(_db.meta)
           .insertOnConflictUpdate(
             MetaCompanion.insert(key: _restoreKey(trader), value: 'yes'),
+          );
+    });
+  }
+
+  /// Lets [DriftStore.managerPinKnown] believe an absent PIN from here on.
+  Future<void> _markManagerChecked(String trader) async {
+    await _db.transaction(() async {
+      await _assertStillOwnedBy(trader);
+      await _db
+          .into(_db.meta)
+          .insertOnConflictUpdate(
+            MetaCompanion.insert(
+              key: DriftStore.managerCheckedKey(trader),
+              value: 'yes',
+            ),
           );
     });
   }
@@ -978,6 +998,8 @@ class DriftSyncEngine implements SyncEngine {
           if (page.cursor == null) break;
           cursor = page.cursor;
         }
+        // Asked and answered, even if the answer was that there is no PIN.
+        if (entity == 'manager_settings') await _markManagerChecked(trader);
       }
       // Only once every entity is through. A pull that dies half way has
       // brought down products but not the sales against them, and calling that
@@ -1089,6 +1111,10 @@ class DriftSyncEngine implements SyncEngine {
         await (_db.update(_db.businessProfiles)
               ..where((b) => b.id.equals(entityId)))
             .write(const BusinessProfilesCompanion(synced: Value(true)));
+      case 'manager_settings':
+        await (_db.update(_db.managerSettings)
+              ..where((s) => s.id.equals(entityId)))
+            .write(const ManagerSettingsCompanion(synced: Value(true)));
     }
   }
 

@@ -13,7 +13,7 @@ starting up.
 
 | | |
 |---|---|
-| Applies | `supabase/schema.sql` (322 lines) |
+| Applies | `supabase/schema.sql` (362 lines) |
 | Safe to re-run | Yes, as a whole — except the state step 1 checks for |
 | Needs | Project owner access |
 
@@ -90,7 +90,7 @@ psql "$DATABASE_URL" -f supabase/schema.sql
 - **Symptom** an error naming a table that does not exist means the file was run
   in pieces. Start over with the full file.
 
-## 3. Verify: the watermark column and trigger exist on all seven tables
+## 3. Verify: the watermark column and trigger exist on all eight tables
 
 This is what every pull cursor reads. The trigger count matters as much as the
 column: the reason this column exists at all is that `received_at` was a column
@@ -111,13 +111,13 @@ where c.table_schema = 'public'
 order by c.table_name;
 ```
 
-- **Expect** exactly seven rows — `business_profiles`, `credits`,
-  `expenses`, `products`, `receipts`, `sales`, `stock_adjustments` — each with `trigger_rows = 2`. Two because
+- **Expect** exactly eight rows — `business_profiles`, `credits`,
+  `expenses`, `manager_settings`, `products`, `receipts`, `sales`, `stock_adjustments` — each with `trigger_rows = 2`. Two because
   `information_schema` lists one row per event, and the trigger fires
   `before insert or update`.
 - **Symptom** `trigger_rows = 1` is the dangerous result: the watermark would
   move on insert and not on edit, which is exactly the bug this column
-  replaced. Fewer than seven rows means the `do $$` block did not complete.
+  replaced. Fewer than eight rows means the `do $$` block did not complete.
 
 ## 4. Verify: the trigger actually fires on an update
 
@@ -178,7 +178,7 @@ where schemaname = 'public'
 order by tablename;
 ```
 
-- **Expect** seven rows. Six read `(trader_id, server_updated_at, id)`;
+- **Expect** eight rows. Seven read `(trader_id, server_updated_at, id)`;
   `credits` reads `(trader_id, server_updated_at, sale_id)`, because credits are
   keyed on the sale they belong to.
 - **Symptom** a two-column index, or the columns in another order. Nothing looks
@@ -203,11 +203,11 @@ left join pg_policies p
 where t.schemaname = 'public'
   and t.tablename in
       ('products', 'sales', 'expenses', 'credits', 'stock_adjustments',
-       'receipts', 'business_profiles')
+       'receipts', 'business_profiles', 'manager_settings')
 order by t.tablename;
 ```
 
-- **Expect** seven rows, every `rowsecurity` true, each with one policy for
+- **Expect** eight rows, every `rowsecurity` true, each with one policy for
   `cmd = ALL` and `roles = {authenticated}`.
 - **Symptom** `rowsecurity = false` on any table means every trader's rows are
   readable by every other signed-in trader. A null `policyname` with security
@@ -242,6 +242,11 @@ separate comments, and they are not interchangeable warnings: `unit_cost` and
 `list_price` block pushes, while `server_updated_at` and the indexes block
 pulls. A client released ahead of the migration does not fail cleanly — it
 retries with backoff behind a restoring screen that never clears.
+
+Manager mode adds one more: `manager_settings`, and `deleted` and `updated_at`
+on `sales`, must exist before a phone runs that build, and every phone should
+then be updated. A phone on an older build still counts sales deleted
+elsewhere, and stops syncing once it is sent half a unit of a stock change.
 
 ## If you need to go back
 

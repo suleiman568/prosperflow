@@ -6,6 +6,7 @@ import 'package:prosperflow/src/data/app_scope.dart';
 import 'package:prosperflow/src/data/data_store.dart';
 import 'package:prosperflow/src/data/memory_store.dart';
 import 'package:prosperflow/src/data/models.dart';
+import 'package:prosperflow/src/manager/manager_lock.dart';
 import 'package:prosperflow/src/sync/sync_engine.dart';
 import 'package:prosperflow/src/telemetry/error_reporter.dart';
 
@@ -198,7 +199,10 @@ Future<DataStore> pumpWithStore(
       auth: auth ?? FakeAuthService(signedIn: true),
       sync: sync ?? NoopSyncEngine(),
       reporter: reporter ?? const NoopErrorReporter(),
-      child: MaterialApp(home: home),
+      child: MaterialApp(
+        builder: (_, child) => ManagerScope(child: child!),
+        home: home,
+      ),
     ),
   );
   return dataStore;

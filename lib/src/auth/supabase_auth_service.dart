@@ -101,6 +101,16 @@ class SupabaseAuthService implements AuthService {
   }
 
   @override
+  Future<String?> checkPassword(String password) async {
+    final email = _client.auth.currentUser?.email;
+    if (email == null) return 'Sign out and sign in again, then try this';
+    // Supabase has no "check only" call. Signing in again as the same account
+    // leaves this phone signed in as it was; a wrong password changes nothing.
+    final error = await signIn(email: email, password: password);
+    return error == 'Invalid login credentials' ? 'Wrong password' : error;
+  }
+
+  @override
   Future<void> signOut() async {
     try {
       await _client.auth.signOut();

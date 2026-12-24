@@ -242,7 +242,13 @@ void main() {
     );
     await setup.close();
     final raw = sqlite.sqlite3.open(file.path);
-    raw.execute('DROP TABLE business_profiles; PRAGMA user_version = 9;');
+    raw.execute('''
+      DROP TABLE business_profiles;
+      DROP TABLE manager_settings;
+      ALTER TABLE sales DROP COLUMN deleted;
+      ALTER TABLE sales DROP COLUMN updated_at;
+      PRAGMA user_version = 9;
+    ''');
     raw.dispose();
 
     final db = AppDatabase(NativeDatabase(file));

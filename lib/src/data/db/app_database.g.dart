@@ -746,6 +746,32 @@ class $SalesTable extends Sales with TableInfo<$SalesTable, SaleRow> {
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _deletedMeta = const VerificationMeta(
+    'deleted',
+  );
+  @override
+  late final GeneratedColumn<bool> deleted = GeneratedColumn<bool>(
+    'deleted',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("deleted" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+    'updated_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _syncedMeta = const VerificationMeta('synced');
   @override
   late final GeneratedColumn<bool> synced = GeneratedColumn<bool>(
@@ -774,6 +800,8 @@ class $SalesTable extends Sales with TableInfo<$SalesTable, SaleRow> {
     location,
     soldAt,
     receiptId,
+    deleted,
+    updatedAt,
     synced,
   ];
   @override
@@ -866,6 +894,18 @@ class $SalesTable extends Sales with TableInfo<$SalesTable, SaleRow> {
         receiptId.isAcceptableOrUnknown(data['receipt_id']!, _receiptIdMeta),
       );
     }
+    if (data.containsKey('deleted')) {
+      context.handle(
+        _deletedMeta,
+        deleted.isAcceptableOrUnknown(data['deleted']!, _deletedMeta),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    }
     if (data.containsKey('synced')) {
       context.handle(
         _syncedMeta,
@@ -937,6 +977,14 @@ class $SalesTable extends Sales with TableInfo<$SalesTable, SaleRow> {
         DriftSqlType.string,
         data['${effectivePrefix}receipt_id'],
       ),
+      deleted: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}deleted'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      ),
       synced: attachedDatabase.typeMapping.read(
         DriftSqlType.bool,
         data['${effectivePrefix}synced'],
@@ -982,6 +1030,14 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
   /// receipts existed, and on sales pulled from a phone still on an older
   /// build; those show a number derived from the sale's own id.
   final String? receiptId;
+
+  /// A deleted sale (v11) stays as a row, so the deletion syncs like any other
+  /// change and stock history can still say it happened. Every total, report
+  /// and stock count leaves it out.
+  final bool deleted;
+
+  /// When the sale was last edited or deleted (v11); null if it never was.
+  final DateTime? updatedAt;
   final bool synced;
   const SaleRow({
     required this.id,
@@ -997,6 +1053,8 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
     this.location,
     required this.soldAt,
     this.receiptId,
+    required this.deleted,
+    this.updatedAt,
     required this.synced,
   });
   @override
@@ -1033,6 +1091,10 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
     if (!nullToAbsent || receiptId != null) {
       map['receipt_id'] = Variable<String>(receiptId);
     }
+    map['deleted'] = Variable<bool>(deleted);
+    if (!nullToAbsent || updatedAt != null) {
+      map['updated_at'] = Variable<DateTime>(updatedAt);
+    }
     map['synced'] = Variable<bool>(synced);
     return map;
   }
@@ -1062,6 +1124,10 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
       receiptId: receiptId == null && nullToAbsent
           ? const Value.absent()
           : Value(receiptId),
+      deleted: Value(deleted),
+      updatedAt: updatedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(updatedAt),
       synced: Value(synced),
     );
   }
@@ -1089,6 +1155,8 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
       location: serializer.fromJson<String?>(json['location']),
       soldAt: serializer.fromJson<DateTime>(json['soldAt']),
       receiptId: serializer.fromJson<String?>(json['receiptId']),
+      deleted: serializer.fromJson<bool>(json['deleted']),
+      updatedAt: serializer.fromJson<DateTime?>(json['updatedAt']),
       synced: serializer.fromJson<bool>(json['synced']),
     );
   }
@@ -1113,6 +1181,8 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
       'location': serializer.toJson<String?>(location),
       'soldAt': serializer.toJson<DateTime>(soldAt),
       'receiptId': serializer.toJson<String?>(receiptId),
+      'deleted': serializer.toJson<bool>(deleted),
+      'updatedAt': serializer.toJson<DateTime?>(updatedAt),
       'synced': serializer.toJson<bool>(synced),
     };
   }
@@ -1131,6 +1201,8 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
     Value<String?> location = const Value.absent(),
     DateTime? soldAt,
     Value<String?> receiptId = const Value.absent(),
+    bool? deleted,
+    Value<DateTime?> updatedAt = const Value.absent(),
     bool? synced,
   }) => SaleRow(
     id: id ?? this.id,
@@ -1146,6 +1218,8 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
     location: location.present ? location.value : this.location,
     soldAt: soldAt ?? this.soldAt,
     receiptId: receiptId.present ? receiptId.value : this.receiptId,
+    deleted: deleted ?? this.deleted,
+    updatedAt: updatedAt.present ? updatedAt.value : this.updatedAt,
     synced: synced ?? this.synced,
   );
   SaleRow copyWithCompanion(SalesCompanion data) {
@@ -1167,6 +1241,8 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
       location: data.location.present ? data.location.value : this.location,
       soldAt: data.soldAt.present ? data.soldAt.value : this.soldAt,
       receiptId: data.receiptId.present ? data.receiptId.value : this.receiptId,
+      deleted: data.deleted.present ? data.deleted.value : this.deleted,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
       synced: data.synced.present ? data.synced.value : this.synced,
     );
   }
@@ -1187,6 +1263,8 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
           ..write('location: $location, ')
           ..write('soldAt: $soldAt, ')
           ..write('receiptId: $receiptId, ')
+          ..write('deleted: $deleted, ')
+          ..write('updatedAt: $updatedAt, ')
           ..write('synced: $synced')
           ..write(')'))
         .toString();
@@ -1207,6 +1285,8 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
     location,
     soldAt,
     receiptId,
+    deleted,
+    updatedAt,
     synced,
   );
   @override
@@ -1226,6 +1306,8 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
           other.location == this.location &&
           other.soldAt == this.soldAt &&
           other.receiptId == this.receiptId &&
+          other.deleted == this.deleted &&
+          other.updatedAt == this.updatedAt &&
           other.synced == this.synced);
 }
 
@@ -1243,6 +1325,8 @@ class SalesCompanion extends UpdateCompanion<SaleRow> {
   final Value<String?> location;
   final Value<DateTime> soldAt;
   final Value<String?> receiptId;
+  final Value<bool> deleted;
+  final Value<DateTime?> updatedAt;
   final Value<bool> synced;
   final Value<int> rowid;
   const SalesCompanion({
@@ -1259,6 +1343,8 @@ class SalesCompanion extends UpdateCompanion<SaleRow> {
     this.location = const Value.absent(),
     this.soldAt = const Value.absent(),
     this.receiptId = const Value.absent(),
+    this.deleted = const Value.absent(),
+    this.updatedAt = const Value.absent(),
     this.synced = const Value.absent(),
     this.rowid = const Value.absent(),
   });
@@ -1276,6 +1362,8 @@ class SalesCompanion extends UpdateCompanion<SaleRow> {
     this.location = const Value.absent(),
     required DateTime soldAt,
     this.receiptId = const Value.absent(),
+    this.deleted = const Value.absent(),
+    this.updatedAt = const Value.absent(),
     this.synced = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : id = Value(id),
@@ -1300,6 +1388,8 @@ class SalesCompanion extends UpdateCompanion<SaleRow> {
     Expression<String>? location,
     Expression<DateTime>? soldAt,
     Expression<String>? receiptId,
+    Expression<bool>? deleted,
+    Expression<DateTime>? updatedAt,
     Expression<bool>? synced,
     Expression<int>? rowid,
   }) {
@@ -1317,6 +1407,8 @@ class SalesCompanion extends UpdateCompanion<SaleRow> {
       if (location != null) 'location': location,
       if (soldAt != null) 'sold_at': soldAt,
       if (receiptId != null) 'receipt_id': receiptId,
+      if (deleted != null) 'deleted': deleted,
+      if (updatedAt != null) 'updated_at': updatedAt,
       if (synced != null) 'synced': synced,
       if (rowid != null) 'rowid': rowid,
     });
@@ -1336,6 +1428,8 @@ class SalesCompanion extends UpdateCompanion<SaleRow> {
     Value<String?>? location,
     Value<DateTime>? soldAt,
     Value<String?>? receiptId,
+    Value<bool>? deleted,
+    Value<DateTime?>? updatedAt,
     Value<bool>? synced,
     Value<int>? rowid,
   }) {
@@ -1353,6 +1447,8 @@ class SalesCompanion extends UpdateCompanion<SaleRow> {
       location: location ?? this.location,
       soldAt: soldAt ?? this.soldAt,
       receiptId: receiptId ?? this.receiptId,
+      deleted: deleted ?? this.deleted,
+      updatedAt: updatedAt ?? this.updatedAt,
       synced: synced ?? this.synced,
       rowid: rowid ?? this.rowid,
     );
@@ -1404,6 +1500,12 @@ class SalesCompanion extends UpdateCompanion<SaleRow> {
     if (receiptId.present) {
       map['receipt_id'] = Variable<String>(receiptId.value);
     }
+    if (deleted.present) {
+      map['deleted'] = Variable<bool>(deleted.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
     if (synced.present) {
       map['synced'] = Variable<bool>(synced.value);
     }
@@ -1429,6 +1531,8 @@ class SalesCompanion extends UpdateCompanion<SaleRow> {
           ..write('location: $location, ')
           ..write('soldAt: $soldAt, ')
           ..write('receiptId: $receiptId, ')
+          ..write('deleted: $deleted, ')
+          ..write('updatedAt: $updatedAt, ')
           ..write('synced: $synced, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -3480,11 +3584,11 @@ class $StockAdjustmentsTable extends StockAdjustments
   );
   static const VerificationMeta _deltaMeta = const VerificationMeta('delta');
   @override
-  late final GeneratedColumn<int> delta = GeneratedColumn<int>(
+  late final GeneratedColumn<double> delta = GeneratedColumn<double>(
     'delta',
     aliasedName,
     false,
-    type: DriftSqlType.int,
+    type: DriftSqlType.double,
     requiredDuringInsert: true,
   );
   static const VerificationMeta _reasonMeta = const VerificationMeta('reason');
@@ -3602,7 +3706,7 @@ class $StockAdjustmentsTable extends StockAdjustments
         data['${effectivePrefix}product_id'],
       )!,
       delta: attachedDatabase.typeMapping.read(
-        DriftSqlType.int,
+        DriftSqlType.double,
         data['${effectivePrefix}delta'],
       )!,
       reason: attachedDatabase.typeMapping.read(
@@ -3633,10 +3737,12 @@ class StockAdjustmentRow extends DataClass
 
   /// Signed: positive puts stock in, negative takes it out. Sales are not
   /// recorded here — they are already events in their own right.
-  final int delta;
+  ///
+  /// Real since v11, so half a broken bottle can be taken out.
+  final double delta;
 
-  /// Why the stock moved: 'opening' when the product was created, and room
-  /// for restocks and corrections without another migration.
+  /// Why the stock moved: 'opening' when the product was created, 'restock'
+  /// when stock was added, or a [StockReduction] name when it was reduced.
   final String reason;
   final DateTime createdAt;
   final bool synced;
@@ -3653,7 +3759,7 @@ class StockAdjustmentRow extends DataClass
     final map = <String, Expression>{};
     map['id'] = Variable<String>(id);
     map['product_id'] = Variable<String>(productId);
-    map['delta'] = Variable<int>(delta);
+    map['delta'] = Variable<double>(delta);
     map['reason'] = Variable<String>(reason);
     map['created_at'] = Variable<DateTime>(createdAt);
     map['synced'] = Variable<bool>(synced);
@@ -3679,7 +3785,7 @@ class StockAdjustmentRow extends DataClass
     return StockAdjustmentRow(
       id: serializer.fromJson<String>(json['id']),
       productId: serializer.fromJson<String>(json['productId']),
-      delta: serializer.fromJson<int>(json['delta']),
+      delta: serializer.fromJson<double>(json['delta']),
       reason: serializer.fromJson<String>(json['reason']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
       synced: serializer.fromJson<bool>(json['synced']),
@@ -3691,7 +3797,7 @@ class StockAdjustmentRow extends DataClass
     return <String, dynamic>{
       'id': serializer.toJson<String>(id),
       'productId': serializer.toJson<String>(productId),
-      'delta': serializer.toJson<int>(delta),
+      'delta': serializer.toJson<double>(delta),
       'reason': serializer.toJson<String>(reason),
       'createdAt': serializer.toJson<DateTime>(createdAt),
       'synced': serializer.toJson<bool>(synced),
@@ -3701,7 +3807,7 @@ class StockAdjustmentRow extends DataClass
   StockAdjustmentRow copyWith({
     String? id,
     String? productId,
-    int? delta,
+    double? delta,
     String? reason,
     DateTime? createdAt,
     bool? synced,
@@ -3755,7 +3861,7 @@ class StockAdjustmentRow extends DataClass
 class StockAdjustmentsCompanion extends UpdateCompanion<StockAdjustmentRow> {
   final Value<String> id;
   final Value<String> productId;
-  final Value<int> delta;
+  final Value<double> delta;
   final Value<String> reason;
   final Value<DateTime> createdAt;
   final Value<bool> synced;
@@ -3772,7 +3878,7 @@ class StockAdjustmentsCompanion extends UpdateCompanion<StockAdjustmentRow> {
   StockAdjustmentsCompanion.insert({
     required String id,
     required String productId,
-    required int delta,
+    required double delta,
     required String reason,
     required DateTime createdAt,
     this.synced = const Value.absent(),
@@ -3785,7 +3891,7 @@ class StockAdjustmentsCompanion extends UpdateCompanion<StockAdjustmentRow> {
   static Insertable<StockAdjustmentRow> custom({
     Expression<String>? id,
     Expression<String>? productId,
-    Expression<int>? delta,
+    Expression<double>? delta,
     Expression<String>? reason,
     Expression<DateTime>? createdAt,
     Expression<bool>? synced,
@@ -3805,7 +3911,7 @@ class StockAdjustmentsCompanion extends UpdateCompanion<StockAdjustmentRow> {
   StockAdjustmentsCompanion copyWith({
     Value<String>? id,
     Value<String>? productId,
-    Value<int>? delta,
+    Value<double>? delta,
     Value<String>? reason,
     Value<DateTime>? createdAt,
     Value<bool>? synced,
@@ -3832,7 +3938,7 @@ class StockAdjustmentsCompanion extends UpdateCompanion<StockAdjustmentRow> {
       map['product_id'] = Variable<String>(productId.value);
     }
     if (delta.present) {
-      map['delta'] = Variable<int>(delta.value);
+      map['delta'] = Variable<double>(delta.value);
     }
     if (reason.present) {
       map['reason'] = Variable<String>(reason.value);
@@ -4643,6 +4749,320 @@ class BusinessProfilesCompanion extends UpdateCompanion<BusinessProfileRow> {
   }
 }
 
+class $ManagerSettingsTable extends ManagerSettings
+    with TableInfo<$ManagerSettingsTable, ManagerSettingsRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ManagerSettingsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _pinHashMeta = const VerificationMeta(
+    'pinHash',
+  );
+  @override
+  late final GeneratedColumn<String> pinHash = GeneratedColumn<String>(
+    'pin_hash',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _syncedMeta = const VerificationMeta('synced');
+  @override
+  late final GeneratedColumn<bool> synced = GeneratedColumn<bool>(
+    'synced',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("synced" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [id, pinHash, updatedAt, synced];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'manager_settings';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ManagerSettingsRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('pin_hash')) {
+      context.handle(
+        _pinHashMeta,
+        pinHash.isAcceptableOrUnknown(data['pin_hash']!, _pinHashMeta),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    if (data.containsKey('synced')) {
+      context.handle(
+        _syncedMeta,
+        synced.isAcceptableOrUnknown(data['synced']!, _syncedMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  ManagerSettingsRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ManagerSettingsRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      pinHash: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}pin_hash'],
+      ),
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      )!,
+      synced: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}synced'],
+      )!,
+    );
+  }
+
+  @override
+  $ManagerSettingsTable createAlias(String alias) {
+    return $ManagerSettingsTable(attachedDatabase, alias);
+  }
+}
+
+class ManagerSettingsRow extends DataClass
+    implements Insertable<ManagerSettingsRow> {
+  final String id;
+
+  /// Salted hash of the manager PIN (see manager/manager_pin.dart); null when
+  /// no PIN is set. The PIN itself is never stored.
+  final String? pinHash;
+  final DateTime updatedAt;
+  final bool synced;
+  const ManagerSettingsRow({
+    required this.id,
+    this.pinHash,
+    required this.updatedAt,
+    required this.synced,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    if (!nullToAbsent || pinHash != null) {
+      map['pin_hash'] = Variable<String>(pinHash);
+    }
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    map['synced'] = Variable<bool>(synced);
+    return map;
+  }
+
+  ManagerSettingsCompanion toCompanion(bool nullToAbsent) {
+    return ManagerSettingsCompanion(
+      id: Value(id),
+      pinHash: pinHash == null && nullToAbsent
+          ? const Value.absent()
+          : Value(pinHash),
+      updatedAt: Value(updatedAt),
+      synced: Value(synced),
+    );
+  }
+
+  factory ManagerSettingsRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ManagerSettingsRow(
+      id: serializer.fromJson<String>(json['id']),
+      pinHash: serializer.fromJson<String?>(json['pinHash']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+      synced: serializer.fromJson<bool>(json['synced']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'pinHash': serializer.toJson<String?>(pinHash),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+      'synced': serializer.toJson<bool>(synced),
+    };
+  }
+
+  ManagerSettingsRow copyWith({
+    String? id,
+    Value<String?> pinHash = const Value.absent(),
+    DateTime? updatedAt,
+    bool? synced,
+  }) => ManagerSettingsRow(
+    id: id ?? this.id,
+    pinHash: pinHash.present ? pinHash.value : this.pinHash,
+    updatedAt: updatedAt ?? this.updatedAt,
+    synced: synced ?? this.synced,
+  );
+  ManagerSettingsRow copyWithCompanion(ManagerSettingsCompanion data) {
+    return ManagerSettingsRow(
+      id: data.id.present ? data.id.value : this.id,
+      pinHash: data.pinHash.present ? data.pinHash.value : this.pinHash,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      synced: data.synced.present ? data.synced.value : this.synced,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ManagerSettingsRow(')
+          ..write('id: $id, ')
+          ..write('pinHash: $pinHash, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('synced: $synced')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(id, pinHash, updatedAt, synced);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ManagerSettingsRow &&
+          other.id == this.id &&
+          other.pinHash == this.pinHash &&
+          other.updatedAt == this.updatedAt &&
+          other.synced == this.synced);
+}
+
+class ManagerSettingsCompanion extends UpdateCompanion<ManagerSettingsRow> {
+  final Value<String> id;
+  final Value<String?> pinHash;
+  final Value<DateTime> updatedAt;
+  final Value<bool> synced;
+  final Value<int> rowid;
+  const ManagerSettingsCompanion({
+    this.id = const Value.absent(),
+    this.pinHash = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.synced = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ManagerSettingsCompanion.insert({
+    required String id,
+    this.pinHash = const Value.absent(),
+    required DateTime updatedAt,
+    this.synced = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       updatedAt = Value(updatedAt);
+  static Insertable<ManagerSettingsRow> custom({
+    Expression<String>? id,
+    Expression<String>? pinHash,
+    Expression<DateTime>? updatedAt,
+    Expression<bool>? synced,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (pinHash != null) 'pin_hash': pinHash,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (synced != null) 'synced': synced,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ManagerSettingsCompanion copyWith({
+    Value<String>? id,
+    Value<String?>? pinHash,
+    Value<DateTime>? updatedAt,
+    Value<bool>? synced,
+    Value<int>? rowid,
+  }) {
+    return ManagerSettingsCompanion(
+      id: id ?? this.id,
+      pinHash: pinHash ?? this.pinHash,
+      updatedAt: updatedAt ?? this.updatedAt,
+      synced: synced ?? this.synced,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (pinHash.present) {
+      map['pin_hash'] = Variable<String>(pinHash.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (synced.present) {
+      map['synced'] = Variable<bool>(synced.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ManagerSettingsCompanion(')
+          ..write('id: $id, ')
+          ..write('pinHash: $pinHash, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('synced: $synced, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -4657,6 +5077,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   );
   late final $ReceiptsTable receipts = $ReceiptsTable(this);
   late final $BusinessProfilesTable businessProfiles = $BusinessProfilesTable(
+    this,
+  );
+  late final $ManagerSettingsTable managerSettings = $ManagerSettingsTable(
     this,
   );
   late final Index outboxStatusSeq = Index(
@@ -4677,6 +5100,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     stockAdjustments,
     receipts,
     businessProfiles,
+    managerSettings,
     outboxStatusSeq,
   ];
 }
@@ -4990,6 +5414,8 @@ typedef $$SalesTableCreateCompanionBuilder =
       Value<String?> location,
       required DateTime soldAt,
       Value<String?> receiptId,
+      Value<bool> deleted,
+      Value<DateTime?> updatedAt,
       Value<bool> synced,
       Value<int> rowid,
     });
@@ -5008,6 +5434,8 @@ typedef $$SalesTableUpdateCompanionBuilder =
       Value<String?> location,
       Value<DateTime> soldAt,
       Value<String?> receiptId,
+      Value<bool> deleted,
+      Value<DateTime?> updatedAt,
       Value<bool> synced,
       Value<int> rowid,
     });
@@ -5084,6 +5512,16 @@ class $$SalesTableFilterComposer extends Composer<_$AppDatabase, $SalesTable> {
 
   ColumnFilters<String> get receiptId => $composableBuilder(
     column: $table.receiptId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get deleted => $composableBuilder(
+    column: $table.deleted,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -5167,6 +5605,16 @@ class $$SalesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<bool> get deleted => $composableBuilder(
+    column: $table.deleted,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<bool> get synced => $composableBuilder(
     column: $table.synced,
     builder: (column) => ColumnOrderings(column),
@@ -5226,6 +5674,12 @@ class $$SalesTableAnnotationComposer
   GeneratedColumn<String> get receiptId =>
       $composableBuilder(column: $table.receiptId, builder: (column) => column);
 
+  GeneratedColumn<bool> get deleted =>
+      $composableBuilder(column: $table.deleted, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
   GeneratedColumn<bool> get synced =>
       $composableBuilder(column: $table.synced, builder: (column) => column);
 }
@@ -5271,6 +5725,8 @@ class $$SalesTableTableManager
                 Value<String?> location = const Value.absent(),
                 Value<DateTime> soldAt = const Value.absent(),
                 Value<String?> receiptId = const Value.absent(),
+                Value<bool> deleted = const Value.absent(),
+                Value<DateTime?> updatedAt = const Value.absent(),
                 Value<bool> synced = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => SalesCompanion(
@@ -5287,6 +5743,8 @@ class $$SalesTableTableManager
                 location: location,
                 soldAt: soldAt,
                 receiptId: receiptId,
+                deleted: deleted,
+                updatedAt: updatedAt,
                 synced: synced,
                 rowid: rowid,
               ),
@@ -5305,6 +5763,8 @@ class $$SalesTableTableManager
                 Value<String?> location = const Value.absent(),
                 required DateTime soldAt,
                 Value<String?> receiptId = const Value.absent(),
+                Value<bool> deleted = const Value.absent(),
+                Value<DateTime?> updatedAt = const Value.absent(),
                 Value<bool> synced = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => SalesCompanion.insert(
@@ -5321,6 +5781,8 @@ class $$SalesTableTableManager
                 location: location,
                 soldAt: soldAt,
                 receiptId: receiptId,
+                deleted: deleted,
+                updatedAt: updatedAt,
                 synced: synced,
                 rowid: rowid,
               ),
@@ -6336,7 +6798,7 @@ typedef $$StockAdjustmentsTableCreateCompanionBuilder =
     StockAdjustmentsCompanion Function({
       required String id,
       required String productId,
-      required int delta,
+      required double delta,
       required String reason,
       required DateTime createdAt,
       Value<bool> synced,
@@ -6346,7 +6808,7 @@ typedef $$StockAdjustmentsTableUpdateCompanionBuilder =
     StockAdjustmentsCompanion Function({
       Value<String> id,
       Value<String> productId,
-      Value<int> delta,
+      Value<double> delta,
       Value<String> reason,
       Value<DateTime> createdAt,
       Value<bool> synced,
@@ -6372,7 +6834,7 @@ class $$StockAdjustmentsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<int> get delta => $composableBuilder(
+  ColumnFilters<double> get delta => $composableBuilder(
     column: $table.delta,
     builder: (column) => ColumnFilters(column),
   );
@@ -6412,7 +6874,7 @@ class $$StockAdjustmentsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
-  ColumnOrderings<int> get delta => $composableBuilder(
+  ColumnOrderings<double> get delta => $composableBuilder(
     column: $table.delta,
     builder: (column) => ColumnOrderings(column),
   );
@@ -6448,7 +6910,7 @@ class $$StockAdjustmentsTableAnnotationComposer
   GeneratedColumn<String> get productId =>
       $composableBuilder(column: $table.productId, builder: (column) => column);
 
-  GeneratedColumn<int> get delta =>
+  GeneratedColumn<double> get delta =>
       $composableBuilder(column: $table.delta, builder: (column) => column);
 
   GeneratedColumn<String> get reason =>
@@ -6500,7 +6962,7 @@ class $$StockAdjustmentsTableTableManager
               ({
                 Value<String> id = const Value.absent(),
                 Value<String> productId = const Value.absent(),
-                Value<int> delta = const Value.absent(),
+                Value<double> delta = const Value.absent(),
                 Value<String> reason = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<bool> synced = const Value.absent(),
@@ -6518,7 +6980,7 @@ class $$StockAdjustmentsTableTableManager
               ({
                 required String id,
                 required String productId,
-                required int delta,
+                required double delta,
                 required String reason,
                 required DateTime createdAt,
                 Value<bool> synced = const Value.absent(),
@@ -6989,6 +7451,197 @@ typedef $$BusinessProfilesTableProcessedTableManager =
       BusinessProfileRow,
       PrefetchHooks Function()
     >;
+typedef $$ManagerSettingsTableCreateCompanionBuilder =
+    ManagerSettingsCompanion Function({
+      required String id,
+      Value<String?> pinHash,
+      required DateTime updatedAt,
+      Value<bool> synced,
+      Value<int> rowid,
+    });
+typedef $$ManagerSettingsTableUpdateCompanionBuilder =
+    ManagerSettingsCompanion Function({
+      Value<String> id,
+      Value<String?> pinHash,
+      Value<DateTime> updatedAt,
+      Value<bool> synced,
+      Value<int> rowid,
+    });
+
+class $$ManagerSettingsTableFilterComposer
+    extends Composer<_$AppDatabase, $ManagerSettingsTable> {
+  $$ManagerSettingsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get pinHash => $composableBuilder(
+    column: $table.pinHash,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get synced => $composableBuilder(
+    column: $table.synced,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ManagerSettingsTableOrderingComposer
+    extends Composer<_$AppDatabase, $ManagerSettingsTable> {
+  $$ManagerSettingsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get pinHash => $composableBuilder(
+    column: $table.pinHash,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get synced => $composableBuilder(
+    column: $table.synced,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ManagerSettingsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $ManagerSettingsTable> {
+  $$ManagerSettingsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get pinHash =>
+      $composableBuilder(column: $table.pinHash, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<bool> get synced =>
+      $composableBuilder(column: $table.synced, builder: (column) => column);
+}
+
+class $$ManagerSettingsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $ManagerSettingsTable,
+          ManagerSettingsRow,
+          $$ManagerSettingsTableFilterComposer,
+          $$ManagerSettingsTableOrderingComposer,
+          $$ManagerSettingsTableAnnotationComposer,
+          $$ManagerSettingsTableCreateCompanionBuilder,
+          $$ManagerSettingsTableUpdateCompanionBuilder,
+          (
+            ManagerSettingsRow,
+            BaseReferences<
+              _$AppDatabase,
+              $ManagerSettingsTable,
+              ManagerSettingsRow
+            >,
+          ),
+          ManagerSettingsRow,
+          PrefetchHooks Function()
+        > {
+  $$ManagerSettingsTableTableManager(
+    _$AppDatabase db,
+    $ManagerSettingsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ManagerSettingsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ManagerSettingsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ManagerSettingsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String?> pinHash = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<bool> synced = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ManagerSettingsCompanion(
+                id: id,
+                pinHash: pinHash,
+                updatedAt: updatedAt,
+                synced: synced,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                Value<String?> pinHash = const Value.absent(),
+                required DateTime updatedAt,
+                Value<bool> synced = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ManagerSettingsCompanion.insert(
+                id: id,
+                pinHash: pinHash,
+                updatedAt: updatedAt,
+                synced: synced,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ManagerSettingsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $ManagerSettingsTable,
+      ManagerSettingsRow,
+      $$ManagerSettingsTableFilterComposer,
+      $$ManagerSettingsTableOrderingComposer,
+      $$ManagerSettingsTableAnnotationComposer,
+      $$ManagerSettingsTableCreateCompanionBuilder,
+      $$ManagerSettingsTableUpdateCompanionBuilder,
+      (
+        ManagerSettingsRow,
+        BaseReferences<
+          _$AppDatabase,
+          $ManagerSettingsTable,
+          ManagerSettingsRow
+        >,
+      ),
+      ManagerSettingsRow,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -7010,4 +7663,6 @@ class $AppDatabaseManager {
       $$ReceiptsTableTableManager(_db, _db.receipts);
   $$BusinessProfilesTableTableManager get businessProfiles =>
       $$BusinessProfilesTableTableManager(_db, _db.businessProfiles);
+  $$ManagerSettingsTableTableManager get managerSettings =>
+      $$ManagerSettingsTableTableManager(_db, _db.managerSettings);
 }

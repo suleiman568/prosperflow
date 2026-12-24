@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../data/app_scope.dart';
 import '../../data/models.dart';
+import '../../manager/manager_dialogs.dart';
 import '../../theme/tokens.dart';
 import '../../utils/haptics.dart';
 import '../../utils/naira.dart';
@@ -22,6 +23,8 @@ import '../../widgets/skeleton.dart';
 import '../../widgets/restoring_state.dart';
 import '../../widgets/sync_widgets.dart';
 import '../../utils/qty.dart';
+import '../stock_history/stock_history_screen.dart';
+import 'reduce_stock_sheet.dart';
 
 /// Screen 4 — Products.
 ///
@@ -188,6 +191,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
                             'It will be removed from your products. '
                             'Past sales are not affected.',
                         onDelete: () => _deleteProduct(products[index]),
+                        guard: requireManager,
                         child: _ProductCard(
                           product: products[index],
                           menu: CardOverflowMenu(
@@ -197,6 +201,14 @@ class _ProductsScreenState extends State<ProductsScreen> {
                                 'Past sales are not affected.',
                             onDelete: () => _deleteProduct(products[index]),
                             onAddStock: () => _openAddStock(products[index]),
+                            onReduceStock: () =>
+                                showReduceStock(context, products[index]),
+                            onStockHistory: () => Navigator.of(context).push(
+                              StockHistoryScreen.routeFor(
+                                product: products[index],
+                              ),
+                            ),
+                            guard: requireManager,
                             onEdit: () => _openEditProduct(products[index]),
                           ),
                         ),
@@ -230,6 +242,16 @@ class _Header extends StatelessWidget {
           const HeaderBackButton(),
           const Expanded(
             child: ScreenTitle('Products', overflow: TextOverflow.ellipsis),
+          ),
+          IconButton(
+            tooltip: 'Stock history',
+            onPressed: () =>
+                Navigator.of(context).push(StockHistoryScreen.routeFor()),
+            icon: const Icon(
+              Icons.history_rounded,
+              size: 22,
+              color: AppColors.textPrimary,
+            ),
           ),
         ],
       ),
@@ -547,8 +569,8 @@ typedef _SaveProduct =
     Future<void> Function(
       String name,
       String unit,
-      int buyPrice,
-      int sellPrice,
+      int? buyPrice,
+      int? sellPrice,
       int lowStockThreshold,
     );
 
@@ -607,10 +629,18 @@ class _EditProductSheetState extends State<_EditProductSheet> {
       showAppToast(context, '⚠ Fill in every field to save changes');
       return;
     }
+    // Only a price change needs the manager; staff can fix a name.
+    // Null for a price left alone, so saving can't put back one that has
+    // changed on another phone since this sheet opened.
+    final newBuy = buy == widget.product.buyPrice ? null : buy;
+    final newSell = sell == widget.product.sellPrice ? null : sell;
+    final priceChanged = newBuy != null || newSell != null;
+    if (priceChanged && !await requireManager(context)) return;
+    if (!mounted || _saving) return;
     setState(() => _saving = true);
     final navigator = Navigator.of(context);
     try {
-      await widget.onSave(name, unit, buy, sell, threshold);
+      await widget.onSave(name, unit, newBuy, newSell, threshold);
     } catch (_) {
       // Keep the sheet open so nothing typed is lost, and release the button.
       if (mounted) {
@@ -723,7 +753,8 @@ class _EditProductSheetState extends State<_EditProductSheet> {
               ),
               const SizedBox(height: 2),
               Text(
-                'Sales take it down. Use Add stock to put more in.',
+                'Sales take it down. Use Add stock or Reduce stock to '
+                'change it.',
                 style: AppText.caption,
               ),
               const SizedBox(height: AppShape.cardGap),
