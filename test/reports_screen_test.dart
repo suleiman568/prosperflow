@@ -55,12 +55,16 @@ void main() {
     await pumpWithStore(tester, const ReportsScreen());
     await tester.pump();
 
-    // Sales ₦103,800 − expenses ₦42,300.
+    // Sales ₦103,800 − cost of goods ₦66,000 − expenses ₦24,300 (₦42,300
+    // without the ₦18,000 stock purchase).
     expect(find.text('NET PROFIT'), findsOneWidget);
-    expect(find.text('₦61,500'), findsOneWidget);
+    expect(find.text('₦13,500'), findsOneWidget);
     expect(find.text("📈 You're on track! Great week."), findsOneWidget);
 
-    expect(find.text('₦103,800'), findsOneWidget);
+    expect(find.text('− ₦66,000'), findsOneWidget);
+    expect(find.text('− ₦24,300'), findsOneWidget);
+    // In the profit sum, and on the SALES card.
+    expect(find.text('₦103,800'), findsNWidgets(2));
     expect(find.text('6 transactions'), findsOneWidget);
     expect(find.text('₦42,300'), findsOneWidget);
     expect(find.text('4 items'), findsOneWidget);

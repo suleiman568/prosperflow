@@ -1,11 +1,17 @@
 import 'dart:convert';
 
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'package:prosperflow/src/data/db/app_database.dart';
+import 'package:prosperflow/src/data/drift_store.dart';
+import 'package:prosperflow/src/data/models.dart';
 import 'package:prosperflow/src/sync/sync_backend.dart';
+import 'package:prosperflow/src/sync/sync_engine.dart';
+import 'package:prosperflow/src/telemetry/error_reporter.dart';
 
 /// Drives the real [SupabaseSyncBackend] against a mock transport, so the
 /// assertions are about the request it actually sends and the response it
@@ -19,28 +25,16 @@ import 'package:prosperflow/src/sync/sync_backend.dart';
 void main() {
   late List<http.Request> requests;
 
-  /// A signed-in client whose transport is mocked. The session is set
+  /// A signed-in client whose transport is [answer]. The session is set
   /// directly rather than through a sign-in call, so no network is involved
   /// and the trader id is fixed.
-  Future<SupabaseSyncBackend> backendReturning(
-    String body, {
-    int status = 200,
-  }) async {
-    requests = [];
+  Future<SupabaseSyncBackend> backendAnswering(
+    Future<http.Response> Function(http.Request request) answer,
+  ) async {
     final client = SupabaseClient(
       'https://example.supabase.co',
       'test-anon-key',
-      httpClient: MockClient((request) async {
-        requests.add(request);
-        // postgrest reads response.request to decide how to parse, so the
-        // mock has to carry it back.
-        return http.Response(
-          body,
-          status,
-          request: request,
-          headers: {'content-type': 'application/json'},
-        );
-      }),
+      httpClient: MockClient(answer),
     );
     await client.auth.setInitialSession(
       jsonEncode({
@@ -58,6 +52,25 @@ void main() {
       }),
     );
     return SupabaseSyncBackend(client);
+  }
+
+  /// A signed-in client that answers every request with [body].
+  Future<SupabaseSyncBackend> backendReturning(
+    String body, {
+    int status = 200,
+  }) async {
+    requests = [];
+    return backendAnswering((request) async {
+      requests.add(request);
+      // postgrest reads response.request to decide how to parse, so the
+      // mock has to carry it back.
+      return http.Response(
+        body,
+        status,
+        request: request,
+        headers: {'content-type': 'application/json'},
+      );
+    });
   }
 
   group('update ops', () {
@@ -329,4 +342,105 @@ void main() {
       },
     );
   });
+
+  group(
+    'the history log, which the server lets phones add to but not change',
+    () {
+      test('an entry goes up as an insert that skips duplicates', () async {
+        final backend = await backendReturning('', status: 201);
+
+        await backend.apply('activity', 'create', {
+          'id': 'a1',
+          'kind': 'expenseAdded',
+        }, trader: 'trader-a');
+
+        expect(requests.single.method, 'POST');
+        expect(requests.single.url.path, endsWith('/activity_log'));
+        expect(requests.single.url.queryParameters['on_conflict'], 'id');
+        // `merge-duplicates` would update the row, which the table refuses.
+        expect(
+          requests.single.headers['Prefer'],
+          contains('resolution=ignore-duplicates'),
+        );
+      });
+
+      test(
+        'an entry sent again after a lost reply does not block sync',
+        () async {
+          // The server's side of the table: insert only. A repeat is skipped when
+          // the request asks for that, and otherwise refused as an update.
+          final log = <String, Map<String, dynamic>>{};
+          var logPosts = 0;
+          final backend = await backendAnswering((request) async {
+            http.Response reply(int status, [String body = '']) =>
+                http.Response(
+                  body,
+                  status,
+                  request: request,
+                  headers: {'content-type': 'application/json'},
+                );
+            if (request.method == 'GET') return reply(200, '[]');
+            if (!request.url.path.endsWith('/activity_log')) return reply(201);
+
+            logPosts++;
+            final row = jsonDecode(request.body) as Map<String, dynamic>;
+            final id = row['id'] as String;
+            if (log.containsKey(id)) {
+              final skips = request.headers['Prefer']!.contains(
+                'resolution=ignore-duplicates',
+              );
+              return skips
+                  ? reply(201)
+                  : reply(
+                      403,
+                      jsonEncode({
+                        'message': 'new row violates row-level security policy',
+                        'code': '42501',
+                      }),
+                    );
+            }
+            log[id] = row;
+            // Saved, but the connection drops before the phone hears about it.
+            if (logPosts == 1) throw http.ClientException('connection reset');
+            return reply(201);
+          });
+
+          final db = AppDatabase(NativeDatabase.memory());
+          addTearDown(db.close);
+          final store = DriftStore(db);
+          await store.bindToTrader('trader-a');
+          final engine = DriftSyncEngine(
+            db,
+            backend,
+            connectivity: const Stream<bool>.empty(),
+            // Only the syncs asked for below run.
+            writeDebounce: const Duration(minutes: 5),
+            reporter: const NoopErrorReporter(),
+          );
+          addTearDown(engine.dispose);
+
+          Future<void> spend(String on, int amount) => store.addExpense(
+            description: on,
+            amount: amount,
+            category: ExpenseCategory.transport,
+            spentOn: DateTime.now(),
+          );
+
+          await spend('Fuel', 500);
+          expect((await engine.syncNow()).failed, isTrue);
+          expect(log, hasLength(1), reason: 'the server did save the entry');
+          expect(await db.select(db.outbox).get(), isNotEmpty);
+
+          // More work queued behind the entry that is about to be repeated.
+          await spend('Loading', 300);
+          expect((await engine.syncNow()).failed, isFalse);
+
+          expect(logPosts, 3, reason: 'first entry twice, second entry once');
+          expect(log.values.map((e) => e['title']), ['Fuel', 'Loading']);
+          expect(await db.select(db.outbox).get(), isEmpty);
+          expect(engine.state.hasStuck, isFalse);
+        },
+      );
+    },
+  );
 }

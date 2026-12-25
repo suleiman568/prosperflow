@@ -31,7 +31,15 @@ String buildReportCsv(ExportBundle bundle) {
     ['Sales count', bundle.report.salesCount],
     ['Expenses total (₦)', bundle.report.expensesTotal],
     ['Expenses count', bundle.report.expensesCount],
-    ['Net cash profit (₦, sales − expenses)', bundle.report.profit],
+    ['Cost of goods sold (₦)', bundle.report.goodsCost],
+    [
+      'Stock expenses, not taken off profit (₦)',
+      bundle.report.stockExpensesTotal,
+    ],
+    [
+      'Net profit (₦, sales − cost of goods − other expenses)',
+      bundle.report.profit ?? '',
+    ],
     [
       'Margin on costed sales (₦, (sell − cost) × qty)',
       bundle.marginProfit ?? '',
@@ -39,7 +47,7 @@ String buildReportCsv(ExportBundle bundle) {
     if (bundle.missingCostCount > 0)
       [
         'Note',
-        'margin excludes ${bundle.missingCostCount} sale(s) recorded '
+        'profit and margin exclude ${bundle.missingCostCount} sale(s) recorded '
             'before cost tracking',
       ],
     [],
