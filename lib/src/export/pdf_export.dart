@@ -67,9 +67,13 @@ Future<Uint8List> buildReportPdf(
     return '${profit < 0 ? '-' : '+'}${formatNaira(profit.abs())}';
   }
 
-  final marginNote = bundle.missingCostCount > 0
-      ? '* margin excludes ${bundle.missingCostCount} sale(s) recorded '
+  final costNote = bundle.missingCostCount > 0
+      ? '* profit excludes ${bundle.missingCostCount} sale(s) recorded '
             'before cost tracking'
+      : null;
+  final stockNote = bundle.report.stockExpensesTotal > 0
+      ? 'Stock expenses of ${formatNaira(bundle.report.stockExpensesTotal)} '
+            'are not taken off profit: cost of goods already covers what sold.'
       : null;
 
   final doc = pw.Document(theme: theme);
@@ -109,28 +113,25 @@ Future<Uint8List> buildReportPdf(
               formatNaira(bundle.report.salesTotal),
             ),
             stat(
+              'COST OF GOODS SOLD',
+              formatNaira(bundle.report.goodsCost),
+              color: red,
+            ),
+            stat(
               'EXPENSES (${bundle.report.expensesCount})',
               formatNaira(bundle.report.expensesTotal),
               color: red,
             ),
             stat(
-              'NET CASH PROFIT',
+              'NET PROFIT${costNote != null ? '*' : ''}',
               profitText(bundle.report.profit),
-              color: bundle.report.profit < 0 ? red : green,
-            ),
-            stat(
-              'MARGIN ON COSTED SALES${marginNote != null ? '*' : ''}',
-              profitText(bundle.marginProfit),
-              color: (bundle.marginProfit ?? 0) < 0 ? red : green,
+              color: (bundle.report.profit ?? 0) < 0 ? red : green,
             ),
           ],
         ),
-        if (marginNote != null) ...[
+        for (final note in [?costNote, ?stockNote]) ...[
           pw.SizedBox(height: 4),
-          pw.Text(
-            marginNote,
-            style: const pw.TextStyle(fontSize: 8, color: grey),
-          ),
+          pw.Text(note, style: const pw.TextStyle(fontSize: 8, color: grey)),
         ],
         pw.SizedBox(height: 14),
         pw.Text(

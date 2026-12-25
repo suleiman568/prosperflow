@@ -59,6 +59,10 @@ class ReportData {
     required this.salesCount,
     required this.expensesTotal,
     required this.expensesCount,
+    required this.stockExpensesTotal,
+    required this.costedSalesTotal,
+    required this.goodsCost,
+    required this.missingCostCount,
     required this.topProducts,
     required this.paymentBuckets,
   });
@@ -67,10 +71,32 @@ class ReportData {
   final int salesCount;
   final int expensesTotal;
   final int expensesCount;
+
+  /// The part of [expensesTotal] filed under "Stock": goods bought to sell.
+  final int stockExpensesTotal;
+
+  /// The part of [salesTotal] whose buying cost was recorded. Smaller than
+  /// it only while sales from before cost tracking are in the period.
+  final int costedSalesTotal;
+
+  /// What the goods in [costedSalesTotal] cost to buy.
+  final int goodsCost;
+
+  /// Sales with no recorded buying cost, which [profit] leaves out.
+  final int missingCostCount;
+
   final List<TopProduct> topProducts;
   final List<PaymentBucket> paymentBuckets;
 
-  int get profit => salesTotal - expensesTotal;
+  /// Expenses that come off [profit]. Stock purchases don't: goods come off as
+  /// [goodsCost] when they are sold, and would otherwise be counted twice.
+  int get runningExpenses => expensesTotal - stockExpensesTotal;
+
+  /// Sales − cost of the goods sold − running expenses. Null when there are
+  /// sales but no buying cost for any of them, so profit can't be known.
+  int? get profit => salesCount > 0 && missingCostCount == salesCount
+      ? null
+      : costedSalesTotal - goodsCost - runningExpenses;
 }
 
 /// The app's single data access surface. Screens only talk to this.
@@ -488,6 +514,21 @@ ReportData buildReport({
 }) {
   final salesTotal = sales.fold(0, (sum, s) => sum + s.total);
 
+  var costedSalesTotal = 0;
+  var goodsCost = 0;
+  var missingCostCount = 0;
+  for (final sale in sales) {
+    final profit = sale.profit;
+    if (profit == null) {
+      missingCostCount++;
+      continue;
+    }
+    costedSalesTotal += sale.total;
+    // Taken from the sale's own profit rather than worked out again, so half
+    // quantities round the same way here as in the sales history.
+    goodsCost += sale.total - profit;
+  }
+
   final byMethod = {for (final m in PaymentMethod.values) m: 0};
   for (final sale in sales) {
     final bucket =
@@ -518,6 +559,12 @@ ReportData buildReport({
     salesCount: sales.length,
     expensesTotal: expenses.fold(0, (sum, e) => sum + e.amount),
     expensesCount: expenses.length,
+    stockExpensesTotal: expenses
+        .where((e) => e.category == ExpenseCategory.stock)
+        .fold(0, (sum, e) => sum + e.amount),
+    costedSalesTotal: costedSalesTotal,
+    goodsCost: goodsCost,
+    missingCostCount: missingCostCount,
     topProducts: topProducts,
     paymentBuckets: [
       for (final method in PaymentMethod.values)

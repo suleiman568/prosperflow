@@ -267,13 +267,13 @@ class _ReportsScreenState extends State<ReportsScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(AppShape.cardRadius),
-            color: profit >= 0 ? AppColors.positive : AppColors.negative,
+            color: (profit ?? 0) >= 0 ? AppColors.positive : AppColors.negative,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                profit >= 0 ? 'NET PROFIT' : 'NET LOSS',
+                (profit ?? 0) >= 0 ? 'NET PROFIT' : 'NET LOSS',
                 style: AppText.style(
                   FontWeight.w700,
                   11,
@@ -281,10 +281,35 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 ),
               ),
               const SizedBox(height: AppShape.gapXs),
-              MoneyText(profit.abs(), style: AppText.moneyHero),
-              const SizedBox(height: 6),
+              MoneyText.raw(
+                profit == null
+                    ? '—'
+                    : '${formatNaira(profit.abs())}'
+                          '${report.missingCostCount > 0 ? '*' : ''}',
+                style: AppText.moneyHero,
+              ),
+              const SizedBox(height: AppShape.gapSm),
+              _ProfitLine(
+                label: report.missingCostCount > 0
+                    ? 'Sales with a buying cost'
+                    : 'Sales',
+                amount: formatNaira(report.costedSalesTotal),
+              ),
+              _ProfitLine(
+                label: 'What those goods cost you',
+                amount: '− ${formatNaira(report.goodsCost)}',
+              ),
+              _ProfitLine(
+                label: report.stockExpensesTotal > 0
+                    ? 'Expenses, without Stock'
+                    : 'Expenses',
+                amount: '− ${formatNaira(report.runningExpenses)}',
+              ),
+              const SizedBox(height: AppShape.gapSm),
               Text(
-                profit >= 0
+                profit == null
+                    ? 'No buying cost was saved for these sales.'
+                    : profit >= 0
                     ? "📈 You're on track! Great $_periodWord."
                     : '⚠ Spending more than you earn.',
                 style: AppText.style(
@@ -296,6 +321,18 @@ class _ReportsScreenState extends State<ReportsScreen> {
             ],
           ),
         ),
+        if (report.missingCostCount > 0)
+          _ProfitNote(
+            '* profit leaves out '
+            '${countNoun(report.missingCostCount, 'sale')} with no buying '
+            'cost saved',
+          ),
+        if (report.stockExpensesTotal > 0)
+          _ProfitNote(
+            'Stock expenses (${formatNaira(report.stockExpensesTotal)}) are '
+            'not taken off profit. The cost of goods comes off when you sell '
+            'them.',
+          ),
         const SizedBox(height: AppShape.cardGap),
         Row(
           children: [
@@ -795,6 +832,45 @@ class _PeriodPill extends StatelessWidget {
       ),
     );
   }
+}
+
+/// One step of the sum behind the net profit figure, inside its card.
+class _ProfitLine extends StatelessWidget {
+  const _ProfitLine({required this.label, required this.amount});
+
+  final String label;
+  final String amount;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = AppText.style(FontWeight.w600, 12, Colors.white);
+    return Padding(
+      padding: const EdgeInsets.only(top: 3),
+      child: Row(
+        children: [
+          Expanded(child: Text(label, style: style)),
+          const SizedBox(width: AppShape.gapSm),
+          Text(amount, style: style),
+        ],
+      ),
+    );
+  }
+}
+
+/// Small print under the profit card, for what the figure leaves out.
+class _ProfitNote extends StatelessWidget {
+  const _ProfitNote(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 6),
+    child: Text(
+      text,
+      style: AppText.style(FontWeight.w600, 11, AppColors.textSecondary),
+    ),
+  );
 }
 
 class _TotalsCard extends StatelessWidget {
