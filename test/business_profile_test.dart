@@ -245,6 +245,7 @@ void main() {
     raw.execute('''
       DROP TABLE business_profiles;
       DROP TABLE manager_settings;
+      DROP TABLE activity_log;
       ALTER TABLE sales DROP COLUMN deleted;
       ALTER TABLE sales DROP COLUMN updated_at;
       PRAGMA user_version = 9;

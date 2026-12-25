@@ -49,6 +49,7 @@ class MemoryStore implements DataStore {
       _deletedIds.clear();
       _profile = null;
       _adjustments.clear();
+      _money.clear();
       _saleChanges.clear();
       _deletedSales.clear();
       _managerPinHash = null;
@@ -411,7 +412,9 @@ class MemoryStore implements DataStore {
   Stream<List<StockEvent>> watchStockHistory({
     String? productId,
     required int limit,
-  }) => _watch(() {
+  }) => _watch(() => latestEvents(_stockEvents(productId), limit));
+
+  List<StockEvent> _stockEvents(String? productId) {
     final products = {for (final p in _products) p.id: p};
     bool wanted(String id) => productId == null || id == productId;
     List<StockEvent> eventsOf(Sale sale, {required bool deleted}) =>
@@ -421,7 +424,7 @@ class MemoryStore implements DataStore {
           changedAt: _saleChanges[sale.id],
           deleted: deleted,
         );
-    return latestStockEvents([
+    return [
       for (final a in _adjustments)
         if (wanted(a.productId))
           stockEventOfAdjustment(
@@ -437,8 +440,38 @@ class MemoryStore implements DataStore {
         if (wanted(sale.productId)) ...eventsOf(sale, deleted: false),
       for (final sale in _deletedSales)
         if (wanted(sale.productId)) ...eventsOf(sale, deleted: true),
-    ], limit);
-  });
+    ];
+  }
+
+  final _money = <MoneyEvent>[];
+  String _phoneName = 'Phone MEM0';
+
+  void _logMoney(MoneyEventKind kind, int amount, String title, DateTime at) =>
+      _money.add(
+        MoneyEvent(
+          id: _uuid.v4(),
+          kind: kind,
+          amount: amount,
+          title: title,
+          phone: _phoneName,
+          at: at,
+        ),
+      );
+
+  @override
+  Stream<List<MoneyEvent>> watchMoneyHistory({required int limit}) =>
+      _watch(() => latestEvents(_money, limit));
+
+  @override
+  Stream<List<HistoryEvent>> watchHistory({required int limit}) => _watch(
+    () => latestEvents<HistoryEvent>([..._stockEvents(null), ..._money], limit),
+  );
+
+  @override
+  Future<String> phoneName() async => _phoneName;
+
+  @override
+  Future<void> savePhoneName(String name) async => _phoneName = name;
 
   String? _managerPinHash;
   PinAttempts _pinAttempts = PinAttempts.none;
@@ -514,21 +547,36 @@ class MemoryStore implements DataStore {
     required ExpenseCategory category,
     required DateTime spentOn,
   }) async {
-    _expenses.add(
-      Expense(
-        id: _uuid.v4(),
-        description: description,
-        amount: amount,
-        category: category,
-        spentOn: spentOn,
-      ),
+    final expense = Expense(
+      id: _uuid.v4(),
+      description: description,
+      amount: amount,
+      category: category,
+      spentOn: spentOn,
+    );
+    _expenses.add(expense);
+    final now = DateTime.now();
+    _logMoney(
+      MoneyEventKind.expenseAdded,
+      amount,
+      expenseLogTitle(expense, now),
+      now,
     );
     _notify();
   }
 
   @override
   Future<void> deleteExpense(String id) async {
-    _expenses.removeWhere((e) => e.id == id);
+    final index = _expenses.indexWhere((e) => e.id == id);
+    if (index == -1) return;
+    final expense = _expenses.removeAt(index);
+    final now = DateTime.now();
+    _logMoney(
+      MoneyEventKind.expenseDeleted,
+      expense.amount,
+      expenseLogTitle(expense, now),
+      now,
+    );
     _notify();
   }
 
@@ -542,8 +590,15 @@ class MemoryStore implements DataStore {
   @override
   Future<void> markCreditPaid(String saleId) async {
     final index = _credits.indexWhere((c) => c.saleId == saleId);
+    if (index == -1 || _credits[index].status == CreditStatus.paid) return;
     final credit = _credits[index];
     final now = DateTime.now();
+    _logMoney(
+      MoneyEventKind.creditPaid,
+      credit.amount,
+      credit.customerName,
+      now,
+    );
     _credits[index] = Credit(
       saleId: credit.saleId,
       customerName: credit.customerName,

@@ -244,7 +244,7 @@ class _Header extends StatelessWidget {
             child: ScreenTitle('Products', overflow: TextOverflow.ellipsis),
           ),
           IconButton(
-            tooltip: 'Stock history',
+            tooltip: 'History',
             onPressed: () =>
                 Navigator.of(context).push(StockHistoryScreen.routeFor()),
             icon: const Icon(

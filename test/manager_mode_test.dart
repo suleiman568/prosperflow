@@ -5,6 +5,8 @@ import 'package:prosperflow/src/data/memory_store.dart';
 import 'package:prosperflow/src/data/models.dart';
 import 'package:prosperflow/src/manager/manager_lock.dart';
 import 'package:prosperflow/src/manager/manager_pin.dart';
+import 'package:prosperflow/src/screens/credits/credits_screen.dart';
+import 'package:prosperflow/src/screens/expenses/expenses_screen.dart';
 import 'package:prosperflow/src/screens/manager/manager_screen.dart';
 import 'package:prosperflow/src/screens/products/products_screen.dart';
 import 'package:prosperflow/src/screens/reports/reports_screen.dart';
@@ -243,6 +245,58 @@ void main() {
       expect(pinDialog, findsOneWidget);
       expect(find.text('Manager unlocked'), findsNothing);
     });
+  });
+
+  testWidgets('deleting an expense needs the PIN; adding one does not', (
+    tester,
+  ) async {
+    final store = await pump(tester, const ExpensesScreen());
+    final before = (await store.watchExpenses().first).length;
+    await chooseFromFirstCard(tester, 'Delete');
+    expect(pinDialog, findsOneWidget);
+    await typePin(tester, pin);
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await tester.pumpAndSettle();
+    expect(await store.watchExpenses().first, hasLength(before - 1));
+    expect(
+      (await store.watchMoneyHistory(limit: 9).first).single.kind,
+      MoneyEventKind.expenseDeleted,
+    );
+  });
+
+  testWidgets('marking a credit paid needs no PIN and shows in the history', (
+    tester,
+  ) async {
+    final store = await pump(tester, const CreditsScreen());
+    await store.savePhoneName('Front counter');
+    await tester.tap(find.textContaining('Mark as Paid').first);
+    await tester.pumpAndSettle();
+    expect(pinDialog, findsNothing);
+
+    await pumpWithStore(
+      tester,
+      const StockHistoryScreen(key: Key('fresh')),
+      store: store,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Money'));
+    await tester.pumpAndSettle();
+    expect(find.text('Chioma Ojo'), findsOneWidget);
+    expect(find.text('+₦18,400'), findsOneWidget);
+    expect(find.textContaining('Front counter'), findsOneWidget);
+    expect(find.text('Bottled Water (500ml)'), findsNothing);
+  });
+
+  testWidgets('naming the phone needs the PIN', (tester) async {
+    final store = await pump(tester, const ManagerScreen());
+    await tester.tap(find.text('Rename'));
+    await tester.pumpAndSettle();
+    await typePin(tester, pin);
+    await tester.enterText(find.byType(TextField), 'Back store');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(await store.phoneName(), 'Back store');
+    expect(find.text('Back store'), findsOneWidget);
   });
 
   group('Sales', () {

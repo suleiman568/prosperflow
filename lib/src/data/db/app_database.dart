@@ -221,6 +221,32 @@ class ManagerSettings extends Table {
   Set<Column> get primaryKey => {id};
 }
 
+/// Credit payments and expenses as they were recorded (v12), for the history.
+///
+/// Append-only: rows are written once and never edited, here or on the
+/// server, so two phones' logs merge by union and nothing done later can
+/// change what a row says happened.
+@DataClassName('ActivityRow')
+class ActivityLog extends Table {
+  TextColumn get id => text()();
+
+  /// A [MoneyEventKind] name.
+  TextColumn get kind => text()();
+  IntColumn get amount => integer()();
+  TextColumn get title => text()();
+
+  /// The name of the phone it was recorded on, at the time.
+  TextColumn get phone => text()();
+
+  /// The credit's sale id or the expense's id.
+  TextColumn get refId => text()();
+  DateTimeColumn get createdAt => dateTime()();
+  BoolColumn get synced => boolean().withDefault(const Constant(false))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
 /// Small key/value side table for local bookkeeping that is not the
 /// trader's data: which trader this database belongs to, and (once pulls
 /// land) the per-entity sync cursors.
@@ -293,13 +319,14 @@ class Outbox extends Table {
     Receipts,
     BusinessProfiles,
     ManagerSettings,
+    ActivityLog,
   ],
 )
 class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
   @override
-  int get schemaVersion => 11;
+  int get schemaVersion => 12;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -424,6 +451,10 @@ class AppDatabase extends _$AppDatabase {
         }
         // From below v6 the table was just created with today's definition.
         if (from >= 6) await m.alterTable(TableMigration(stockAdjustments));
+      }
+      if (from < 12) {
+        // v12: the log of credit payments and expenses.
+        await m.createTable(activityLog);
       }
     },
   );

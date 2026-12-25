@@ -7,6 +7,7 @@ import '../data/db/app_database.dart';
 import '../utils/qty.dart';
 import '../utils/streams.dart';
 import '../data/drift_store.dart';
+import '../data/models.dart' show MoneyEventKind;
 import '../telemetry/error_reporter.dart';
 import 'sync_backend.dart';
 import 'sync_errors.dart';
@@ -84,7 +85,7 @@ class StuckItem {
   final int seq;
 
   /// `sale`, `credit`, `expense`, `product`, `stock_adjustment`, `receipt`,
-  /// `business_profile` or `manager_settings`.
+  /// `business_profile`, `manager_settings` or `activity`.
   final String entity;
 
   /// What the trader will recognise: the product sold, the expense, etc.
@@ -218,6 +219,7 @@ class DriftSyncEngine implements SyncEngine {
     'credit',
     'business_profile',
     'manager_settings',
+    'activity',
   ];
 
   /// How far each pull rewinds before resuming.
@@ -745,6 +747,14 @@ class DriftSyncEngine implements SyncEngine {
       case 'credit':
         // A credit is keyed by its sale's id.
         keys.add('sale:${row.entityId}');
+      case 'activity':
+        // A history entry waits for the payment or expense it describes, so
+        // no other phone reads "Credit paid" beside a credit still owed.
+        final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+        final about = payload['kind'] == MoneyEventKind.creditPaid.name
+            ? 'credit'
+            : 'expense';
+        keys.add('$about:${payload['ref_id']}');
     }
     return keys;
   }
@@ -830,6 +840,11 @@ class DriftSyncEngine implements SyncEngine {
       ),
       'business_profile' => ('Business details', null, null),
       'manager_settings' => ('Manager PIN', null, null),
+      'activity' => (
+        'History: ${p['title']}',
+        p['amount'] as int?,
+        p['created_at'] as String?,
+      ),
       _ => (row.entity, null, null),
     };
     return StuckItem(
@@ -1115,6 +1130,9 @@ class DriftSyncEngine implements SyncEngine {
         await (_db.update(_db.managerSettings)
               ..where((s) => s.id.equals(entityId)))
             .write(const ManagerSettingsCompanion(synced: Value(true)));
+      case 'activity':
+        await (_db.update(_db.activityLog)..where((a) => a.id.equals(entityId)))
+            .write(const ActivityLogCompanion(synced: Value(true)));
     }
   }
 

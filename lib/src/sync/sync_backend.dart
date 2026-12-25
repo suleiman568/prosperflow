@@ -129,6 +129,7 @@ class SupabaseSyncBackend implements SyncBackend {
     'receipt': 'receipts',
     'business_profile': 'business_profiles',
     'manager_settings': 'manager_settings',
+    'activity': 'activity_log',
   };
 
   @override

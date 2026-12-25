@@ -63,6 +63,8 @@ class PullIngest {
             await _businessProfile(row);
           case 'manager_settings':
             await _managerSettings(row);
+          case 'activity':
+            await _activity(row);
         }
       }
     });
@@ -197,6 +199,22 @@ class PullIngest {
           ),
         );
   }
+
+  Future<void> _activity(Map<String, dynamic> row) => db
+      .into(db.activityLog)
+      .insertOnConflictUpdate(
+        // No check for unpushed edits: a log entry is never edited.
+        ActivityLogCompanion.insert(
+          id: row['id'] as String,
+          kind: row['kind'] as String,
+          amount: row['amount'] as int,
+          title: row['title'] as String,
+          phone: row['phone'] as String,
+          refId: row['ref_id'] as String,
+          createdAt: DateTime.parse(row['created_at'] as String),
+          synced: const Value(true),
+        ),
+      );
 
   Future<void> _expense(Map<String, dynamic> row) async {
     final id = row['id'] as String;

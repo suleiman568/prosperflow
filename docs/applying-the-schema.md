@@ -13,7 +13,7 @@ starting up.
 
 | | |
 |---|---|
-| Applies | `supabase/schema.sql` (362 lines) |
+| Applies | `supabase/schema.sql` (389 lines) |
 | Safe to re-run | Yes, as a whole — except the state step 1 checks for |
 | Needs | Project owner access |
 
@@ -90,7 +90,7 @@ psql "$DATABASE_URL" -f supabase/schema.sql
 - **Symptom** an error naming a table that does not exist means the file was run
   in pieces. Start over with the full file.
 
-## 3. Verify: the watermark column and trigger exist on all eight tables
+## 3. Verify: the watermark column and trigger exist on all nine tables
 
 This is what every pull cursor reads. The trigger count matters as much as the
 column: the reason this column exists at all is that `received_at` was a column
@@ -111,13 +111,13 @@ where c.table_schema = 'public'
 order by c.table_name;
 ```
 
-- **Expect** exactly eight rows — `business_profiles`, `credits`,
+- **Expect** exactly nine rows — `activity_log`, `business_profiles`, `credits`,
   `expenses`, `manager_settings`, `products`, `receipts`, `sales`, `stock_adjustments` — each with `trigger_rows = 2`. Two because
   `information_schema` lists one row per event, and the trigger fires
   `before insert or update`.
 - **Symptom** `trigger_rows = 1` is the dangerous result: the watermark would
   move on insert and not on edit, which is exactly the bug this column
-  replaced. Fewer than eight rows means the `do $$` block did not complete.
+  replaced. Fewer than nine rows means the `do $$` block did not complete.
 
 ## 4. Verify: the trigger actually fires on an update
 
@@ -178,7 +178,7 @@ where schemaname = 'public'
 order by tablename;
 ```
 
-- **Expect** eight rows. Seven read `(trader_id, server_updated_at, id)`;
+- **Expect** nine rows. Eight read `(trader_id, server_updated_at, id)`;
   `credits` reads `(trader_id, server_updated_at, sale_id)`, because credits are
   keyed on the sale they belong to.
 - **Symptom** a two-column index, or the columns in another order. Nothing looks
@@ -203,12 +203,14 @@ left join pg_policies p
 where t.schemaname = 'public'
   and t.tablename in
       ('products', 'sales', 'expenses', 'credits', 'stock_adjustments',
-       'receipts', 'business_profiles', 'manager_settings')
+       'receipts', 'business_profiles', 'manager_settings',
+       'activity_log')
 order by t.tablename;
 ```
 
-- **Expect** eight rows, every `rowsecurity` true, each with one policy for
-  `cmd = ALL` and `roles = {authenticated}`.
+- **Expect** ten rows, every `rowsecurity` true and `roles = {authenticated}`.
+  Eight tables have one policy for `cmd = ALL`. `activity_log` has two, for
+  `SELECT` and `INSERT`: phones may add to the log but not rewrite it.
 - **Symptom** `rowsecurity = false` on any table means every trader's rows are
   readable by every other signed-in trader. A null `policyname` with security
   enabled is the opposite failure: nothing is readable and every push fails.
@@ -247,6 +249,10 @@ Manager mode adds one more: `manager_settings`, and `deleted` and `updated_at`
 on `sales`, must exist before a phone runs that build, and every phone should
 then be updated. A phone on an older build still counts sales deleted
 elsewhere, and stops syncing once it is sent half a unit of a stock change.
+
+The log of credit payments and expenses adds `activity_log`. A live project
+that already has manager mode doesn't need the whole file for it:
+`supabase/activity-log.sql` holds only what is new.
 
 ## If you need to go back
 

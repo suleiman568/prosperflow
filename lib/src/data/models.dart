@@ -32,8 +32,52 @@ enum StockReduction {
 /// What moved a product's stock, one kind per sort of row in stock history.
 enum StockEventKind { opening, added, reduced, sale, saleDeleted }
 
+/// Something the shop's history shows: a [StockEvent] or a [MoneyEvent].
+sealed class HistoryEvent {
+  const HistoryEvent();
+
+  /// Unique within a history.
+  String get id;
+  DateTime get at;
+}
+
+/// What a [MoneyEvent] records. The names are stored and synced.
+enum MoneyEventKind { creditPaid, expenseAdded, expenseDeleted }
+
+/// A credit payment or an expense, as it was logged at the time.
+///
+/// Written once and never changed, unlike the credit or expense it describes:
+/// editing the sale or deleting the expense later leaves the entry standing.
+class MoneyEvent extends HistoryEvent {
+  const MoneyEvent({
+    required this.id,
+    required this.kind,
+    required this.amount,
+    required this.title,
+    required this.phone,
+    required this.at,
+  });
+
+  @override
+  final String id;
+  final MoneyEventKind kind;
+
+  /// Whole Naira, always positive.
+  final int amount;
+
+  /// The customer who paid, or what the expense was for.
+  final String title;
+
+  /// The name of the shop phone it was recorded on.
+  final String phone;
+
+  /// When it was recorded, by that phone's clock.
+  @override
+  final DateTime at;
+}
+
 /// One movement in a product's stock history.
-class StockEvent {
+class StockEvent extends HistoryEvent {
   const StockEvent({
     required this.id,
     required this.kind,
@@ -49,6 +93,7 @@ class StockEvent {
 
   /// Unique within a history: a deleted sale appears twice, once as the sale
   /// and once as its deletion.
+  @override
   final String id;
   final StockEventKind kind;
   final String productId;
@@ -57,6 +102,7 @@ class StockEvent {
 
   /// Signed: positive put stock in, negative took it out.
   final double delta;
+  @override
   final DateTime at;
 
   /// Why stock was reduced; null for other kinds, and for a reason written by

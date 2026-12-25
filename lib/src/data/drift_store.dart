@@ -43,6 +43,10 @@ class DriftStore implements DataStore {
   /// Meta key holding the last receipt sequence number this phone issued.
   static const receiptSeqKey = 'receipt_seq';
 
+  /// Meta key holding this phone's name in the history. About the phone, not
+  /// the trader, like [receiptCodeKey].
+  static const phoneNameKey = 'phone_name';
+
   /// Meta key holding wrong manager PIN entries, as "count|time".
   static const pinAttemptsKey = 'pin_attempts';
 
@@ -134,6 +138,7 @@ class DriftStore implements DataStore {
         await db.delete(db.receipts).go();
         await db.delete(db.businessProfiles).go();
         await db.delete(db.managerSettings).go();
+        await db.delete(db.activityLog).go();
         await (db.delete(
           db.meta,
         )..where((m) => m.key.equals(pinAttemptsKey))).go();
@@ -434,21 +439,112 @@ class DriftStore implements DataStore {
   /// Issues this phone's next receipt number. Call inside the transaction
   /// that saves the receipt, so a failed save gives its number back.
   Future<String> _nextReceiptNumber() async {
-    Future<String?> read(String key) async => (await (db.select(
-      db.meta,
-    )..where((m) => m.key.equals(key))).getSingleOrNull())?.value;
-    Future<void> write(String key, String value) => db
-        .into(db.meta)
-        .insertOnConflictUpdate(MetaCompanion.insert(key: key, value: value));
-
-    var code = await read(receiptCodeKey);
-    if (code == null) {
-      code = newReceiptDeviceCode();
-      await write(receiptCodeKey, code);
-    }
-    final seq = (int.tryParse(await read(receiptSeqKey) ?? '') ?? 0) + 1;
-    await write(receiptSeqKey, '$seq');
+    final code = await _deviceCode();
+    final seq = (int.tryParse(await _readMeta(receiptSeqKey) ?? '') ?? 0) + 1;
+    await _writeMeta(receiptSeqKey, '$seq');
     return formatReceiptNumber(code, seq);
+  }
+
+  Future<String?> _readMeta(String key) async => (await (db.select(
+    db.meta,
+  )..where((m) => m.key.equals(key))).getSingleOrNull())?.value;
+
+  Future<void> _writeMeta(String key, String value) => db
+      .into(db.meta)
+      .insertOnConflictUpdate(MetaCompanion.insert(key: key, value: value));
+
+  /// This phone's code, picked on first use.
+  Future<String> _deviceCode() => db.transaction(() async {
+    final saved = await _readMeta(receiptCodeKey);
+    if (saved != null) return saved;
+    final code = newReceiptDeviceCode();
+    await _writeMeta(receiptCodeKey, code);
+    return code;
+  });
+
+  @override
+  Future<String> phoneName() async =>
+      await _readMeta(phoneNameKey) ?? 'Phone ${await _deviceCode()}';
+
+  @override
+  Future<void> savePhoneName(String name) => _writeMeta(phoneNameKey, name);
+
+  /// Logs a credit payment or an expense. Call inside the transaction that
+  /// makes the change, so neither is ever saved without the other.
+  Future<void> _logMoney(
+    MoneyEventKind kind, {
+    required int amount,
+    required String title,
+    required String refId,
+    required DateTime now,
+  }) async {
+    final id = _uuid.v4();
+    final phone = await phoneName();
+    await db
+        .into(db.activityLog)
+        .insert(
+          ActivityLogCompanion.insert(
+            id: id,
+            kind: kind.name,
+            amount: amount,
+            title: title,
+            phone: phone,
+            refId: refId,
+            createdAt: now,
+          ),
+        );
+    await _appendOutbox('activity', id, 'create', {
+      'id': id,
+      'kind': kind.name,
+      'amount': amount,
+      'title': title,
+      'phone': phone,
+      'ref_id': refId,
+      'created_at': now.toIso8601String(),
+    });
+  }
+
+  @override
+  Stream<List<MoneyEvent>> watchMoneyHistory({required int limit}) => db
+      .customSelect('SELECT 1', readsFrom: {db.activityLog})
+      .watch()
+      .asyncMap((_) => _moneyHistory(limit));
+
+  @override
+  Stream<List<HistoryEvent>> watchHistory({required int limit}) => db
+      .customSelect(
+        'SELECT 1',
+        readsFrom: {db.activityLog, db.stockAdjustments, db.sales, db.products},
+      )
+      .watch()
+      .asyncMap(
+        (_) async => latestEvents<HistoryEvent>([
+          ...await _stockHistory(null, limit),
+          ...await _moneyHistory(limit),
+        ], limit),
+      );
+
+  Future<List<MoneyEvent>> _moneyHistory(int limit) async {
+    final rows =
+        await (db.select(db.activityLog)
+              // A kind only a newer version knows is left for that version.
+              ..where(
+                (a) => a.kind.isIn(MoneyEventKind.values.map((k) => k.name)),
+              )
+              ..orderBy([(a) => OrderingTerm.desc(a.createdAt)])
+              ..limit(limit))
+            .get();
+    return latestEvents([
+      for (final row in rows)
+        MoneyEvent(
+          id: row.id,
+          kind: MoneyEventKind.values.byName(row.kind),
+          amount: row.amount,
+          title: row.title,
+          phone: row.phone,
+          at: row.createdAt,
+        ),
+    ], limit);
   }
 
   @override
@@ -794,7 +890,7 @@ class DriftStore implements DataStore {
       for (final row in [...await sold.get(), ...await deleted.get()])
         row.id: row,
     };
-    return latestStockEvents([
+    return latestEvents([
       for (final a in await adjustments.get())
         stockEventOfAdjustment(
           id: a.id,
@@ -1043,6 +1139,22 @@ class DriftStore implements DataStore {
         'spent_on': spentOn.toIso8601String(),
         'updated_at': now.toIso8601String(),
       });
+      await _logMoney(
+        MoneyEventKind.expenseAdded,
+        amount: amount,
+        title: expenseLogTitle(
+          Expense(
+            id: id,
+            description: description,
+            amount: amount,
+            category: category,
+            spentOn: spentOn,
+          ),
+          now,
+        ),
+        refId: id,
+        now: now,
+      );
     });
   }
 
@@ -1050,6 +1162,11 @@ class DriftStore implements DataStore {
   Future<void> deleteExpense(String id) async {
     final now = DateTime.now();
     await db.transaction(() async {
+      final row =
+          await (db.select(db.expenses)
+                ..where((e) => e.id.equals(id) & e.deleted.equals(false)))
+              .getSingleOrNull();
+      if (row == null) return; // already deleted: nothing more to log
       await (db.update(db.expenses)..where((e) => e.id.equals(id))).write(
         ExpensesCompanion(
           deleted: const Value(true),
@@ -1062,6 +1179,13 @@ class DriftStore implements DataStore {
         'deleted': true,
         'updated_at': now.toIso8601String(),
       });
+      await _logMoney(
+        MoneyEventKind.expenseDeleted,
+        amount: row.amount,
+        title: expenseLogTitle(_expense(row), now),
+        refId: id,
+        now: now,
+      );
     });
   }
 
@@ -1094,6 +1218,11 @@ class DriftStore implements DataStore {
   Future<void> markCreditPaid(String saleId) async {
     final now = DateTime.now();
     await db.transaction(() async {
+      final row = await (db.select(
+        db.credits,
+      )..where((c) => c.saleId.equals(saleId))).getSingleOrNull();
+      // A second tap must not log a second payment.
+      if (row == null || row.status == CreditStatus.paid) return;
       await (db.update(
         db.credits,
       )..where((c) => c.saleId.equals(saleId))).write(
@@ -1110,6 +1239,13 @@ class DriftStore implements DataStore {
         'paid_at': now.toIso8601String(),
         'updated_at': now.toIso8601String(),
       });
+      await _logMoney(
+        MoneyEventKind.creditPaid,
+        amount: row.amount,
+        title: row.customerName,
+        refId: saleId,
+        now: now,
+      );
     });
   }
 

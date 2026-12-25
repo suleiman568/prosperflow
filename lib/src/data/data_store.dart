@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../utils/dates.dart';
 import '../utils/qty.dart';
 import 'models.dart';
 
@@ -207,6 +208,20 @@ abstract class DataStore {
     required int limit,
   });
 
+  /// The latest [limit] credit payments and expenses recorded, newest first.
+  /// Each says which phone it was recorded on.
+  Stream<List<MoneyEvent>> watchMoneyHistory({required int limit});
+
+  /// Stock and money together: the latest [limit] of both, newest first.
+  Stream<List<HistoryEvent>> watchHistory({required int limit});
+
+  /// What this phone calls itself in the history. Until it is named, "Phone"
+  /// and the code its receipt numbers start with.
+  Future<String> phoneName();
+
+  /// Names this phone. Entries already logged keep the name they had.
+  Future<void> savePhoneName(String name);
+
   /// The hash of the manager PIN, or null when none is set.
   Stream<String?> watchManagerPinHash();
 
@@ -285,8 +300,8 @@ DateTime? periodStart(ReportPeriod period, DateTime now) => switch (period) {
   ReportPeriod.all => null,
 };
 
-/// Merges stock movements into one history: newest first, at most [limit].
-List<StockEvent> latestStockEvents(Iterable<StockEvent> events, int limit) {
+/// Merges events into one history: newest first, at most [limit].
+List<T> latestEvents<T extends HistoryEvent>(Iterable<T> events, int limit) {
   final sorted = events.toList()
     ..sort((a, b) {
       final byTime = b.at.compareTo(a.at);
@@ -294,6 +309,13 @@ List<StockEvent> latestStockEvents(Iterable<StockEvent> events, int limit) {
     });
   return sorted.take(limit).toList();
 }
+
+/// What the log calls an expense. An expense dated to another day says so,
+/// because backdating is worth a manager's notice.
+String expenseLogTitle(Expense expense, DateTime now) =>
+    startOfToday(expense.spentOn) == startOfToday(now)
+    ? expense.description
+    : '${expense.description} (for ${formatDayMonthYear(expense.spentOn)})';
 
 /// The rows a sale contributes to stock history: the sale, and once deleted,
 /// the stock coming back. Together a history's deltas still add up to the

@@ -243,6 +243,23 @@ create table if not exists public.manager_settings (
   constraint manager_settings_one_per_trader check (id = trader_id)
 );
 
+-- v12 addition: credit payments and expenses as they were recorded, for the
+-- history. Run BEFORE shipping v12 clients: they pull this table on every
+-- sync. An existing project can run activity-log.sql alone instead. Its
+-- policies further down allow reading and adding only: a log that a phone
+-- could rewrite would not be worth much.
+create table if not exists public.activity_log (
+  id uuid primary key,
+  trader_id uuid not null references auth.users (id) on delete cascade,
+  kind text not null,                -- creditPaid, expenseAdded, expenseDeleted
+  amount integer not null,           -- whole naira
+  title text not null,               -- the customer, or what the expense was
+  phone text not null,               -- the shop phone it was recorded on
+  ref_id uuid not null,              -- the credit's sale, or the expense
+  created_at timestamptz not null,   -- device clock
+  received_at timestamptz not null default now()
+);
+
 -- v5 addition: a true server-clock watermark, for delta pulls.
 --
 -- Neither existing column can serve as a pull cursor. `received_at` is a
@@ -275,7 +292,8 @@ declare
 begin
   foreach t in array array['products', 'sales', 'expenses', 'credits',
                            'stock_adjustments', 'receipts',
-                           'business_profiles', 'manager_settings'] loop
+                           'business_profiles', 'manager_settings',
+                           'activity_log'] loop
     -- credits are keyed on the sale they belong to; everything else on id.
     pk := case when t = 'credits' then 'sale_id' else 'id' end;
 
@@ -316,6 +334,7 @@ alter table public.credits enable row level security;
 alter table public.receipts enable row level security;
 alter table public.business_profiles enable row level security;
 alter table public.manager_settings enable row level security;
+alter table public.activity_log enable row level security;
 
 drop policy if exists "traders manage own products" on public.products;
 create policy "traders manage own products" on public.products
@@ -359,4 +378,14 @@ create policy "traders manage own manager settings"
   on public.manager_settings
   for all to authenticated
   using (trader_id = (select auth.uid()))
+  with check (trader_id = (select auth.uid()));
+
+drop policy if exists "traders read own activity" on public.activity_log;
+create policy "traders read own activity" on public.activity_log
+  for select to authenticated
+  using (trader_id = (select auth.uid()));
+
+drop policy if exists "traders add own activity" on public.activity_log;
+create policy "traders add own activity" on public.activity_log
+  for insert to authenticated
   with check (trader_id = (select auth.uid()));

@@ -58,7 +58,7 @@ class _ManagerScreenState extends State<ManagerScreen> {
       title: 'Turn off the PIN?',
       message:
           'Anyone using your phones will be able to reduce stock, change '
-          'prices, and edit or delete sales.',
+          'prices, edit or delete sales, and delete expenses.',
       confirmLabel: 'Turn off',
       destructive: true,
     );
@@ -117,7 +117,7 @@ class _ManagerScreenState extends State<ManagerScreen> {
                           'Reduce stock',
                           'Change buying or selling prices',
                           'Edit or delete a sale',
-                          'Delete a product',
+                          'Delete a product or an expense',
                         ],
                       ),
                       const SizedBox(height: AppShape.cardGap),
@@ -128,9 +128,13 @@ class _ManagerScreenState extends State<ManagerScreen> {
                         lines: [
                           'Record sales',
                           'Add stock and new products',
-                          'See prices, profit and stock history',
+                          'Add expenses and mark credits as paid. The '
+                              'history shows each one and which phone',
+                          'See prices, profit and history',
                         ],
                       ),
+                      const SizedBox(height: AppShape.cardGap),
+                      const _PhoneName(),
                       const SizedBox(height: 22),
                       if (!isOn)
                         PrimaryButton(
@@ -164,6 +168,128 @@ class _ManagerScreenState extends State<ManagerScreen> {
   }
 }
 
+/// What this phone is called in the history, so an entry says "Front counter"
+/// rather than a code.
+class _PhoneName extends StatefulWidget {
+  const _PhoneName();
+
+  @override
+  State<_PhoneName> createState() => _PhoneNameState();
+}
+
+class _PhoneNameState extends State<_PhoneName> {
+  Future<String>? _name;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _name ??= AppScope.of(context).phoneName();
+  }
+
+  Future<void> _rename() async {
+    final store = AppScope.of(context);
+    // Behind the PIN: a renamed phone would sign its entries as another.
+    if (!await requireManager(context) || !mounted) return;
+    final name = await showDialog<String>(
+      context: context,
+      builder: (_) => const _PhoneNameDialog(),
+    );
+    if (name == null || !mounted || !await requireManager(context)) return;
+    await store.savePhoneName(name);
+    if (!mounted) return;
+    setState(() {
+      _name = store.phoneName();
+    });
+    showAppToast(context, '✅ This phone is now "$name"');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AppCard(
+      padding: const EdgeInsets.fromLTRB(16, 8, 4, 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('This phone in the history', style: AppText.cardMeta),
+                const SizedBox(height: 2),
+                FutureBuilder<String>(
+                  future: _name,
+                  builder: (_, snapshot) =>
+                      Text(snapshot.data ?? '', style: AppText.cardTitle),
+                ),
+              ],
+            ),
+          ),
+          TextButton(
+            onPressed: _rename,
+            style: TextButton.styleFrom(minimumSize: const Size(64, 44)),
+            child: Text('Rename', style: AppText.listTitle),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PhoneNameDialog extends StatefulWidget {
+  const _PhoneNameDialog();
+
+  @override
+  State<_PhoneNameDialog> createState() => _PhoneNameDialogState();
+}
+
+class _PhoneNameDialogState extends State<_PhoneNameDialog> {
+  final _name = TextEditingController();
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final name = _name.text.trim();
+    if (name.isNotEmpty) Navigator.of(context).pop(name);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: AppColors.surface,
+      scrollable: true,
+      title: Text('Name this phone', style: AppText.screenTitle),
+      content: TextField(
+        controller: _name,
+        autofocus: true,
+        maxLength: 24,
+        textCapitalization: TextCapitalization.sentences,
+        onSubmitted: (_) => _save(),
+        style: AppText.input,
+        decoration: InputDecoration(
+          hintText: 'Front counter',
+          hintStyle: AppText.inputHint,
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(
+            'Cancel',
+            style: AppText.style(FontWeight.w700, 13, AppColors.textSecondary),
+          ),
+        ),
+        TextButton(
+          onPressed: _save,
+          child: Text('Save', style: AppText.listTitle),
+        ),
+      ],
+    );
+  }
+}
+
 class _Status extends StatelessWidget {
   const _Status({required this.isOn});
 
@@ -183,7 +309,7 @@ class _Status extends StatelessWidget {
                       'phone has been online. It locks again 3 minutes after '
                       'you type it.'
                 : 'Set one so only you can reduce stock, change prices, and '
-                      'edit or delete sales. Keep your account password from '
+                      'edit or delete sales and expenses. Keep your account password from '
                       'staff too, because it can reset the PIN.',
             style: AppText.dialogBody,
           ),

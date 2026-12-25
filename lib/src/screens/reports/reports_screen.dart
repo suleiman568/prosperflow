@@ -17,6 +17,7 @@ import '../../utils/naira.dart';
 import '../../utils/plural.dart';
 import '../../widgets/app_card.dart';
 import '../receipt/receipt_screen.dart';
+import '../stock_history/stock_history_screen.dart';
 import '../../widgets/app_tab_bar.dart';
 import '../../widgets/header_back_button.dart';
 import '../../widgets/money_text.dart';
@@ -725,6 +726,16 @@ class _Header extends StatelessWidget {
           const HeaderBackButton(),
           const Expanded(
             child: ScreenTitle('Reports', overflow: TextOverflow.ellipsis),
+          ),
+          IconButton(
+            tooltip: 'History',
+            onPressed: () =>
+                Navigator.of(context).push(StockHistoryScreen.routeFor()),
+            icon: const Icon(
+              Icons.history_rounded,
+              size: 22,
+              color: AppColors.textPrimary,
+            ),
           ),
           IconButton(
             tooltip: exporting ? 'Preparing report…' : 'Export report',
