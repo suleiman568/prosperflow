@@ -5,6 +5,7 @@ import 'package:prosperflow/src/data/memory_store.dart';
 import 'package:prosperflow/src/data/models.dart';
 import 'package:prosperflow/src/screens/credits/credits_screen.dart';
 import 'package:prosperflow/src/theme/tokens.dart';
+import 'package:prosperflow/src/utils/dates.dart';
 
 import 'helpers.dart';
 
@@ -82,7 +83,7 @@ void main() {
     tester,
   ) async {
     usePhoneSurface(tester);
-    var now = DateTime(2026, 7, 28, 23, 59, 55);
+    var now = lagosMoment(2026, 7, 28, 23, 59, 55);
     final store = MemoryStore(
       credits: [
         Credit(
@@ -91,7 +92,7 @@ void main() {
           amount: 1000,
           product: 'Garri (paint) × 1',
           status: CreditStatus.owed,
-          soldAt: DateTime(2026, 7, 25, 10), // 3 days before the 28th
+          soldAt: lagosMoment(2026, 7, 25, 10), // 3 days before the 28th
         ),
       ],
     );
@@ -101,7 +102,7 @@ void main() {
 
     // Cross midnight into the 29th; the rollover timer should recompute the age
     // without any new data arriving.
-    now = DateTime(2026, 7, 29, 0, 0, 5);
+    now = lagosMoment(2026, 7, 29, 0, 0, 5);
     await tester.pump(const Duration(seconds: 10));
     expect(find.text('Owed for 4 days'), findsOneWidget);
     expect(find.text('Owed for 3 days'), findsNothing);

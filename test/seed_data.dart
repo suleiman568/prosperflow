@@ -2,6 +2,7 @@ import 'package:drift/drift.dart';
 
 import 'package:prosperflow/src/data/db/app_database.dart';
 import 'package:prosperflow/src/data/models.dart';
+import 'package:prosperflow/src/utils/dates.dart';
 
 /// Deterministic, valid UUID-format id for seed rows — the server's uuid
 /// columns reject arbitrary strings, so seed ids must parse as UUIDs.
@@ -78,7 +79,7 @@ class SeedData {
       for (var i = 0; i < perDay[day]; i++) {
         final product = rotation[n % rotation.length];
         final qty = n % 3 + 1;
-        final soldAt = DateTime(now.year, now.month, now.day)
+        final soldAt = startOfToday(now)
             .subtract(Duration(days: day))
             .add(Duration(hours: 8 + (n * 37) % 10, minutes: (n * 17) % 60));
         sales.add(
@@ -109,10 +110,8 @@ class SeedData {
       int daysAgo,
       int hour,
     ) {
-      final soldAt = DateTime(
-        now.year,
-        now.month,
-        now.day,
+      final soldAt = startOfToday(
+        now,
       ).subtract(Duration(days: daysAgo)).add(Duration(hours: hour));
       return Sale(
         id: id,
@@ -159,11 +158,7 @@ class SeedData {
       description: description,
       amount: amount,
       category: category,
-      spentOn: DateTime(
-        now.year,
-        now.month,
-        now.day,
-      ).subtract(Duration(days: daysAgo)),
+      spentOn: startOfToday(now).subtract(Duration(days: daysAgo)),
     );
 
     final expenses = [

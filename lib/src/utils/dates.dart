@@ -1,3 +1,43 @@
+/// Nigeria is one hour ahead of UTC all year, with no daylight saving.
+const _lagosOffset = Duration(hours: 1);
+
+/// [d] as a clock in Lagos shows it, whatever time zone the phone is set to.
+///
+/// Only for reading the day and time off (`.day`, `.hour`). It is no longer
+/// the same moment as [d], so never store, send or compare it with one.
+DateTime lagosClock(DateTime d) => d.toUtc().add(_lagosOffset);
+
+/// The moment a clock in Lagos shows this day and time.
+DateTime lagosMoment(
+  int year, [
+  int month = 1,
+  int day = 1,
+  int hour = 0,
+  int minute = 0,
+  int second = 0,
+]) =>
+    DateTime.utc(year, month, day, hour, minute, second).subtract(_lagosOffset);
+
+/// Midnight in Lagos at the start of the day [now] falls on.
+DateTime startOfToday(DateTime now) {
+  final c = lagosClock(now);
+  return lagosMoment(c.year, c.month, c.day);
+}
+
+/// [d] as the server must receive it: UTC, and marked as UTC.
+///
+/// A local time's own `toIso8601String()` carries no time zone, and the server
+/// reads such a time as UTC, which saved every Lagos time an hour ahead.
+String wireTime(DateTime d) => d.toUtc().toIso8601String();
+
+/// "2026-07-07" — dates in exported reports and their file names.
+String formatIsoDate(DateTime d) =>
+    lagosClock(d).toIso8601String().substring(0, 10);
+
+/// "09:05" — times in exported reports.
+String formatClock24(DateTime d) =>
+    lagosClock(d).toIso8601String().substring(11, 16);
+
 const _weekdays = [
   'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday',
   'Sunday', //
@@ -9,21 +49,26 @@ const _months = [
 
 /// "Tuesday, 7 July 2026" — greeting/date format from the handoff.
 String formatFullDate(DateTime d) =>
-    '${_weekdays[d.weekday - 1]}, ${d.day} ${_months[d.month - 1]} ${d.year}';
+    '${formatWeekdayDayMonth(d)} ${lagosClock(d).year}';
 
 /// "Friday, 3 July" — expense list date format.
-String formatWeekdayDayMonth(DateTime d) =>
-    '${_weekdays[d.weekday - 1]}, ${d.day} ${_months[d.month - 1]}';
+String formatWeekdayDayMonth(DateTime d) {
+  final c = lagosClock(d);
+  return '${_weekdays[c.weekday - 1]}, ${c.day} ${_months[c.month - 1]}';
+}
 
 /// "1 July 2026" — credit "Sold:" date format.
-String formatDayMonthYear(DateTime d) =>
-    '${d.day} ${_months[d.month - 1]} ${d.year}';
+String formatDayMonthYear(DateTime d) {
+  final c = lagosClock(d);
+  return '${c.day} ${_months[c.month - 1]} ${c.year}';
+}
 
 /// "9:05 AM" — sale time in the Reports history detail rows.
 String formatTime(DateTime d) {
-  final hour12 = d.hour % 12 == 0 ? 12 : d.hour % 12;
-  final minute = d.minute.toString().padLeft(2, '0');
-  return '$hour12:$minute ${d.hour < 12 ? 'AM' : 'PM'}';
+  final c = lagosClock(d);
+  final hour12 = c.hour % 12 == 0 ? 12 : c.hour % 12;
+  final minute = c.minute.toString().padLeft(2, '0');
+  return '$hour12:$minute ${c.hour < 12 ? 'AM' : 'PM'}';
 }
 
 /// "just now" / "5 min ago" / "3 h ago" — sync row timestamp.
@@ -35,14 +80,11 @@ String formatAgo(DateTime time, {DateTime? now}) {
   return '${elapsed.inDays} d ago';
 }
 
-/// Whole calendar days between two moments, ignoring the time of day (and DST,
-/// by comparing UTC-normalized dates). A sale yesterday afternoon and a check
-/// this morning is "1 day", not a fractional 24-hour count.
-int _calendarDaysBetween(DateTime from, DateTime to) => DateTime.utc(
-  to.year,
-  to.month,
-  to.day,
-).difference(DateTime.utc(from.year, from.month, from.day)).inDays;
+/// Whole calendar days between two moments in Lagos, ignoring the time of day.
+/// A sale yesterday afternoon and a check this morning is "1 day", not a
+/// fractional 24-hour count.
+int _calendarDaysBetween(DateTime from, DateTime to) =>
+    startOfToday(to).difference(startOfToday(from)).inDays;
 
 /// "Owed today" / "Owed for 5 days" / "Owed for 2 weeks" / "Owed for 3 months"
 /// — how long a credit has gone uncollected, coarsened to the largest natural

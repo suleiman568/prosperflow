@@ -293,6 +293,32 @@ void main() {
     });
   });
 
+  group('times', () {
+    test(
+      'one queued with no time zone is sent as the moment it meant',
+      () async {
+        // As queued by a build from before times were sent as UTC.
+        final soldAt = DateTime(2026, 12, 23, 19, 1);
+        final backend = await backendReturning('', status: 201);
+
+        await backend.apply('credit', 'create', {
+          'sale_id': 's1',
+          'sold_at': soldAt.toIso8601String(),
+          'paid_at': null,
+          'updated_at': '2026-12-23T18:01:00.000Z',
+          'customer_name': 'Isah',
+        }, trader: 'trader-a');
+
+        final sent = jsonDecode(requests.single.body) as Map<String, dynamic>;
+        expect(sent['sold_at'], soldAt.toUtc().toIso8601String());
+        expect(sent['sold_at'], endsWith('Z'));
+        expect(sent['paid_at'], isNull);
+        expect(sent['updated_at'], '2026-12-23T18:01:00.000Z');
+        expect(sent['customer_name'], 'Isah');
+      },
+    );
+  });
+
   group('create ops', () {
     test('a create never rewrites a row already on the server', () async {
       final backend = await backendReturning(

@@ -4,6 +4,7 @@ import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
 import '../models.dart';
+import '../../utils/dates.dart';
 
 part 'app_database.g.dart';
 
@@ -392,7 +393,7 @@ class AppDatabase extends _$AppDatabase {
                 'product_id': product.id,
                 'delta': opening,
                 'reason': 'opening',
-                'created_at': product.updatedAt.toIso8601String(),
+                'created_at': wireTime(product.updatedAt),
               }),
               createdAt: product.updatedAt,
             ),

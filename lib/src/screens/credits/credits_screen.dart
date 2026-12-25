@@ -43,7 +43,7 @@ class _CreditsScreenState extends State<CreditsScreen> {
   /// and by a pull-to-refresh made from that panel.
   int _retryTick = 0;
 
-  /// Fires at the next local midnight to recompute the debt-age labels, so a
+  /// Fires at the next midnight in Lagos to recompute the debt-age labels, so a
   /// screen left mounted overnight doesn't keep showing yesterday's day count.
   Timer? _dayRolloverTimer;
 
@@ -55,11 +55,7 @@ class _CreditsScreenState extends State<CreditsScreen> {
 
   void _scheduleDayRollover() {
     final now = widget.clock();
-    final nextMidnight = DateTime(
-      now.year,
-      now.month,
-      now.day,
-    ).add(const Duration(days: 1));
+    final nextMidnight = startOfToday(now).add(const Duration(days: 1));
     _dayRolloverTimer = Timer(nextMidnight.difference(now), () {
       if (mounted) setState(() {}); // recompute ages for the new day
       _scheduleDayRollover();

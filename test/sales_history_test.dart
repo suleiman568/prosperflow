@@ -9,6 +9,7 @@ import 'package:prosperflow/src/data/drift_store.dart';
 import 'package:prosperflow/src/data/memory_store.dart';
 import 'package:prosperflow/src/data/models.dart';
 import 'package:prosperflow/src/screens/reports/reports_screen.dart';
+import 'package:prosperflow/src/utils/dates.dart';
 
 import 'helpers.dart';
 import 'seed_data.dart';
@@ -34,7 +35,7 @@ Sale _todaySale(
     method: method,
     fulfilment: Fulfilment.walkIn,
     customerName: customer,
-    soldAt: DateTime(now.year, now.month, now.day, hour),
+    soldAt: startOfToday(now).add(Duration(hours: hour)),
   );
 }
 
@@ -175,11 +176,7 @@ void main() {
         total: palm.sellPrice,
         method: PaymentMethod.cash,
         fulfilment: Fulfilment.walkIn,
-        soldAt: DateTime(
-          now.year,
-          now.month,
-          now.day,
-        ).subtract(const Duration(minutes: 1)),
+        soldAt: startOfToday(now).subtract(const Duration(minutes: 1)),
       );
       final history = buildTodayHistory(
         sales: [yesterday, _todaySale('t', palm, 1, unitCost: 6800)],
@@ -265,7 +262,7 @@ void main() {
               total: 9200,
               method: PaymentMethod.cash,
               fulfilment: Fulfilment.walkIn,
-              soldAt: DateTime(now.year, now.month, now.day, 7),
+              soldAt: startOfToday(now).add(Duration(hours: 7)),
               synced: const Value(true),
               // unitCost deliberately absent — a pre-v3 row.
             ),

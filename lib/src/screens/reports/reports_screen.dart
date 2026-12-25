@@ -157,10 +157,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final store = AppScope.of(context);
     try {
       final bundle = await store.exportBundle(_period);
-      final d = bundle.generatedAt;
-      final stamp =
-          '${d.year}-${d.month.toString().padLeft(2, '0')}-'
-          '${d.day.toString().padLeft(2, '0')}';
+      final stamp = formatIsoDate(bundle.generatedAt);
       final name = 'prosperflow-${_period.name}-$stamp';
 
       if (pdf) {

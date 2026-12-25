@@ -3,9 +3,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:prosperflow/src/utils/dates.dart';
 
 void main() {
-  final now = DateTime(2026, 7, 28, 15);
+  final now = lagosMoment(2026, 7, 28, 15);
   DateTime daysAgo(int d) =>
-      DateTime(2026, 7, 28, 9).subtract(Duration(days: d));
+      lagosMoment(2026, 7, 28, 9).subtract(Duration(days: d));
 
   group('owedLabel', () {
     test('the sale day reads "Owed today"', () {
@@ -34,8 +34,8 @@ void main() {
 
     test('counts calendar days, not 24-hour periods', () {
       // Sold late last night, checked early this morning: 1 day, not 0.
-      final soldLateYesterday = DateTime(2026, 7, 27, 23, 30);
-      final earlyToday = DateTime(2026, 7, 28, 6);
+      final soldLateYesterday = lagosMoment(2026, 7, 27, 23, 30);
+      final earlyToday = lagosMoment(2026, 7, 28, 6);
       expect(owedLabel(soldLateYesterday, now: earlyToday), 'Owed for 1 day');
     });
   });

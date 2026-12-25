@@ -318,8 +318,6 @@ abstract class DataStore {
   Future<ExportBundle> exportBundle(ReportPeriod period);
 }
 
-DateTime startOfToday(DateTime now) => DateTime(now.year, now.month, now.day);
-
 DateTime? periodStart(ReportPeriod period, DateTime now) => switch (period) {
   ReportPeriod.week => now.subtract(const Duration(days: 7)),
   ReportPeriod.month => now.subtract(const Duration(days: 30)),

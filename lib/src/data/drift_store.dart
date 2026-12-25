@@ -9,6 +9,7 @@ import 'models.dart';
 import '../receipts/receipt_builder.dart';
 import '../receipts/receipt_number.dart';
 import '../utils/qty.dart';
+import '../utils/dates.dart';
 
 /// Drift/SQLite-backed [DataStore] — the production implementation.
 /// Every mutation runs in a transaction and appends to the outbox so the
@@ -286,7 +287,7 @@ class DriftStore implements DataStore {
         'product_id': id,
         'delta': stock,
         'reason': 'opening',
-        'created_at': now.toIso8601String(),
+        'created_at': wireTime(now),
       });
       // products no longer carries stock over the wire: an absolute total is
       // exactly what cannot merge.
@@ -299,7 +300,7 @@ class DriftStore implements DataStore {
         // Sent, not left to the server's column default (10): the pull that
         // follows the push would otherwise bring 10 back over the 3 set here.
         'low_stock_threshold': Product.defaultLowStockAlert,
-        'updated_at': now.toIso8601String(),
+        'updated_at': wireTime(now),
       });
       await recomputeStock(id);
     });
@@ -342,7 +343,7 @@ class DriftStore implements DataStore {
         if (sellPrice != null && sellPrice != before?.sellPrice)
           'sell_price': sellPrice,
         'low_stock_threshold': lowStockThreshold,
-        'updated_at': now.toIso8601String(),
+        'updated_at': wireTime(now),
       });
     });
   }
@@ -361,7 +362,7 @@ class DriftStore implements DataStore {
       await _appendOutbox('product', id, 'update', {
         'id': id,
         'deleted': true,
-        'updated_at': now.toIso8601String(),
+        'updated_at': wireTime(now),
       });
     });
   }
@@ -400,7 +401,7 @@ class DriftStore implements DataStore {
         'product_id': productId,
         'delta': quantity,
         'reason': 'restock',
-        'created_at': now.toIso8601String(),
+        'created_at': wireTime(now),
       });
       await recomputeStock(productId);
       final after = await (db.select(
@@ -500,7 +501,7 @@ class DriftStore implements DataStore {
       'title': title,
       'phone': phone,
       'ref_id': refId,
-      'created_at': now.toIso8601String(),
+      'created_at': wireTime(now),
     });
   }
 
@@ -590,7 +591,7 @@ class DriftStore implements DataStore {
         'id': receiptId,
         'receipt_no': receiptNo,
         'amount_paid': amountPaid,
-        'sold_at': now.toIso8601String(),
+        'sold_at': wireTime(now),
       });
 
       await db
@@ -624,7 +625,7 @@ class DriftStore implements DataStore {
         'fulfilment': fulfilment.name,
         'customer_name': customerName,
         'location': location,
-        'sold_at': now.toIso8601String(),
+        'sold_at': wireTime(now),
         'receipt_id': receiptId,
       });
 
@@ -654,8 +655,8 @@ class DriftStore implements DataStore {
           'amount': total,
           'product': '${product.name} × ${formatQty(qty)}',
           'status': 'owed',
-          'sold_at': now.toIso8601String(),
-          'updated_at': now.toIso8601String(),
+          'sold_at': wireTime(now),
+          'updated_at': wireTime(now),
         });
       }
       return receiptId;
@@ -712,14 +713,14 @@ class DriftStore implements DataStore {
         'id': saleId,
         // Unchanged, but what the review sheet names a refused change by.
         'product_id': before.productId,
-        'sold_at': before.soldAt.toIso8601String(),
+        'sold_at': wireTime(before.soldAt),
         'qty': qtyJson(qty),
         'unit_price': unitPrice,
         'list_price': listPrice,
         'total': total,
         'method': method.name,
         'customer_name': customer,
-        'updated_at': now.toIso8601String(),
+        'updated_at': wireTime(now),
       });
       await recomputeStock(before.productId);
 
@@ -778,9 +779,9 @@ class DriftStore implements DataStore {
         'amount': amount,
         'product': product,
         'status': status.name,
-        'sold_at': before.soldAt.toIso8601String(),
-        'paid_at': paidAt?.toIso8601String(),
-        'updated_at': now.toIso8601String(),
+        'sold_at': wireTime(before.soldAt),
+        'paid_at': paidAt == null ? null : wireTime(paidAt),
+        'updated_at': wireTime(now),
       },
     );
   }
@@ -801,11 +802,11 @@ class DriftStore implements DataStore {
       await _appendOutbox('sale', saleId, 'update', {
         'id': saleId,
         'product_id': row.productId,
-        'sold_at': row.soldAt.toIso8601String(),
+        'sold_at': wireTime(row.soldAt),
         'qty': qtyJson(row.qty),
         'total': row.total,
         'deleted': true,
-        'updated_at': now.toIso8601String(),
+        'updated_at': wireTime(now),
       });
       await recomputeStock(row.productId);
     });
@@ -845,7 +846,7 @@ class DriftStore implements DataStore {
         'product_id': productId,
         'delta': qtyJson(-quantity),
         'reason': reason.name,
-        'created_at': now.toIso8601String(),
+        'created_at': wireTime(now),
       });
       await recomputeStock(productId);
     });
@@ -941,7 +942,7 @@ class DriftStore implements DataStore {
       final payload = {
         'id': trader,
         'pin_hash': hash,
-        'updated_at': now.toIso8601String(),
+        'updated_at': wireTime(now),
       };
       // Create then update, for the reason saveBusinessProfile gives: the
       // server keeps the first create, and the update makes this save stick.
@@ -1082,7 +1083,7 @@ class DriftStore implements DataStore {
       final fields = {
         'name': name,
         'phone': phone,
-        'updated_at': now.toIso8601String(),
+        'updated_at': wireTime(now),
       };
       // A create on the server is first-writer-wins, so on its own it would
       // drop this phone's values whenever another phone set the profile up
@@ -1136,8 +1137,8 @@ class DriftStore implements DataStore {
         'description': description,
         'amount': amount,
         'category': category.name,
-        'spent_on': spentOn.toIso8601String(),
-        'updated_at': now.toIso8601String(),
+        'spent_on': wireTime(spentOn),
+        'updated_at': wireTime(now),
       });
       await _logMoney(
         MoneyEventKind.expenseAdded,
@@ -1177,7 +1178,7 @@ class DriftStore implements DataStore {
       await _appendOutbox('expense', id, 'update', {
         'id': id,
         'deleted': true,
-        'updated_at': now.toIso8601String(),
+        'updated_at': wireTime(now),
       });
       await _logMoney(
         MoneyEventKind.expenseDeleted,
@@ -1236,8 +1237,8 @@ class DriftStore implements DataStore {
       await _appendOutbox('credit', saleId, 'update', {
         'sale_id': saleId,
         'status': 'paid',
-        'paid_at': now.toIso8601String(),
-        'updated_at': now.toIso8601String(),
+        'paid_at': wireTime(now),
+        'updated_at': wireTime(now),
       });
       await _logMoney(
         MoneyEventKind.creditPaid,

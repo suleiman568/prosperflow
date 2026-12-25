@@ -9,6 +9,7 @@ import 'data_store.dart';
 import 'models.dart';
 import '../receipts/receipt_builder.dart';
 import '../receipts/receipt_number.dart';
+import '../utils/dates.dart';
 
 /// In-memory [DataStore] used on the web (where SQLite isn't bundled) and
 /// as a fixture-friendly double in widget tests. Behavior matches
