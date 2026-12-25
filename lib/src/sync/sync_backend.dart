@@ -1,5 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../utils/dates.dart';
+
 /// Raised when the server accepted the request and changed nothing.
 ///
 /// Distinct from a network failure on purpose. An update that matches no row
@@ -154,7 +156,7 @@ class SupabaseSyncBackend implements SyncBackend {
     // sign-in can land in the gap.
     final signedIn = _client.auth.currentUser?.id;
     if (signedIn != trader) throw TraderChanged();
-    final row = {...payload, 'trader_id': signedIn};
+    final row = {..._withTimeZones(payload), 'trader_id': signedIn};
 
     if (op == 'create') {
       // An insert that row-level security refuses fails its WITH CHECK and
@@ -192,6 +194,20 @@ class SupabaseSyncBackend implements SyncBackend {
       }
     }
   }
+
+  /// [payload] with every time marked as UTC.
+  ///
+  /// Changes queued before times were sent as UTC hold the phone's local time
+  /// with no zone, and the server would read that as UTC. They are still in
+  /// the outbox of a phone that updates before it has synced.
+  static Map<String, dynamic> _withTimeZones(Map<String, dynamic> payload) => {
+    for (final MapEntry(:key, :value) in payload.entries)
+      key: value is String && (key.endsWith('_at') || key == 'spent_on')
+          // Parsing takes a time with no zone as local, and keeps one that
+          // has a zone as it is.
+          ? wireTime(DateTime.parse(value))
+          : value,
+  };
 
   @override
   Future<PullPage> fetchSince(

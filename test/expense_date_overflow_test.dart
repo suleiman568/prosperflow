@@ -20,8 +20,8 @@ void main() {
   /// Longest possible: the longest weekday, a two-digit day, and a month tied
   /// for longest. 22 September 2026 is a Tuesday, so the date is chosen for
   /// its rendered width rather than for being a real Wednesday.
-  final longest = DateTime(2026, 9, 23); // Wednesday, 23 September
-  final shortest = DateTime(2026, 5, 1); // Friday, 1 May
+  final longest = lagosMoment(2026, 9, 23); // Wednesday, 23 September
+  final shortest = lagosMoment(2026, 5, 1); // Friday, 1 May
 
   Future<void> openSheetOn(WidgetTester tester, DateTime date) async {
     usePhoneSurface(tester);

@@ -16,6 +16,7 @@ import 'package:prosperflow/src/export/csv_export.dart';
 import 'package:prosperflow/src/export/pdf_export.dart';
 import 'package:prosperflow/src/export/share_export.dart';
 import 'package:prosperflow/src/screens/reports/reports_screen.dart';
+import 'package:prosperflow/src/utils/dates.dart';
 
 import 'helpers.dart';
 import 'seed_data.dart';
@@ -193,7 +194,7 @@ void main() {
               total: 9200,
               method: PaymentMethod.cash,
               fulfilment: Fulfilment.walkIn,
-              soldAt: DateTime(now.year, now.month, now.day, 6),
+              soldAt: startOfToday(now).add(Duration(hours: 6)),
               synced: const Value(true),
               // no unitCost, no listPrice — a pre-v3 row
             ),

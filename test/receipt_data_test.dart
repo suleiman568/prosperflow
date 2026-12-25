@@ -18,6 +18,7 @@ import 'package:prosperflow/src/sync/pull_ingest.dart';
 import 'package:prosperflow/src/sync/sync_backend.dart';
 import 'package:prosperflow/src/sync/sync_engine.dart';
 import 'package:prosperflow/src/telemetry/error_reporter.dart';
+import 'package:prosperflow/src/utils/dates.dart';
 
 /// Shape of a receipt number: 4-character code, dash, at least 4 digits.
 final _numberPattern = RegExp(
@@ -97,7 +98,7 @@ void main() {
     Receipt receipt(List<ReceiptLine> lines, {int paid = 0}) => Receipt(
       id: 'r',
       number: 'AAAA-0001',
-      soldAt: DateTime(2026, 12, 19, 16, 12),
+      soldAt: lagosMoment(2026, 12, 19, 16, 12),
       method: PaymentMethod.cash,
       amountPaid: paid,
       lines: lines,
@@ -318,7 +319,7 @@ void main() {
               method: PaymentMethod.credit,
               fulfilment: Fulfilment.walkIn,
               customerName: const Value('Ngozi'),
-              soldAt: DateTime(2026, 12, 1),
+              soldAt: lagosMoment(2026, 12, 1),
             ),
           );
 
@@ -448,7 +449,7 @@ void main() {
     await setup.close();
     const oldSaleId = 'abc12300-0000-4000-8000-000000000001';
     final raw = sqlite.sqlite3.open(file.path);
-    final at = DateTime(2026, 12, 18).millisecondsSinceEpoch ~/ 1000;
+    final at = lagosMoment(2026, 12, 18).millisecondsSinceEpoch ~/ 1000;
     raw.execute('''
       DROP TABLE receipts;
       DROP TABLE business_profiles;

@@ -9,6 +9,7 @@ import 'package:prosperflow/src/data/models.dart';
 import 'package:prosperflow/src/manager/manager_lock.dart';
 import 'package:prosperflow/src/sync/sync_engine.dart';
 import 'package:prosperflow/src/telemetry/error_reporter.dart';
+import 'package:prosperflow/src/utils/dates.dart';
 
 const palm = Product(
   id: 'p1',
@@ -47,10 +48,8 @@ final fixtureProducts = [palm, veg, yam, water];
 
 DateTime _daysAgo(int days, {int hour = 10}) {
   final now = DateTime.now();
-  return DateTime(
-    now.year,
-    now.month,
-    now.day,
+  return startOfToday(
+    now,
   ).subtract(Duration(days: days)).add(Duration(hours: hour));
 }
 

@@ -16,6 +16,7 @@ import 'package:prosperflow/src/screens/receipt/receipt_screen.dart';
 import 'package:prosperflow/src/screens/reports/reports_screen.dart';
 import 'package:prosperflow/src/sync/sync_engine.dart';
 import 'package:prosperflow/src/telemetry/error_reporter.dart';
+import 'package:prosperflow/src/utils/dates.dart';
 
 import 'helpers.dart';
 
@@ -39,7 +40,7 @@ Future<void> _loadFonts() async {
   await inter.load();
 }
 
-final _soldAt = DateTime(2026, 12, 21, 14, 5);
+final _soldAt = lagosMoment(2026, 12, 21, 14, 5);
 
 ReceiptLine _line(String name, double qty, int price, {int? listPrice}) =>
     ReceiptLine(
@@ -431,7 +432,7 @@ void main() {
 
       // A sync finishes and brings the receipt down.
       store.arrived = true;
-      sync.finish(DateTime(2026, 12, 21, 15));
+      sync.finish(lagosMoment(2026, 12, 21, 15));
       await tester.pumpAndSettle();
       expect(find.text('This receipt is still coming'), findsNothing);
       expect(find.text('Share receipt'), findsOneWidget);

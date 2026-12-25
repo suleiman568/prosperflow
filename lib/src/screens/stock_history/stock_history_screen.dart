@@ -235,7 +235,7 @@ class _EventList extends StatelessWidget {
 
   static String _dayLabel(DateTime day, DateTime today) {
     if (day == today) return 'Today';
-    if (day == DateTime(today.year, today.month, today.day - 1)) {
+    if (day == today.subtract(const Duration(days: 1))) {
       return 'Yesterday';
     }
     return formatFullDate(day);

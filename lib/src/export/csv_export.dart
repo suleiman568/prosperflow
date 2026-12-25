@@ -3,6 +3,7 @@ import 'package:csv/csv.dart';
 import '../data/data_store.dart';
 import '../data/models.dart';
 import '../utils/qty.dart';
+import '../utils/dates.dart';
 
 /// Builds the CSV export for one period: a metadata header, a summary
 /// section, the sales table, and the expenses table.
@@ -14,17 +15,13 @@ import '../utils/qty.dart';
 /// sales carry `list_price` and `discount`; both are blank for sales at the
 /// normal price.
 String buildReportCsv(ExportBundle bundle) {
-  String date(DateTime d) =>
-      '${d.year}-${d.month.toString().padLeft(2, '0')}-'
-      '${d.day.toString().padLeft(2, '0')}';
-  String time(DateTime d) =>
-      '${d.hour.toString().padLeft(2, '0')}:'
-      '${d.minute.toString().padLeft(2, '0')}';
-
   final rows = <List<Object?>>[
     ['ProsperFlow report'],
     ['Period', bundle.periodLabel],
-    ['Generated', '${date(bundle.generatedAt)} ${time(bundle.generatedAt)}'],
+    [
+      'Generated',
+      '${formatIsoDate(bundle.generatedAt)} ${formatClock24(bundle.generatedAt)}',
+    ],
     [],
     ['SUMMARY'],
     ['Sales total (₦)', bundle.report.salesTotal],
@@ -71,8 +68,8 @@ String buildReportCsv(ExportBundle bundle) {
     ],
     for (final sale in bundle.sales)
       [
-        date(sale.soldAt),
-        time(sale.soldAt),
+        formatIsoDate(sale.soldAt),
+        formatClock24(sale.soldAt),
         sale.productName,
         formatQty(sale.qty),
         sale.unitPrice,
@@ -95,7 +92,7 @@ String buildReportCsv(ExportBundle bundle) {
     ['date', 'description', 'category', 'amount'],
     for (final expense in bundle.expenses)
       [
-        date(expense.spentOn),
+        formatIsoDate(expense.spentOn),
         expense.description,
         expense.category.name,
         expense.amount,

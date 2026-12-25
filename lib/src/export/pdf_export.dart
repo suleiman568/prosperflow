@@ -8,6 +8,7 @@ import '../data/data_store.dart';
 import '../data/models.dart';
 import '../utils/naira.dart';
 import '../utils/qty.dart';
+import '../utils/dates.dart';
 
 /// Builds the PDF report for one period, mirroring the Reports screen:
 /// summary (both profit figures, explicitly labeled), payment breakdown,
@@ -30,13 +31,6 @@ Future<Uint8List> buildReportPdf(
   const green = PdfColor.fromInt(0xFF0B8F4E);
   const red = PdfColor.fromInt(0xFFC62828);
   const grey = PdfColor.fromInt(0xFF666666);
-
-  String date(DateTime d) =>
-      '${d.year}-${d.month.toString().padLeft(2, '0')}-'
-      '${d.day.toString().padLeft(2, '0')}';
-  String time(DateTime d) =>
-      '${d.hour.toString().padLeft(2, '0')}:'
-      '${d.minute.toString().padLeft(2, '0')}';
 
   pw.Widget stat(String label, String value, {PdfColor color = green}) =>
       pw.Column(
@@ -101,7 +95,7 @@ Future<Uint8List> buildReportPdf(
           style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold),
         ),
         pw.Text(
-          'Generated ${date(bundle.generatedAt)} ${time(bundle.generatedAt)}',
+          'Generated ${formatIsoDate(bundle.generatedAt)} ${formatClock24(bundle.generatedAt)}',
           style: const pw.TextStyle(fontSize: 9, color: grey),
         ),
         pw.SizedBox(height: 16),
@@ -177,7 +171,7 @@ Future<Uint8List> buildReportPdf(
             data: [
               for (final sale in bundle.sales)
                 [
-                  date(sale.soldAt),
+                  formatIsoDate(sale.soldAt),
                   sale.productName,
                   formatQty(sale.qty),
                   sale.discounted
@@ -222,7 +216,7 @@ Future<Uint8List> buildReportPdf(
             data: [
               for (final expense in bundle.expenses)
                 [
-                  date(expense.spentOn),
+                  formatIsoDate(expense.spentOn),
                   expense.description,
                   expense.category.name,
                   formatNaira(expense.amount),

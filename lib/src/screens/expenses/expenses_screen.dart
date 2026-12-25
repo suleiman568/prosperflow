@@ -441,11 +441,18 @@ class _AddExpenseSheetState extends State<_AddExpenseSheet> {
   Future<void> _pickDate() async {
     final picked = await showDatePicker(
       context: context,
-      initialDate: _date,
+      // The picker works in plain calendar days, so it is given Lagos's.
+      initialDate: _calendarDay(_date),
       firstDate: DateTime(2020),
-      lastDate: DateTime.now(),
+      lastDate: _calendarDay(widget.clock()),
     );
-    if (picked != null) setState(() => _date = picked);
+    if (picked == null) return;
+    setState(() => _date = lagosMoment(picked.year, picked.month, picked.day));
+  }
+
+  static DateTime _calendarDay(DateTime moment) {
+    final c = lagosClock(moment);
+    return DateTime(c.year, c.month, c.day);
   }
 
   /// Dirty when any editable field departs from its initial value — the text
@@ -455,10 +462,7 @@ class _AddExpenseSheetState extends State<_AddExpenseSheet> {
       _description.text.trim().isNotEmpty ||
       _amount.text.trim().isNotEmpty ||
       _category != _initialCategory ||
-      !_isSameDay(_date, _initialDate);
-
-  static bool _isSameDay(DateTime a, DateTime b) =>
-      a.year == b.year && a.month == b.month && a.day == b.day;
+      startOfToday(_date) != startOfToday(_initialDate);
 
   void _submit() {
     final description = _description.text.trim();
