@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
+import 'customers.dart';
 import 'data_store.dart';
 import 'db/app_database.dart';
 import 'models.dart';
@@ -1317,26 +1318,31 @@ class DriftStore implements DataStore {
       (throw StateError('No credit $saleId'));
 
   @override
-  Future<void> recordPayment(String saleId, int amount) =>
+  Future<void> recordPayment(List<String> saleIds, int amount) =>
       db.transaction(() async {
-        final credit = await _creditOf(saleId);
-        checkPayment(amount, credit.balance);
+        final debts = oldestFirst([
+          for (final id in saleIds.toSet()) await _creditOf(id),
+        ]);
+        checkPayment(amount, debts.fold(0, (sum, c) => sum + c.balance));
         final now = DateTime.now();
-        final id = await _insertPayment(
-          saleId,
-          amount,
-          phone: await phoneName(),
-          paidAt: now,
-          now: now,
-        );
-        await _settle(saleId, now);
-        await _logMoney(
-          MoneyEventKind.creditPaid,
-          amount: amount,
-          title: credit.customerName,
-          refId: id,
-          now: now,
-        );
+        final phone = await phoneName();
+        for (final (credit, share) in spreadPayment(debts, amount)) {
+          final id = await _insertPayment(
+            credit.saleId,
+            share,
+            phone: phone,
+            paidAt: now,
+            now: now,
+          );
+          await _settle(credit.saleId, now);
+          await _logMoney(
+            MoneyEventKind.creditPaid,
+            amount: share,
+            title: credit.customerName,
+            refId: id,
+            now: now,
+          );
+        }
       });
 
   Future<String> _insertPayment(

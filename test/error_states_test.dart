@@ -25,6 +25,9 @@ class _ErrorStore extends MemoryStore {
   @override
   Stream<List<Credit>> watchOwedCredits() =>
       Stream.error(Exception('load failed'));
+
+  @override
+  Stream<List<Credit>> watchCredits() => Stream.error(Exception('load failed'));
 }
 
 /// Errors on the first subscription, then serves real data on the retry —

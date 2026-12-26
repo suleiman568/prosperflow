@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import 'package:prosperflow/src/data/customers.dart';
 import 'package:prosperflow/src/data/data_store.dart';
 import 'package:prosperflow/src/data/db/app_database.dart';
 import 'package:prosperflow/src/data/drift_store.dart';
@@ -171,7 +172,7 @@ void main() {
         final sale = await sellOnCredit(store);
         final balances = <int>[];
         for (final amount in [20000, 10000, 20000]) {
-          await store.recordPayment(sale, amount);
+          await store.recordPayment([sale], amount);
           balances.add((await creditOf(store, sale)).balance);
         }
         expect(balances, [30000, 20000, 0]);
@@ -185,24 +186,46 @@ void main() {
         expect(await store.watchOwedCredits().first, isEmpty);
       });
 
+      test('a payment on several debts clears the oldest first', () async {
+        final sales = [
+          for (final total in [4500, 10000, 20000])
+            await sellOnCredit(store, total: total),
+        ];
+        final oldest = oldestFirst(await store.watchCredits().first);
+        // In any order: the store decides which is oldest.
+        await store.recordPayment(sales.reversed.toList(), 12000);
+        var left = 12000;
+        for (final debt in oldest) {
+          final share = left < debt.amount ? left : debt.amount;
+          left -= share;
+          expect((await creditOf(store, debt.saleId)).paid, share);
+        }
+        await expectLater(
+          store.recordPayment(sales, 22501),
+          throwsA(isA<PaymentTooLarge>().having((e) => e.most, 'most', 22500)),
+        );
+        await store.recordPayment(sales, 22500);
+        expect(await store.watchOwedCredits().first, isEmpty);
+      });
+
       test('a payment above the balance, or of nothing, is refused', () async {
         final sale = await sellOnCredit(store);
-        await store.recordPayment(sale, 20000);
+        await store.recordPayment([sale], 20000);
         await expectLater(
-          store.recordPayment(sale, 30001),
+          store.recordPayment([sale], 30001),
           throwsA(isA<PaymentTooLarge>().having((e) => e.most, 'most', 30000)),
         );
         for (final bad in [0, -5]) {
           await expectLater(
-            store.recordPayment(sale, bad),
+            store.recordPayment([sale], bad),
             throwsArgumentError,
           );
         }
-        await expectLater(store.recordPayment('x', 1), throwsStateError);
+        await expectLater(store.recordPayment(['x'], 1), throwsStateError);
         expect((await creditOf(store, sale)).balance, 30000);
-        await store.recordPayment(sale, 30000);
+        await store.recordPayment([sale], 30000);
         await expectLater(
-          store.recordPayment(sale, 1),
+          store.recordPayment([sale], 1),
           throwsA(isA<PaymentTooLarge>()),
         );
       });
@@ -231,7 +254,7 @@ void main() {
           final receipt = (await store.receiptForSale(sale))!;
           expect((receipt.amountPaid, receipt.balance), (20000, 30000));
 
-          await store.recordPayment(sale, 10000);
+          await store.recordPayment([sale], 10000);
           final report = await store.watchReport(ReportPeriod.all).first;
           expect(
             {for (final b in report.paymentBuckets) b.method: b.amount},
@@ -248,8 +271,8 @@ void main() {
       test('payments can be corrected and deleted, and the log keeps every '
           'step', () async {
         final sale = await sellOnCredit(store);
-        await store.recordPayment(sale, 20000);
-        await store.recordPayment(sale, 30000);
+        await store.recordPayment([sale], 20000);
+        await store.recordPayment([sale], 30000);
         // Both land in the same second, so pick by amount.
         var first = (await creditOf(
           store,
@@ -286,7 +309,7 @@ void main() {
       test('editing the sale moves the balance, but never below what was '
           'paid', () async {
         final sale = await sellOnCredit(store, paidNow: 10000);
-        await store.recordPayment(sale, 15000);
+        await store.recordPayment([sale], 15000);
         Future<void> edit(int price, {int? paidNow, String? phone}) =>
             store.updateSale(
               saleId: sale,
@@ -318,7 +341,7 @@ void main() {
       test('payments go with a deleted sale, and wait out a change of '
           'method', () async {
         final sale = await sellOnCredit(store);
-        await store.recordPayment(sale, 20000);
+        await store.recordPayment([sale], 20000);
         Future<void> pay(PaymentMethod method) => store.updateSale(
           saleId: sale,
           qty: 1,
@@ -400,8 +423,8 @@ void main() {
     }
 
     test('payments both took offline add up on each', () async {
-      await front.store.recordPayment(sale, 20000);
-      await back.store.recordPayment(sale, 10000);
+      await front.store.recordPayment([sale], 20000);
+      await back.store.recordPayment([sale], 10000);
       await bothSync();
       await bothSync(); // nothing is doubled by syncing again
       await expectBoth((c) {
@@ -411,7 +434,7 @@ void main() {
           ('Back', 10000),
         });
       });
-      await back.store.recordPayment(sale, 20000);
+      await back.store.recordPayment([sale], 20000);
       await bothSync();
       await expectBoth((c) => expect(c.isPaid, isTrue));
       // An older build reads only the status.
@@ -421,8 +444,8 @@ void main() {
     });
 
     test('taking too much between them keeps both and says so', () async {
-      await front.store.recordPayment(sale, 50000);
-      await back.store.recordPayment(sale, 20000);
+      await front.store.recordPayment([sale], 50000);
+      await back.store.recordPayment([sale], 20000);
       await bothSync();
       await expectBoth((c) {
         expect((c.balance, c.overpaid), (0, 20000));
@@ -439,17 +462,17 @@ void main() {
 
     test('a deletion on one and the last payment on the other leave the '
         'right balance', () async {
-      await front.store.recordPayment(sale, 10000);
+      await front.store.recordPayment([sale], 10000);
       await bothSync();
       final wrong = (await creditOf(back.store, sale)).payments.single;
-      await front.store.recordPayment(sale, 40000); // Paid, on this phone
+      await front.store.recordPayment([sale], 40000); // Paid, on this phone
       await back.store.deletePayment(wrong);
       await bothSync();
       await expectBoth((c) => expect(c.balance, 10000));
     });
 
     test("an older build's Mark as Paid covers only what was left", () async {
-      await front.store.recordPayment(sale, 23000);
+      await front.store.recordPayment([sale], 23000);
       await front.sync();
       await markOnOldBuild();
       await bothSync();
@@ -461,7 +484,7 @@ void main() {
 
     test('that mark never grows to cover a payment that is deleted, or a sale '
         'corrected upwards', () async {
-      await front.store.recordPayment(sale, 23000);
+      await front.store.recordPayment([sale], 23000);
       await front.sync();
       await markOnOldBuild();
       await bothSync();
@@ -520,8 +543,8 @@ void main() {
 
     test('parts that only together cover it still tell older builds it is '
         'paid', () async {
-      await front.store.recordPayment(sale, 20000);
-      await back.store.recordPayment(sale, 30000);
+      await front.store.recordPayment([sale], 20000);
+      await back.store.recordPayment([sale], 30000);
       await bothSync();
       await bothSync();
       final row = server.tables['credit']![sale]!;
@@ -535,7 +558,7 @@ void main() {
     });
 
     test('"paid" is not sent ahead of a payment the server refuses', () async {
-      await front.store.recordPayment(sale, 50000);
+      await front.store.recordPayment([sale], 50000);
       server.refuse = (entity) => entity == 'credit_payment';
       await front.engine.syncNow();
       expect(server.tables['credit']![sale]!['status'], 'owed');
@@ -564,7 +587,7 @@ void main() {
 
     test('a payment waits for its sale', () async {
       final late = await sellOnCredit(front.store);
-      await front.store.recordPayment(late, 5000);
+      await front.store.recordPayment([late], 5000);
       final order = [
         for (final row in await (front.db.select(
           front.db.outbox,
@@ -625,7 +648,7 @@ void main() {
     expect(cursors.map((c) => c.key), ['cursor:trader-a:product']);
 
     // The real case: ₦23,000 of ₦55,000.
-    await phone.store.recordPayment(owed, 23000);
+    await phone.store.recordPayment([owed], 23000);
     expect((await creditOf(phone.store, owed)).balance, 32000);
     await phone.sync();
     expect(

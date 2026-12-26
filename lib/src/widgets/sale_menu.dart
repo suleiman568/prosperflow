@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/app_scope.dart';
+import '../data/data_store.dart';
 import '../data/models.dart';
 import '../manager/manager_dialogs.dart';
 import '../theme/tokens.dart';
@@ -11,6 +12,7 @@ import '../utils/qty.dart';
 import 'app_toast.dart';
 import 'balance_owed.dart';
 import 'choice_pill.dart';
+import 'customer_fields.dart';
 import 'deletable_card.dart';
 import 'discard_dialog.dart';
 import 'filled_input.dart';
@@ -22,9 +24,16 @@ class SaleMenu extends StatelessWidget {
 
   final String saleId;
 
+  Future<Credit?> _credit(DataStore store) async =>
+      (await store.watchCredits().first)
+          .where((c) => c.saleId == saleId)
+          .firstOrNull;
+
   Future<void> _edit(BuildContext context) async {
     if (!await requireManager(context) || !context.mounted) return;
-    final sale = await AppScope.of(context).sale(saleId);
+    final store = AppScope.of(context);
+    final sale = await store.sale(saleId);
+    final credit = await _credit(store);
     if (sale == null || !context.mounted) return;
     final saved = await showModalBottomSheet<bool>(
       context: context,
@@ -35,7 +44,8 @@ class SaleMenu extends StatelessWidget {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
-      builder: (_) => _EditSaleSheet(sale: sale),
+      builder: (_) =>
+          _EditSaleSheet(sale: sale, customerPhone: credit?.customerPhone),
     );
     if (saved != true || !context.mounted) return;
     AppHaptics.success();
@@ -48,6 +58,9 @@ class SaleMenu extends StatelessWidget {
     // Held now: once the sale is gone, so is the row this menu sits on.
     final host = Navigator.of(context).context;
     final sale = await store.sale(saleId);
+    final paid = sale == null || sale.method != PaymentMethod.credit
+        ? 0
+        : sale.paidNow + ((await _credit(store))?.paid ?? 0);
     if (sale == null || !context.mounted) return;
     final confirmed = await showDeleteConfirmDialog(
       context,
@@ -57,6 +70,7 @@ class SaleMenu extends StatelessWidget {
           '${formatNaira(sale.total)}. The stock goes back, and the sale '
           'leaves your reports'
           '${sale.method == PaymentMethod.credit ? ' and credits' : ''}. '
+          '${paid > 0 ? 'The ${formatNaira(paid)} already paid on it goes too. ' : ''}'
           'Stock history will show it was deleted.',
     );
     if (confirmed != true || !context.mounted) return;
@@ -107,9 +121,10 @@ class SaleMenu extends StatelessWidget {
 }
 
 class _EditSaleSheet extends StatefulWidget {
-  const _EditSaleSheet({required this.sale});
+  const _EditSaleSheet({required this.sale, this.customerPhone});
 
   final Sale sale;
+  final String? customerPhone;
 
   @override
   State<_EditSaleSheet> createState() => _EditSaleSheetState();
@@ -123,6 +138,7 @@ class _EditSaleSheetState extends State<_EditSaleSheet> {
   late final _customer = TextEditingController(
     text: widget.sale.customerName ?? '',
   );
+  late final _phone = TextEditingController(text: widget.customerPhone ?? '');
   late final _paidNow = TextEditingController(
     text: widget.sale.paidNow > 0 ? groupDigits('${widget.sale.paidNow}') : '',
   );
@@ -135,6 +151,7 @@ class _EditSaleSheetState extends State<_EditSaleSheet> {
     _qty.dispose();
     _price.dispose();
     _customer.dispose();
+    _phone.dispose();
     _paidNow.dispose();
     super.dispose();
   }
@@ -144,6 +161,7 @@ class _EditSaleSheetState extends State<_EditSaleSheet> {
       parseAmount(_price.text) != widget.sale.unitPrice ||
       _method != widget.sale.method ||
       _customer.text.trim() != (widget.sale.customerName ?? '') ||
+      _phone.text.trim() != (widget.customerPhone ?? '') ||
       (parseAmount(_paidNow.text) ?? 0) != widget.sale.paidNow;
 
   Future<void> _submit() async {
@@ -164,6 +182,11 @@ class _EditSaleSheetState extends State<_EditSaleSheet> {
       return;
     }
     final onCredit = _method == PaymentMethod.credit;
+    final phoneError = onCredit ? phoneProblem(_phone.text) : null;
+    if (phoneError != null) {
+      setState(() => _error = phoneError);
+      return;
+    }
     final paidNow = onCredit ? parseAmount(_paidNow.text) ?? 0 : 0;
     final paidNowError = paidNowProblem(paidNow, (qty * price).round());
     if (paidNowError != null) {
@@ -189,8 +212,16 @@ class _EditSaleSheetState extends State<_EditSaleSheet> {
         unitPrice: price,
         method: _method,
         customerName: onCredit ? customer : null,
-        // Only when changed here, so a correction from another phone that
-        // arrives while the sheet is open is kept.
+        // These two only when changed here, so a correction from another phone
+        // that arrives while the sheet is open is kept. A sale only now put on
+        // credit takes the number as shown: one saved from an earlier time on
+        // credit may be another customer's.
+        customerPhone:
+            onCredit &&
+                (widget.sale.method != PaymentMethod.credit ||
+                    _phone.text.trim() != (widget.customerPhone ?? ''))
+            ? _phone.text.trim()
+            : null,
         paidNow: onCredit && paidNow != widget.sale.paidNow ? paidNow : null,
       );
       navigator.pop(true);
@@ -300,14 +331,10 @@ class _EditSaleSheetState extends State<_EditSaleSheet> {
               ),
               if (_method == PaymentMethod.credit) ...[
                 const SizedBox(height: AppShape.cardGap),
-                _Field(
-                  label: 'CUSTOMER NAME',
-                  child: FilledInput(
-                    key: const Key('edit-sale-customer'),
-                    hint: 'Chioma Ojo',
-                    controller: _customer,
-                    textInputAction: TextInputAction.next,
-                  ),
+                CustomerFields(
+                  name: _customer,
+                  phone: _phone,
+                  nameKey: const Key('edit-sale-customer'),
                 ),
                 const SizedBox(height: AppShape.cardGap),
                 _Field(

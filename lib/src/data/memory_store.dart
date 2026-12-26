@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 
 import '../utils/qty.dart';
 import '../utils/streams.dart';
+import 'customers.dart';
 import 'data_store.dart';
 import 'models.dart';
 import '../receipts/receipt_builder.dart';
@@ -653,12 +654,16 @@ class MemoryStore implements DataStore {
       _watch(() => _liveCredits().where((c) => !c.isPaid).toList());
 
   @override
-  Future<void> recordPayment(String saleId, int amount) async {
-    final credit = _creditOf(saleId);
-    checkPayment(amount, credit.balance);
+  Future<void> recordPayment(List<String> saleIds, int amount) async {
+    final debts = oldestFirst([
+      for (final id in saleIds.toSet()) _creditOf(id),
+    ]);
+    checkPayment(amount, debts.fold(0, (sum, c) => sum + c.balance));
     final now = DateTime.now();
-    _addPayment(saleId, amount, now);
-    _logMoney(MoneyEventKind.creditPaid, amount, credit.customerName, now);
+    for (final (credit, share) in spreadPayment(debts, amount)) {
+      _addPayment(credit.saleId, share, now);
+      _logMoney(MoneyEventKind.creditPaid, share, credit.customerName, now);
+    }
     _notify();
   }
 

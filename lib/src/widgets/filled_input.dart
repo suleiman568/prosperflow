@@ -19,6 +19,7 @@ class FilledInput extends StatelessWidget {
     this.onChanged,
     this.suffixIcon,
     this.autofocus = false,
+    this.inputFormatters,
   });
 
   final String hint;
@@ -45,6 +46,9 @@ class FilledInput extends StatelessWidget {
   /// For a sheet whose whole job is this one field.
   final bool autofocus;
 
+  /// For fields that are neither counts nor money, e.g. a phone number.
+  final List<TextInputFormatter>? inputFormatters;
+
   @override
   Widget build(BuildContext context) {
     return TextField(
@@ -57,7 +61,9 @@ class FilledInput extends StatelessWidget {
           : keyboardType,
       inputFormatters: groupThousands
           ? const [DigitGroupFormatter()]
-          : (digitsOnly ? [FilteringTextInputFormatter.digitsOnly] : null),
+          : (digitsOnly
+                ? [FilteringTextInputFormatter.digitsOnly]
+                : inputFormatters),
       textInputAction: textInputAction,
       style: AppText.input,
       cursorColor: AppColors.textPrimary,

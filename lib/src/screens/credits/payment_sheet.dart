@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../../data/app_scope.dart';
+import '../../data/data_store.dart';
 import '../../data/models.dart';
+import '../../manager/manager_dialogs.dart';
 import '../../theme/tokens.dart';
 import '../../utils/haptics.dart';
 import '../../utils/naira.dart';
@@ -12,46 +14,132 @@ import '../../widgets/filled_input.dart';
 import '../../widgets/money_text.dart';
 import '../../widgets/primary_button.dart';
 
-/// Takes a payment, in full or in part, on [credit]. Works offline and needs
-/// no PIN: whoever is in the shop has to be able to take the money.
-Future<void> showRecordPayment(BuildContext context, Credit credit) async {
+/// Takes a payment, in full or in part, on [debts] of one customer: the
+/// oldest is paid off first. Works offline and needs no PIN, because whoever
+/// is in the shop has to be able to take the money.
+Future<void> showRecordPayment(
+  BuildContext context, {
+  required String customer,
+  required List<Credit> debts,
+}) async {
   final store = AppScope.of(context);
-  final paid = await showModalBottomSheet<int>(
-    context: context,
-    isScrollControlled: true,
-    // enableDrag off so a drag-dismiss can't bypass the DiscardGuard.
-    enableDrag: false,
-    backgroundColor: AppColors.surface,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+  final ids = {for (final c in debts) c.saleId};
+  final owed = debts.fold(0, (sum, c) => sum + c.balance);
+  final paid = await _showSheet(
+    context,
+    _PaymentSheet(
+      title: 'Record payment',
+      customer: customer,
+      detail: debts.length == 1
+          ? debts.single.product
+          : '${debts.length} debts, oldest paid first',
+      figureLabel: 'Owes',
+      figure: owed,
+      most: owed,
+      saveLabel: 'Save payment',
+      onSave: (_, amount) async {
+        await store.recordPayment(ids.toList(), amount);
+        return true;
+      },
     ),
-    builder: (_) => _RecordPaymentSheet(credit: credit),
   );
   if (paid == null) return;
   // Read again: another phone's payment may have arrived meanwhile.
   final left = (await store.watchOwedCredits().first)
-      .where((c) => c.saleId == credit.saleId)
+      .where((c) => ids.contains(c.saleId))
       .fold(0, (sum, c) => sum + c.balance);
   if (!context.mounted) return;
   AppHaptics.success();
   showAppToast(
     context,
-    '✅ ${formatNaira(paid)} received from ${credit.customerName}. '
+    '✅ ${formatNaira(paid)} received from $customer. '
     '${left > 0 ? '${formatNaira(left)} left' : 'Fully paid'}',
   );
 }
 
-class _RecordPaymentSheet extends StatefulWidget {
-  const _RecordPaymentSheet({required this.credit});
-
-  final Credit credit;
-
-  @override
-  State<_RecordPaymentSheet> createState() => _RecordPaymentSheetState();
+/// Corrects the amount of [payment] on [credit], after the manager PIN.
+Future<void> showEditPayment(
+  BuildContext context,
+  Credit credit,
+  CreditPayment payment,
+) async {
+  if (!await requireManager(context) || !context.mounted) return;
+  final amount = await _showSheet(
+    context,
+    _PaymentSheet(
+      title: 'Change payment',
+      customer: credit.customerName,
+      detail: credit.product,
+      figureLabel: 'Now',
+      figure: payment.amount,
+      most: mostForPayment(credit, payment),
+      initial: payment.amount,
+      saveLabel: 'Save change',
+      onSave: (sheet, amount) async {
+        // Asks again only if the sheet was left open past the auto-lock.
+        if (!await requireManager(sheet) || !sheet.mounted) return false;
+        await AppScope.of(sheet).editPayment(payment, amount);
+        return true;
+      },
+    ),
+  );
+  if (amount == null || amount == payment.amount || !context.mounted) return;
+  AppHaptics.success();
+  showAppToast(context, '✅ Payment changed to ${formatNaira(amount)}');
 }
 
-class _RecordPaymentSheetState extends State<_RecordPaymentSheet> {
-  final _amount = TextEditingController();
+Future<int?> _showSheet(BuildContext context, _PaymentSheet sheet) =>
+    showModalBottomSheet<int>(
+      context: context,
+      isScrollControlled: true,
+      // enableDrag off so a drag-dismiss can't bypass the DiscardGuard.
+      enableDrag: false,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (_) => sheet,
+    );
+
+/// One amount, with what it would leave to pay. Closes with the amount saved.
+class _PaymentSheet extends StatefulWidget {
+  const _PaymentSheet({
+    required this.title,
+    required this.customer,
+    required this.detail,
+    required this.figureLabel,
+    required this.figure,
+    required this.most,
+    this.initial,
+    required this.saveLabel,
+    required this.onSave,
+  });
+
+  final String title;
+  final String customer;
+  final String detail;
+
+  /// The amount the new one is judged against, at the top right.
+  final String figureLabel;
+  final int figure;
+
+  /// The most that can be entered: what is owed without this payment.
+  final int most;
+
+  final int? initial;
+  final String saveLabel;
+
+  /// Saves the amount; false when the manager PIN was not given.
+  final Future<bool> Function(BuildContext sheet, int amount) onSave;
+
+  @override
+  State<_PaymentSheet> createState() => _PaymentSheetState();
+}
+
+class _PaymentSheetState extends State<_PaymentSheet> {
+  late final _amount = TextEditingController(
+    text: widget.initial == null ? '' : groupDigits('${widget.initial}'),
+  );
   bool _saving = false;
   String? _error;
 
@@ -68,15 +156,18 @@ class _RecordPaymentSheetState extends State<_RecordPaymentSheet> {
       setState(() => _error = 'Type how much was paid');
       return;
     }
-    if (amount > widget.credit.balance) return; // already said under the field
+    if (amount > widget.most) return; // already said under the field
     final navigator = Navigator.of(context);
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
-      await AppScope.of(context).recordPayment(widget.credit.saleId, amount);
-      navigator.pop(amount);
+      if (await widget.onSave(context, amount)) {
+        navigator.pop(amount);
+      } else if (mounted) {
+        setState(() => _saving = false);
+      }
     } on PaymentTooLarge catch (e) {
       // Another phone's payment arrived while this sheet was open.
       _fail(
@@ -100,15 +191,14 @@ class _RecordPaymentSheetState extends State<_RecordPaymentSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final credit = widget.credit;
-    final balance = credit.balance;
+    final most = widget.most;
     final amount = parseAmount(_amount.text) ?? 0;
-    final left = balance - amount;
+    final left = most - amount;
     final error = left < 0
-        ? 'Too much. Only ${formatNaira(balance)} is owed'
+        ? 'Too much. Only ${formatNaira(most)} is owed'
         : _error;
     return DiscardGuard(
-      isDirty: () => _amount.text.isNotEmpty,
+      isDirty: () => parseAmount(_amount.text) != widget.initial,
       busy: () => _saving,
       child: Padding(
         padding: EdgeInsets.only(
@@ -127,7 +217,7 @@ class _RecordPaymentSheetState extends State<_RecordPaymentSheet> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Record payment', style: AppText.screenTitle),
+                    Text(widget.title, style: AppText.screenTitle),
                     const SizedBox(height: AppShape.gapMd),
                     Row(
                       children: [
@@ -136,13 +226,13 @@ class _RecordPaymentSheetState extends State<_RecordPaymentSheet> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                credit.customerName,
+                                widget.customer,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: AppText.cardTitle,
                               ),
                               Text(
-                                credit.product,
+                                widget.detail,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: AppText.cardMeta,
@@ -154,9 +244,9 @@ class _RecordPaymentSheetState extends State<_RecordPaymentSheet> {
                         Column(
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
-                            Text('Owes', style: AppText.cardMeta),
+                            Text(widget.figureLabel, style: AppText.cardMeta),
                             Text(
-                              formatNaira(balance),
+                              formatNaira(widget.figure),
                               style: AppText.style(
                                 FontWeight.w800,
                                 17,
@@ -182,7 +272,7 @@ class _RecordPaymentSheetState extends State<_RecordPaymentSheet> {
                         padding: const EdgeInsets.only(right: 6),
                         child: TextButton(
                           onPressed: () => setState(() {
-                            _amount.text = groupDigits('$balance');
+                            _amount.text = groupDigits('$most');
                             _error = null;
                           }),
                           child: Text(
@@ -221,7 +311,7 @@ class _RecordPaymentSheetState extends State<_RecordPaymentSheet> {
             ],
             const SizedBox(height: AppShape.gapMd),
             PrimaryButton(
-              label: 'Save payment',
+              label: widget.saveLabel,
               busy: _saving,
               onPressed: _submit,
             ),
