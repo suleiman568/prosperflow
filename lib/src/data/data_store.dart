@@ -322,13 +322,14 @@ abstract class DataStore {
   /// The credits still owed, newest sale first.
   Stream<List<Credit>> watchOwedCredits();
 
-  /// Records a payment on a credit, made now on this phone. The credit is paid
-  /// once nothing is left. Logged in the history.
+  /// Records a payment on one customer's credits, made now on this phone. The
+  /// oldest is paid off first, then the next; each part is a payment of its
+  /// own, logged in the history. A credit is paid once nothing is left.
   ///
   /// Throws [ArgumentError] unless [amount] is at least 1, [PaymentTooLarge]
-  /// when it is more than is still owed, and [StateError] for an unknown
-  /// credit.
-  Future<void> recordPayment(String saleId, int amount);
+  /// when it is more than is still owed on them together, and [StateError] for
+  /// an unknown credit. Nothing is saved then.
+  Future<void> recordPayment(List<String> saleIds, int amount);
 
   /// Corrects the amount of a payment. The time and phone stay as they were;
   /// the change is logged. Throws like [recordPayment].

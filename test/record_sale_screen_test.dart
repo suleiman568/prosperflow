@@ -63,31 +63,31 @@ void main() {
     expect(find.textContaining('⚠ Only'), findsOneWidget);
   });
 
-  testWidgets(
-    'credit payment shows the customer-name warning and blocks save',
-    (tester) async {
-      usePhoneSurface(tester);
-      await pumpWithStore(tester, const RecordSaleScreen());
-      await tester.pump();
+  testWidgets('a credit sale without a customer name is not saved', (
+    tester,
+  ) async {
+    usePhoneSurface(tester);
+    await pumpWithStore(tester, const RecordSaleScreen());
+    await tester.pump();
 
-      expect(
-        find.text('⚠ Customer name is required for credit sales'),
-        findsNothing,
-      );
+    expect(
+      find.text('⚠ Customer name is required for credit sales'),
+      findsNothing,
+    );
 
-      await tester.tap(find.text('Credit'));
-      await tester.pump();
-      expect(
-        find.text('⚠ Customer name is required for credit sales'),
-        findsOneWidget,
-      );
+    await tester.tap(find.text('Credit'));
+    await tester.pump();
+    expect(find.text('CUSTOMER NAME'), findsOneWidget);
 
-      await tester.tap(find.byType(PrimaryButton));
-      await tester.pump();
-      expect(find.byType(RecordSaleScreen), findsOneWidget);
-      expect(find.byType(SnackBar), findsOneWidget);
-    },
-  );
+    await tester.tap(find.byType(PrimaryButton));
+    await tester.pump();
+    expect(
+      find.text('⚠ Customer name is required for credit sales'),
+      findsOneWidget,
+    );
+    expect(find.byType(RecordSaleScreen), findsOneWidget);
+    expect(find.byType(SnackBar), findsOneWidget);
+  });
 
   testWidgets('delivery toggle reveals the location field', (tester) async {
     usePhoneSurface(tester);

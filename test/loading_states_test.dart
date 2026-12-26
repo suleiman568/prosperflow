@@ -29,6 +29,9 @@ class _PendingStore extends MemoryStore {
   Stream<List<Credit>> watchOwedCredits() => _pending();
 
   @override
+  Stream<List<Credit>> watchCredits() => _pending();
+
+  @override
   Stream<SalesStats> watchTodayStats() => _pending();
 
   @override

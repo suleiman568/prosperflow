@@ -149,7 +149,7 @@ void main() {
       'Expenses': (screen: const ExpensesScreen(), title: 'Expenses'),
       'Record Sale': (screen: const RecordSaleScreen(), title: 'Record Sale'),
       'Reports': (screen: const ReportsScreen(), title: 'Reports'),
-      'Credits': (screen: const CreditsScreen(), title: 'Outstanding Credits'),
+      'Credits': (screen: const CreditsScreen(), title: 'Credits'),
     };
 
     titles.forEach((name, spec) {

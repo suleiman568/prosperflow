@@ -59,7 +59,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('₦32,000'), findsNWidgets(2)); // the total and the card
-      expect(find.text('₦23,000 paid of ₦55,000'), findsOneWidget);
+      expect(find.textContaining('₦23,000 paid of ₦55,000'), findsOneWidget);
       expect((await store.watchCredits().first).single.balance, 32000);
     });
 
@@ -106,7 +106,7 @@ void main() {
       await tester.tap(find.text('Record payment'));
       await tester.pumpAndSettle();
       await tester.enterText(_amount, '40000');
-      await store.recordPayment('s', 20000);
+      await store.recordPayment(['s'], 20000);
       await tester.tap(find.text('Save payment'));
       await tester.pumpAndSettle();
       expect(find.textContaining('Only ₦35,000 is left now'), findsOneWidget);

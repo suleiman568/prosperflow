@@ -24,7 +24,7 @@ extension PayInFull on DataStore {
     final credit = (await watchCredits().first).firstWhere(
       (c) => c.saleId == saleId,
     );
-    await recordPayment(saleId, credit.balance);
+    await recordPayment([saleId], credit.balance);
   }
 }
 

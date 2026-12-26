@@ -10,13 +10,13 @@ import '../../utils/naira.dart';
 import '../../utils/motion.dart';
 import '../../utils/plural.dart';
 import '../../utils/qty.dart';
-import '../../widgets/app_card.dart';
 import '../../widgets/balance_owed.dart';
 import '../../widgets/money_text.dart';
 import '../../widgets/app_tab_bar.dart';
 import '../../widgets/header_back_button.dart';
 import '../../utils/haptics.dart';
 import '../../widgets/app_toast.dart';
+import '../../widgets/customer_fields.dart';
 import '../../widgets/filled_input.dart';
 import '../../widgets/pressable.dart';
 import '../../widgets/primary_button.dart';
@@ -28,7 +28,7 @@ import '../../widgets/sync_widgets.dart';
 /// Product picker showing live stock count; typed qty with ± steppers that
 /// accepts halves (0.5 bottle) up to the stock on hand
 /// + unit price; green-gradient Total card that recomputes live; 2×2 payment
-/// pills; credit selection shows the "customer name required" banner;
+/// pills; credit asks for the customer, their number and what they pay now;
 /// Walk-in/Delivery toggle (location field only for Delivery). Saving writes
 /// the sale to the local store: stock decrements and, for credit sales, a
 /// credit record opens.
@@ -56,12 +56,14 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
   Fulfilment _fulfilment = Fulfilment.walkIn;
   bool _saving = false;
   final _customerController = TextEditingController();
+  final _customerPhoneController = TextEditingController();
   final _paidNowController = TextEditingController();
   final _locationController = TextEditingController();
 
   @override
   void dispose() {
     _customerController.dispose();
+    _customerPhoneController.dispose();
     _paidNowController.dispose();
     _locationController.dispose();
     _qtyController.dispose();
@@ -136,6 +138,13 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
       showAppToast(context, '⚠ Customer name is required for credit sales');
       return;
     }
+    final phoneError = _method == PaymentMethod.credit
+        ? phoneProblem(_customerPhoneController.text)
+        : null;
+    if (phoneError != null) {
+      showAppToast(context, '⚠ $phoneError');
+      return;
+    }
     if (product.stock <= 0) {
       showAppToast(context, '⚠ ${product.name} is out of stock');
       return;
@@ -205,6 +214,7 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
     setState(() => _saving = true);
     final navigator = Navigator.of(context);
     final customer = _customerController.text.trim();
+    final phone = _customerPhoneController.text.trim();
     final location = _locationController.text.trim();
     final String receiptId;
     try {
@@ -216,6 +226,7 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
         unitPrice: _customPrice,
         paidNow: paidNow,
         customerName: customer.isEmpty ? null : customer,
+        customerPhone: phone.isEmpty ? null : phone,
         location: _fulfilment == Fulfilment.delivery && location.isNotEmpty
             ? location
             : null,
@@ -569,14 +580,9 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
         ),
         if (_method == PaymentMethod.credit) ...[
           const SizedBox(height: AppShape.cardGap),
-          AppCard.tinted(
-            color: AppColors.creditTint,
-            borderColor: AppColors.creditBorder,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            child: Text(
-              '⚠ Customer name is required for credit sales',
-              style: AppText.style(FontWeight.w700, 12, AppColors.credit),
-            ),
+          CustomerFields(
+            name: _customerController,
+            phone: _customerPhoneController,
           ),
           const SizedBox(height: AppShape.cardGap),
           const _FieldLabel('PAID NOW (₦), IF ANY'),
@@ -613,13 +619,16 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
             ),
           ],
         ),
-        const SizedBox(height: AppShape.cardGap),
-        const _FieldLabel('CUSTOMER NAME'),
-        FilledInput(
-          hint: 'Chioma Ojo',
-          controller: _customerController,
-          textInputAction: TextInputAction.next,
-        ),
+        // A credit sale asks for it further up, with the rest of the credit.
+        if (_method != PaymentMethod.credit) ...[
+          const SizedBox(height: AppShape.cardGap),
+          const _FieldLabel('CUSTOMER NAME'),
+          FilledInput(
+            hint: 'Chioma Ojo',
+            controller: _customerController,
+            textInputAction: TextInputAction.next,
+          ),
+        ],
         if (_fulfilment == Fulfilment.delivery) ...[
           const SizedBox(height: AppShape.cardGap),
           const _FieldLabel('DELIVERY LOCATION'),

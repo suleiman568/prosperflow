@@ -321,7 +321,7 @@ void main() {
       );
       Future<Credit> credit() async => (await store.watchCredits().first)
           .firstWhere((c) => c.customerName == 'Musa');
-      await store.recordPayment((await credit()).saleId, 3000);
+      await store.recordPayment([(await credit()).saleId], 3000);
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         find.text('Palm Oil (25L)').last,
