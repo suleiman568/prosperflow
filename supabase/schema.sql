@@ -283,14 +283,18 @@ create table if not exists public.credit_payments (
   trader_id uuid not null references auth.users (id) on delete cascade,
   sale_id uuid not null,             -- the credit it pays off
   amount integer not null check (amount > 0), -- whole naira
-  method text not null default 'cash'
-    check (method in ('cash', 'transfer', 'pos')),
   phone text not null,               -- the shop phone it was recorded on
   paid_at timestamptz not null,      -- device clock
   updated_at timestamptz not null default now(),
   deleted boolean not null default false,
   received_at timestamptz not null default now()
 );
+
+-- How it was paid. Added on its own, so that a project whose table was made by
+-- an earlier version of this gets it too.
+alter table public.credit_payments
+  add column if not exists method text not null default 'cash'
+  check (method in ('cash', 'transfer', 'pos'));
 
 -- v5 addition: a true server-clock watermark, for delta pulls.
 --
