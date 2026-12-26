@@ -144,6 +144,9 @@ class PullIngest {
             // made by phones still on an older build.
             receiptId: Value(row['receipt_id'] as String?),
             paidNow: Value(row['paid_now'] as int?),
+            paidNowMethod: Value(
+              PaymentMethod.values.asNameMap()[row['paid_now_method']],
+            ),
             deleted: Value((row['deleted'] as bool?) ?? false),
             updatedAt: Value(
               DateTime.tryParse((row['updated_at'] as String?) ?? ''),
@@ -274,6 +277,10 @@ class PullIngest {
             id: id,
             saleId: row['sale_id'] as String,
             amount: row['amount'] as int,
+            method: Value(
+              PaymentMethod.values.asNameMap()[row['method']] ??
+                  PaymentMethod.cash,
+            ),
             phone: row['phone'] as String,
             paidAt: DateTime.parse(row['paid_at'] as String),
             updatedAt: DateTime.parse(row['updated_at'] as String),

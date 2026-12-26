@@ -16,6 +16,7 @@ import 'customer_fields.dart';
 import 'deletable_card.dart';
 import 'discard_dialog.dart';
 import 'filled_input.dart';
+import 'paid_by.dart';
 import 'primary_button.dart';
 
 /// Edit and Delete for one recorded sale. Both need the manager PIN.
@@ -143,6 +144,7 @@ class _EditSaleSheetState extends State<_EditSaleSheet> {
     text: widget.sale.paidNow > 0 ? groupDigits('${widget.sale.paidNow}') : '',
   );
   late PaymentMethod _method = widget.sale.method;
+  late PaymentMethod _paidNowMethod = widget.sale.paidNowMethod;
   bool _saving = false;
   String? _error;
 
@@ -162,7 +164,8 @@ class _EditSaleSheetState extends State<_EditSaleSheet> {
       _method != widget.sale.method ||
       _customer.text.trim() != (widget.sale.customerName ?? '') ||
       _phone.text.trim() != (widget.customerPhone ?? '') ||
-      (parseAmount(_paidNow.text) ?? 0) != widget.sale.paidNow;
+      (parseAmount(_paidNow.text) ?? 0) != widget.sale.paidNow ||
+      _paidNowMethod != widget.sale.paidNowMethod;
 
   Future<void> _submit() async {
     if (_saving) return;
@@ -212,7 +215,7 @@ class _EditSaleSheetState extends State<_EditSaleSheet> {
         unitPrice: price,
         method: _method,
         customerName: onCredit ? customer : null,
-        // These two only when changed here, so a correction from another phone
+        // These three only when changed here, so a correction from another phone
         // that arrives while the sheet is open is kept. A sale only now put on
         // credit takes the number as shown: one saved from an earlier time on
         // credit may be another customer's.
@@ -223,6 +226,9 @@ class _EditSaleSheetState extends State<_EditSaleSheet> {
             ? _phone.text.trim()
             : null,
         paidNow: onCredit && paidNow != widget.sale.paidNow ? paidNow : null,
+        paidNowMethod: _paidNowMethod != widget.sale.paidNowMethod
+            ? _paidNowMethod
+            : null,
       );
       navigator.pop(true);
     } on NotEnoughStock catch (e) {
@@ -348,6 +354,14 @@ class _EditSaleSheetState extends State<_EditSaleSheet> {
                     onChanged: (_) => setState(() {}),
                   ),
                 ),
+                if ((parseAmount(_paidNow.text) ?? 0) > 0) ...[
+                  const SizedBox(height: AppShape.gapSm),
+                  PaidBy(
+                    method: _paidNowMethod,
+                    onChanged: (method) =>
+                        setState(() => _paidNowMethod = method),
+                  ),
+                ],
               ],
               const SizedBox(height: AppShape.cardGap),
               Text(

@@ -11,6 +11,14 @@ import '../utils/qty.dart';
 
 enum PaymentMethod { cash, transfer, pos, credit }
 
+/// As shown to people, e.g. on a receipt.
+String paymentMethodLabel(PaymentMethod method) => switch (method) {
+  PaymentMethod.cash => 'Cash',
+  PaymentMethod.transfer => 'Transfer',
+  PaymentMethod.pos => 'POS',
+  PaymentMethod.credit => 'Credit',
+};
+
 enum Fulfilment { walkIn, delivery }
 
 enum ExpenseCategory { delivery, stock, rent, transport, other }
@@ -231,6 +239,7 @@ class Sale {
     required this.soldAt,
     this.receiptId,
     this.paidNow = 0,
+    this.paidNowMethod = PaymentMethod.cash,
   });
 
   final String id;
@@ -261,6 +270,9 @@ class Sale {
   /// Naira taken at the till on a credit sale; only the rest is owed. Always
   /// zero for other payment methods, where [total] was paid.
   final int paidNow;
+
+  /// How [paidNow] was paid; says nothing when that is zero.
+  final PaymentMethod paidNowMethod;
 
   /// What the product normally sold for at the time of this sale.
   int get normalPrice => listPrice ?? unitPrice;
@@ -297,6 +309,7 @@ class CreditPayment {
     required this.id,
     required this.saleId,
     required this.amount,
+    this.method = PaymentMethod.cash,
     required this.phone,
     required this.paidAt,
     this.markedPaid = false,
@@ -309,6 +322,10 @@ class CreditPayment {
 
   /// Whole Naira, always positive.
   final int amount;
+
+  /// Cash, transfer or POS. Cash for one from an older build, which didn't
+  /// ask.
+  final PaymentMethod method;
 
   /// The name of the shop phone it was recorded on; empty when unknown.
   final String phone;
@@ -331,6 +348,7 @@ class Credit {
     this.customerPhone,
     required this.amount,
     this.paidNow = 0,
+    this.paidNowMethod = PaymentMethod.cash,
     required this.product,
     required this.status,
     required this.soldAt,
@@ -349,6 +367,7 @@ class Credit {
 
   /// Taken at the till when the sale was made, and not part of [amount].
   final int paidNow;
+  final PaymentMethod paidNowMethod;
 
   /// Display line, e.g. "Palm Oil (25L) × 2" or "Mangyada 75cl × 0.5".
   final String product;
@@ -402,19 +421,24 @@ class Credit {
   /// Whether [recorded] alone pays it off.
   bool get isCovered => _sum(recorded) >= amount;
 
-  Credit copyWith({int? amount, int? paidNow, List<CreditPayment>? recorded}) =>
-      Credit(
-        saleId: saleId,
-        customerName: customerName,
-        customerPhone: customerPhone,
-        amount: amount ?? this.amount,
-        paidNow: paidNow ?? this.paidNow,
-        product: product,
-        status: status,
-        soldAt: soldAt,
-        paidAt: paidAt,
-        recorded: recorded ?? this.recorded,
-      );
+  Credit copyWith({
+    int? amount,
+    int? paidNow,
+    PaymentMethod? paidNowMethod,
+    List<CreditPayment>? recorded,
+  }) => Credit(
+    saleId: saleId,
+    customerName: customerName,
+    customerPhone: customerPhone,
+    amount: amount ?? this.amount,
+    paidNow: paidNow ?? this.paidNow,
+    paidNowMethod: paidNowMethod ?? this.paidNowMethod,
+    product: product,
+    status: status,
+    soldAt: soldAt,
+    paidAt: paidAt,
+    recorded: recorded ?? this.recorded,
+  );
 }
 
 /// The id of the payment implied by an older build's "Mark as Paid" on
@@ -455,7 +479,7 @@ class SaleHistoryEntry {
     required this.profit,
     required this.soldAt,
     required this.method,
-    required this.collected,
+    this.owed = 0,
   });
 
   /// The sale itself, so its receipt can be opened from history.
@@ -476,9 +500,11 @@ class SaleHistoryEntry {
   final DateTime soldAt;
   final PaymentMethod method;
 
-  /// True when this was a credit sale whose credit has been collected
-  /// ("Credit → Collected"); always false for non-credit sales.
-  final bool collected;
+  /// Still owed on a credit sale; zero for any other.
+  final int owed;
+
+  /// A credit sale with nothing left to pay.
+  bool get collected => method == PaymentMethod.credit && owed == 0;
 }
 
 /// One product's sales for the day, expandable into [entries].
@@ -518,6 +544,8 @@ class TodayHistory {
     required this.profit,
     required this.missingCostCount,
     required this.groups,
+    this.creditPayments = 0,
+    this.creditPaid = const {},
   });
 
   final int revenue;
@@ -531,7 +559,12 @@ class TodayHistory {
   /// Ordered by revenue, highest first.
   final List<ProductSalesGroup> groups;
 
-  bool get isEmpty => groups.isEmpty;
+  /// How many payments credit customers made today, whenever they bought, and
+  /// what those come to. Not part of [revenue], which is today's sales.
+  final int creditPayments;
+  final Map<PaymentMethod, int> creditPaid;
+
+  bool get isEmpty => groups.isEmpty && creditPayments == 0;
 }
 
 /// One row of the Reports top-products section.
@@ -595,6 +628,8 @@ class Receipt {
     required this.method,
     this.customerName,
     required this.amountPaid,
+    this.paidNowMethod = PaymentMethod.cash,
+    this.paidLater = 0,
     required this.lines,
   });
 
@@ -608,8 +643,15 @@ class Receipt {
   final PaymentMethod method;
   final String? customerName;
 
-  /// Money taken at the till, whole Naira. Zero on a credit sale.
+  /// Money taken at the till, whole Naira. On a credit sale, what was paid
+  /// when the goods were taken.
   final int amountPaid;
+
+  /// How [amountPaid] was paid on a credit sale.
+  final PaymentMethod paidNowMethod;
+
+  /// Paid on a credit sale since then.
+  final int paidLater;
 
   final List<ReceiptLine> lines;
 
@@ -624,8 +666,11 @@ class Receipt {
   /// what was charged.
   int get discount => subtotal - total;
 
-  /// What is still owed after [amountPaid]. Zero on a paid-up sale.
-  int get balance => total - amountPaid < 0 ? 0 : total - amountPaid;
+  /// What is still owed now. Zero on a paid-up sale.
+  int get balance {
+    final left = total - amountPaid - paidLater;
+    return left < 0 ? 0 : left;
+  }
 
   bool get isCredit => method == PaymentMethod.credit;
 }

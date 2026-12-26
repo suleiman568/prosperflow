@@ -260,14 +260,18 @@ create table if not exists public.activity_log (
   received_at timestamptz not null default now()
 );
 
--- v13 addition: credits paid in parts. Run BEFORE shipping v13 clients: they
+-- v13 and v14 addition: credits paid in parts. Run BEFORE shipping v13 clients: they
 -- pull credit_payments on every sync. An existing project can run
 -- credit-payments.sql alone instead.
 --
--- paid_now is naira paid at the till on a credit sale; only the rest is owed.
+-- paid_now is naira paid at the till on a credit sale, and paid_now_method how
+-- it was paid; only the rest is owed.
 -- customer_phone is optional.
 alter table public.sales
   add column if not exists paid_now integer check (paid_now >= 0);
+alter table public.sales
+  add column if not exists paid_now_method text
+  check (paid_now_method in ('cash', 'transfer', 'pos'));
 alter table public.credits
   add column if not exists customer_phone text;
 
@@ -285,6 +289,12 @@ create table if not exists public.credit_payments (
   deleted boolean not null default false,
   received_at timestamptz not null default now()
 );
+
+-- How it was paid. Added on its own, so that a project whose table was made by
+-- an earlier version of this gets it too.
+alter table public.credit_payments
+  add column if not exists method text not null default 'cash'
+  check (method in ('cash', 'transfer', 'pos'));
 
 -- v5 addition: a true server-clock watermark, for delta pulls.
 --

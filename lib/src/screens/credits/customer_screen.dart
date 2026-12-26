@@ -379,9 +379,22 @@ class _PaymentRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  formatNaira(payment?.amount ?? credit.paidNow),
-                  style: AppText.style(FontWeight.w800, 15, AppColors.positive),
+                Text.rich(
+                  TextSpan(
+                    text: formatNaira(payment?.amount ?? credit.paidNow),
+                    style: AppText.style(
+                      FontWeight.w800,
+                      15,
+                      AppColors.positive,
+                    ),
+                    children: [
+                      TextSpan(
+                        text:
+                            '  ${paymentMethodLabel(payment?.method ?? credit.paidNowMethod)}',
+                        style: AppText.cardMeta,
+                      ),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 2),
                 Text(

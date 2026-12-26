@@ -19,6 +19,7 @@ import '../../widgets/app_toast.dart';
 import '../../widgets/customer_fields.dart';
 import '../../widgets/filled_input.dart';
 import '../../widgets/pressable.dart';
+import '../../widgets/paid_by.dart';
 import '../../widgets/primary_button.dart';
 import '../../widgets/screen_title.dart';
 import '../../widgets/sync_widgets.dart';
@@ -58,6 +59,7 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
   final _customerController = TextEditingController();
   final _customerPhoneController = TextEditingController();
   final _paidNowController = TextEditingController();
+  PaymentMethod _paidNowMethod = PaymentMethod.cash;
   final _locationController = TextEditingController();
 
   @override
@@ -225,6 +227,7 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
         fulfilment: _fulfilment,
         unitPrice: _customPrice,
         paidNow: paidNow,
+        paidNowMethod: _paidNowMethod,
         customerName: customer.isEmpty ? null : customer,
         customerPhone: phone.isEmpty ? null : phone,
         location: _fulfilment == Fulfilment.delivery && location.isNotEmpty
@@ -594,6 +597,13 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
             textInputAction: TextInputAction.done,
             onChanged: (_) => setState(() {}),
           ),
+          if (_paidNow > 0) ...[
+            const SizedBox(height: AppShape.gapSm),
+            PaidBy(
+              method: _paidNowMethod,
+              onChanged: (method) => setState(() => _paidNowMethod = method),
+            ),
+          ],
           const SizedBox(height: AppShape.gapSm),
           BalanceOwed(paidNow: _paidNow, total: total),
         ],
