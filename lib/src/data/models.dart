@@ -5,6 +5,8 @@ library;
 
 import 'dart:typed_data';
 
+import 'package:uuid/uuid.dart';
+
 import '../utils/qty.dart';
 
 enum PaymentMethod { cash, transfer, pos, credit }
@@ -372,7 +374,7 @@ class Credit {
     return [
       ...recorded,
       CreditPayment(
-        id: 'marked-paid:$saleId',
+        id: markedPaidId(saleId),
         saleId: saleId,
         amount: rest,
         phone: '',
@@ -397,6 +399,9 @@ class Credit {
 
   bool get isPaid => balance == 0;
 
+  /// Whether [recorded] alone pays it off.
+  bool get isCovered => _sum(recorded) >= amount;
+
   Credit copyWith({int? amount, int? paidNow, List<CreditPayment>? recorded}) =>
       Credit(
         saleId: saleId,
@@ -411,6 +416,12 @@ class Credit {
         recorded: recorded ?? this.recorded,
       );
 }
+
+/// The id of the payment implied by an older build's "Mark as Paid" on
+/// [saleId]. The same on every phone, so that two phones writing it down as a
+/// row write one payment, not two.
+String markedPaidId(String saleId) =>
+    const Uuid().v5(Namespace.url.value, 'marked-paid:$saleId');
 
 /// Oldest first, with a fixed order for payments made at the same moment.
 int comparePayments(CreditPayment a, CreditPayment b) {

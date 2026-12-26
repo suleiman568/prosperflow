@@ -56,6 +56,7 @@ Future<Credit> creditOf(DataStore store, String sale) async =>
 /// that is there, and an update changes only the columns it is sent.
 class SharedServer implements SyncBackend {
   final tables = <String, Map<String, Map<String, dynamic>>>{};
+  bool Function(String entity) refuse = (_) => false;
   var _tick = 0;
 
   static String _pk(String entity) => entity == 'credit' ? 'sale_id' : 'id';
@@ -70,6 +71,7 @@ class SharedServer implements SyncBackend {
     Map<String, dynamic> payload, {
     required String trader,
   }) async {
+    if (refuse(entity)) throw WriteRefused(entity, '${payload['id']}');
     final rows = tables[entity] ??= {};
     final id = payload[_pk(entity)] as String;
     if (op == 'create' && rows.containsKey(id)) return;
@@ -222,6 +224,27 @@ void main() {
         expect(await store.watchCredits().first, hasLength(1));
       });
 
+      test(
+        'the receipt and the report count only what was collected',
+        () async {
+          final sale = await sellOnCredit(store, paidNow: 20000);
+          final receipt = (await store.receiptForSale(sale))!;
+          expect((receipt.amountPaid, receipt.balance), (20000, 30000));
+
+          await store.recordPayment(sale, 10000);
+          final report = await store.watchReport(ReportPeriod.all).first;
+          expect(
+            {for (final b in report.paymentBuckets) b.method: b.amount},
+            {
+              PaymentMethod.cash: 30000,
+              PaymentMethod.transfer: 0,
+              PaymentMethod.pos: 0,
+              PaymentMethod.credit: 20000,
+            },
+          );
+        },
+      );
+
       test('payments can be corrected and deleted, and the log keeps every '
           'step', () async {
         final sale = await sellOnCredit(store);
@@ -365,6 +388,17 @@ void main() {
       }
     }
 
+    /// An older build's "Mark as Paid", straight onto the server.
+    Future<void> markOnOldBuild() {
+      final at = DateTime.utc(2026, 12, 20).toIso8601String();
+      return server.apply('credit', 'update', {
+        'sale_id': sale,
+        'status': 'paid',
+        'paid_at': at,
+        'updated_at': at,
+      }, trader: 'trader-a');
+    }
+
     test('payments both took offline add up on each', () async {
       await front.store.recordPayment(sale, 20000);
       await back.store.recordPayment(sale, 10000);
@@ -417,18 +451,86 @@ void main() {
     test("an older build's Mark as Paid covers only what was left", () async {
       await front.store.recordPayment(sale, 23000);
       await front.sync();
-      final at = DateTime.utc(2026, 12, 20).toIso8601String();
-      await server.apply('credit', 'update', {
-        'sale_id': sale,
-        'status': 'paid',
-        'paid_at': at,
-        'updated_at': at,
-      }, trader: 'trader-a');
+      await markOnOldBuild();
       await bothSync();
       await expectBoth((c) {
         expect(c.isPaid, isTrue);
         expect(c.payments.map((p) => p.amount).toSet(), {23000, 27000});
       });
+    });
+
+    test('that mark never grows to cover a payment that is deleted, or a sale '
+        'corrected upwards', () async {
+      await front.store.recordPayment(sale, 23000);
+      await front.sync();
+      await markOnOldBuild();
+      await bothSync();
+      await front.store.deletePayment(
+        (await creditOf(
+          front.store,
+          sale,
+        )).payments.firstWhere((p) => p.amount == 23000),
+      );
+      expect((await creditOf(front.store, sale)).balance, 23000);
+      await bothSync();
+      await expectBoth((c) => expect(c.balance, 23000));
+
+      await front.store.updateSale(
+        saleId: sale,
+        qty: 1,
+        unitPrice: 60000,
+        method: PaymentMethod.credit,
+      );
+      await bothSync();
+      await expectBoth((c) => expect(c.balance, 33000));
+    });
+
+    test(
+      'the mark corrected on both phones offline stays one payment',
+      () async {
+        await markOnOldBuild();
+        await bothSync();
+        for (final phone in [front, back]) {
+          final mark = (await creditOf(phone.store, sale)).payments.single;
+          expect(mark.markedPaid, isTrue);
+          await phone.store.editPayment(mark, 40000);
+        }
+        await bothSync();
+        await expectBoth((c) {
+          expect(c.balance, 10000);
+          expect(c.payments, hasLength(1));
+        });
+      },
+    );
+
+    test('parts that only together cover it still tell older builds it is '
+        'paid', () async {
+      await front.store.recordPayment(sale, 20000);
+      await back.store.recordPayment(sale, 30000);
+      await bothSync();
+      await bothSync();
+      final row = server.tables['credit']![sale]!;
+      expect((row['status'], row['paid_at']), ('paid', null));
+      final settled = row[SupabaseSyncBackend.watermarkColumn];
+      await bothSync(); // and it settles: nothing goes back and forth
+      expect(
+        server.tables['credit']![sale]![SupabaseSyncBackend.watermarkColumn],
+        settled,
+      );
+    });
+
+    test('"paid" is not sent ahead of a payment the server refuses', () async {
+      await front.store.recordPayment(sale, 50000);
+      server.refuse = (entity) => entity == 'credit_payment';
+      await front.engine.syncNow();
+      expect(server.tables['credit']![sale]!['status'], 'owed');
+      expect(await front.engine.watchStuck().first, hasLength(1));
+
+      server.refuse = (_) => false;
+      await front.engine.retryStuck();
+      await bothSync();
+      expect(server.tables['credit']![sale]!['status'], 'paid');
+      await expectBoth((c) => expect(c.isPaid, isTrue));
     });
 
     test('paid now and the phone number reach the other phone', () async {

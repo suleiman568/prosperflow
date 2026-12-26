@@ -394,9 +394,10 @@ void checkCreditCut(
 }
 
 /// The status to store for [credit], for older builds that can't read its
-/// payments.
+/// payments. Goes by the payments that have a row, not by an older build's
+/// "Mark as Paid".
 CreditStatus storedStatus(Credit credit) =>
-    credit.isPaid ? CreditStatus.paid : CreditStatus.owed;
+    credit.isCovered ? CreditStatus.paid : CreditStatus.owed;
 
 Set<String> paidSaleIds(Iterable<Credit> credits) => {
   for (final c in credits)
@@ -498,7 +499,7 @@ ExportBundle buildExportBundle({
   required ReportPeriod period,
   required List<Sale> sales,
   required List<Expense> expenses,
-  required Set<String> paidCreditSaleIds,
+  required List<Credit> credits,
   required DateTime now,
 }) {
   final since = periodStart(period, now);
@@ -518,11 +519,11 @@ ExportBundle buildExportBundle({
     generatedAt: now,
     sales: periodSales,
     expenses: periodExpenses,
-    paidCreditSaleIds: paidCreditSaleIds,
+    paidCreditSaleIds: paidSaleIds(credits),
     report: buildReport(
       sales: periodSales,
       expenses: periodExpenses,
-      paidCreditSaleIds: paidCreditSaleIds,
+      credits: credits,
     ),
   );
 }
@@ -538,10 +539,11 @@ ExportBundle buildExportBundle({
 /// Profit sums skip sales without a recorded cost instead of dropping them.
 TodayHistory buildTodayHistory({
   required List<Sale> sales,
-  required Set<String> paidCreditSaleIds,
+  required List<Credit> credits,
   required DateTime now,
 }) {
   final since = startOfToday(now);
+  final paidCreditSaleIds = paidSaleIds(credits);
   final today = sales.where((s) => !s.soldAt.isBefore(since)).toList()
     ..sort((a, b) => b.soldAt.compareTo(a.soldAt));
 
@@ -597,7 +599,7 @@ TodayHistory buildTodayHistory({
 ReportData buildReport({
   required List<Sale> sales,
   required List<Expense> expenses,
-  required Set<String> paidCreditSaleIds,
+  required List<Credit> credits,
 }) {
   final salesTotal = sales.fold(0, (sum, s) => sum + s.total);
 
@@ -616,14 +618,19 @@ ReportData buildReport({
     goodsCost += sale.total - profit;
   }
 
+  // Money already taken on a credit sale counts as cash; the rest is credit.
+  final owed = {for (final c in credits) c.saleId: c.balance};
   final byMethod = {for (final m in PaymentMethod.values) m: 0};
+  void add(PaymentMethod method, int amount) =>
+      byMethod[method] = byMethod[method]! + amount;
   for (final sale in sales) {
-    final bucket =
-        sale.method == PaymentMethod.credit &&
-            paidCreditSaleIds.contains(sale.id)
-        ? PaymentMethod.cash
-        : sale.method;
-    byMethod[bucket] = byMethod[bucket]! + sale.total;
+    if (sale.method == PaymentMethod.credit) {
+      final left = owed[sale.id] ?? sale.total - sale.paidNow;
+      add(PaymentMethod.credit, left);
+      add(PaymentMethod.cash, sale.total - left);
+    } else {
+      add(sale.method, sale.total);
+    }
   }
 
   final revenueByProduct = <String, int>{};

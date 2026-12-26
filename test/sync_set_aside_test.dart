@@ -246,6 +246,7 @@ void main() {
       final rows = await outbox();
       expect(rows.map((r) => (r.entity, r.status)), [
         ('credit_payment', OutboxStatus.stuck),
+        ('credit', OutboxStatus.blocked),
         ('activity', OutboxStatus.blocked),
         ('expense', OutboxStatus.stuck),
         ('activity', OutboxStatus.blocked),
@@ -258,6 +259,7 @@ void main() {
       await engine.syncNow();
       expect(backend.applied.map((a) => a.$1), [
         'credit_payment',
+        'credit',
         'activity',
         'expense',
         'activity',

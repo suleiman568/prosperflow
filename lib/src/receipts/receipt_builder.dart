@@ -41,7 +41,7 @@ Receipt receiptFromSales({
 ///
 /// Its id is the sale's id and its number is derived from it, so every phone
 /// shows the same receipt without anything being stored or synced. Credit
-/// sales were all-or-nothing then, so the amount paid follows from the method.
+/// sales took no money up front then, so the amount paid follows from the sale.
 Receipt legacyReceipt(Sale sale) => Receipt(
   id: sale.id,
   number: legacyReceiptNumber(sale.id),
@@ -52,7 +52,9 @@ Receipt legacyReceipt(Sale sale) => Receipt(
   lines: [lineOf(sale)],
 );
 
-int _paidOn(Sale sale) => sale.method == PaymentMethod.credit ? 0 : sale.total;
+/// What was paid when the sale was made.
+int _paidOn(Sale sale) =>
+    sale.method == PaymentMethod.credit ? sale.paidNow : sale.total;
 
 ReceiptLine lineOf(Sale sale) => ReceiptLine(
   name: sale.productName,

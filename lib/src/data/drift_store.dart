@@ -767,21 +767,36 @@ class DriftStore implements DataStore {
     final existing = await (db.select(
       db.credits,
     )..where((c) => c.saleId.equals(before.id))).getSingleOrNull();
+    if (existing != null) {
+      final sale = await (db.select(
+        db.sales,
+      )..where((s) => s.id.equals(before.id))).getSingle();
+      final old = _credit(existing, sale, await _paymentsOn(before.id))
+          .copyWith(
+            // The sale's row already holds the edit.
+            amount: before.method == PaymentMethod.credit
+                ? before.total - before.paidNow
+                : existing.amount,
+          );
+      checkCreditCut(before, amount: amount, paidNow: paidNow, paid: old.paid);
+      if (amount != old.amount) await _writeDownMark(old, now);
+    }
     final phone = customerPhone ?? existing?.customerPhone;
+    final stored = await (db.select(
+      db.credits,
+    )..where((c) => c.saleId.equals(before.id))).getSingleOrNull();
     final credit = Credit(
       saleId: before.id,
       customerName: customer,
       customerPhone: phone == null || phone.isEmpty ? null : phone,
       amount: amount,
       product: product,
-      status: existing?.status ?? CreditStatus.owed,
+      status: stored?.status ?? CreditStatus.owed,
       soldAt: before.soldAt,
-      paidAt: existing?.paidAt,
+      paidAt: stored?.paidAt,
       recorded: await _paymentsOn(before.id),
     );
-    final paid = credit.recorded.fold(0, (sum, p) => sum + p.amount);
-    checkCreditCut(before, amount: amount, paidNow: paidNow, paid: paid);
-    final status = storedStatus(credit);
+    final status = credit.markedPaid ? CreditStatus.paid : storedStatus(credit);
     await db
         .into(db.credits)
         .insertOnConflictUpdate(
@@ -1307,7 +1322,13 @@ class DriftStore implements DataStore {
         final credit = await _creditOf(saleId);
         checkPayment(amount, credit.balance);
         final now = DateTime.now();
-        final id = await _insertPayment(saleId, amount, paidAt: now, now: now);
+        final id = await _insertPayment(
+          saleId,
+          amount,
+          phone: await phoneName(),
+          paidAt: now,
+          now: now,
+        );
         await _settle(saleId, now);
         await _logMoney(
           MoneyEventKind.creditPaid,
@@ -1328,11 +1349,12 @@ class DriftStore implements DataStore {
   Future<String> _insertPayment(
     String saleId,
     int amount, {
+    String? id,
+    required String phone,
     required DateTime paidAt,
     required DateTime now,
   }) async {
-    final id = _uuid.v4();
-    final phone = await phoneName();
+    id ??= _uuid.v4();
     await db
         .into(db.creditPayments)
         .insert(
@@ -1362,6 +1384,54 @@ class DriftStore implements DataStore {
     final credit = await _creditOf(saleId);
     final status = storedStatus(credit);
     if (status != credit.status) await _writeStatus(saleId, status, now);
+  }
+
+  /// [_settle] for every credit, once a pull has put together what several
+  /// phones took: each may have seen only a part payment, and none the last.
+  ///
+  /// Leaves alone an older build's "Mark as Paid", and a credit with a change
+  /// of its own still to be sent.
+  Future<void> settleCredits() => db.transaction(() async {
+    final unsent = {
+      for (final row in await (db.select(
+        db.credits,
+      )..where((c) => c.synced.equals(false))).get())
+        row.saleId,
+    };
+    final now = DateTime.now();
+    for (final credit in await _loadCredits()) {
+      final status = storedStatus(credit);
+      if (credit.markedPaid ||
+          status == credit.status ||
+          unsent.contains(credit.saleId)) {
+        continue;
+      }
+      await _writeStatus(credit.saleId, status, now);
+    }
+  });
+
+  /// Turns the payment implied by an older build's "Mark as Paid" into a row,
+  /// dated when it was marked. Needed before anything else on the credit
+  /// changes: the mark means "whatever was left", so it would grow to cover a
+  /// payment that is deleted, or a sale corrected upwards.
+  Future<void> _writeDownMark(Credit credit, DateTime now) async {
+    if (!credit.markedPaid) return;
+    final mark = credit.payments.where((p) => p.markedPaid).firstOrNull;
+    if (mark != null) {
+      final taken = await (db.select(
+        db.creditPayments,
+      )..where((p) => p.id.equals(mark.id))).getSingleOrNull();
+      await _insertPayment(
+        credit.saleId,
+        mark.amount,
+        // Taken only when an older build marked it again after this.
+        id: taken == null ? mark.id : null,
+        phone: mark.phone,
+        paidAt: mark.paidAt,
+        now: now,
+      );
+    }
+    await _writeStatus(credit.saleId, CreditStatus.owed, now);
   }
 
   /// Sets the status with no paid date, which is what tells it apart from an
@@ -1398,31 +1468,19 @@ class DriftStore implements DataStore {
         checkPayment(amount, mostForPayment(credit, current));
         if (amount == current.amount) return;
         final now = DateTime.now();
-        var refId = current.id;
-        if (current.markedPaid) {
-          // Nothing but the credit's status says this was paid. It becomes a
-          // payment of its own, on the day it was marked.
-          await _writeStatus(credit.saleId, CreditStatus.owed, now);
-          refId = await _insertPayment(
-            credit.saleId,
-            amount,
-            paidAt: current.paidAt,
-            now: now,
-          );
-        } else {
-          await _changePayment(
-            current,
-            now,
-            row: CreditPaymentsCompanion(amount: Value(amount)),
-            wire: {'amount': amount},
-          );
-        }
+        await _writeDownMark(credit, now);
+        await _changePayment(
+          current,
+          now,
+          row: CreditPaymentsCompanion(amount: Value(amount)),
+          wire: {'amount': amount},
+        );
         await _settle(credit.saleId, now);
         await _logMoney(
           MoneyEventKind.paymentEdited,
           amount: amount,
           title: paymentEditTitle(credit, current),
-          refId: refId,
+          refId: current.id,
           now: now,
         );
       });
@@ -1435,22 +1493,19 @@ class DriftStore implements DataStore {
         .firstOrNull;
     if (credit == null || current == null) return;
     final now = DateTime.now();
-    if (current.markedPaid) {
-      await _writeStatus(credit.saleId, CreditStatus.owed, now);
-    } else {
-      await _changePayment(
-        current,
-        now,
-        row: const CreditPaymentsCompanion(deleted: Value(true)),
-        wire: {'deleted': true},
-      );
-    }
+    await _writeDownMark(credit, now);
+    await _changePayment(
+      current,
+      now,
+      row: const CreditPaymentsCompanion(deleted: Value(true)),
+      wire: {'deleted': true},
+    );
     await _settle(credit.saleId, now);
     await _logMoney(
       MoneyEventKind.paymentDeleted,
       amount: current.amount,
       title: credit.customerName,
-      refId: current.markedPaid ? credit.saleId : current.id,
+      refId: current.id,
       now: now,
     );
   });
@@ -1522,7 +1577,7 @@ class DriftStore implements DataStore {
 
     return buildTodayHistory(
       sales: saleRows.map((row) => _sale(row, names)).toList(),
-      paidCreditSaleIds: paidSaleIds(credits),
+      credits: credits,
       now: now,
     );
   }
@@ -1560,7 +1615,7 @@ class DriftStore implements DataStore {
       period: period,
       sales: saleRows.map((row) => _sale(row, names)).toList(),
       expenses: expenseRows.map(_expense).toList(),
-      paidCreditSaleIds: paidSaleIds(credits),
+      credits: credits,
       now: now,
     );
   }
@@ -1589,10 +1644,6 @@ class DriftStore implements DataStore {
 
     final credits = await _loadCredits();
 
-    return buildReport(
-      sales: sales,
-      expenses: expenses,
-      paidCreditSaleIds: paidSaleIds(credits),
-    );
+    return buildReport(sales: sales, expenses: expenses, credits: credits);
   }
 }

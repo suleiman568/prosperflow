@@ -373,12 +373,23 @@ class MemoryStore implements DataStore {
     final onCredit = method == PaymentMethod.credit;
     final upFront = onCredit ? paidNow ?? before.paidNow : 0;
     if (onCredit) {
-      checkCreditCut(
-        before,
-        amount: creditAmount(total: total, paidNow: upFront),
-        paidNow: upFront,
-        paid: _paymentsOn(saleId).fold(0, (sum, p) => sum + p.amount),
-      );
+      final amount = creditAmount(total: total, paidNow: upFront);
+      final stored = _credits.where((c) => c.saleId == saleId).firstOrNull;
+      if (stored != null) {
+        final credit = stored.copyWith(
+          amount: before.method == PaymentMethod.credit
+              ? before.total - before.paidNow
+              : null,
+          recorded: _paymentsOn(saleId),
+        );
+        checkCreditCut(
+          before,
+          amount: amount,
+          paidNow: upFront,
+          paid: credit.paid,
+        );
+        if (amount != credit.amount) _writeDownMark(credit);
+      }
     }
     _sales[_sales.indexWhere((s) => s.id == saleId)] = Sale(
       id: before.id,
@@ -668,8 +679,22 @@ class MemoryStore implements DataStore {
     ),
   );
 
-  /// Drops a "Mark as Paid" that came with the starting data.
-  void _unmarkPaid(Credit credit) {
+  /// Turns a "Mark as Paid" that came with the starting data into a payment of
+  /// its own. The rule is DriftStore's.
+  void _writeDownMark(Credit credit) {
+    if (!credit.markedPaid) return;
+    final mark = credit.payments.where((p) => p.markedPaid).firstOrNull;
+    if (mark != null) {
+      _payments.add(
+        CreditPayment(
+          id: mark.id,
+          saleId: mark.saleId,
+          amount: mark.amount,
+          phone: mark.phone,
+          paidAt: mark.paidAt,
+        ),
+      );
+    }
     _credits[_credits.indexWhere((c) => c.saleId == credit.saleId)] = Credit(
       saleId: credit.saleId,
       customerName: credit.customerName,
@@ -690,20 +715,14 @@ class MemoryStore implements DataStore {
     if (current == null) throw StateError('No payment ${payment.id}');
     checkPayment(amount, mostForPayment(credit, current));
     if (amount == current.amount) return;
-    if (current.markedPaid) {
-      _unmarkPaid(credit);
-      _addPayment(credit.saleId, amount, current.paidAt);
-    } else {
-      _payments[_payments.indexWhere(
-        (p) => p.id == current.id,
-      )] = CreditPayment(
-        id: current.id,
-        saleId: current.saleId,
-        amount: amount,
-        phone: current.phone,
-        paidAt: current.paidAt,
-      );
-    }
+    _writeDownMark(credit);
+    _payments[_payments.indexWhere((p) => p.id == current.id)] = CreditPayment(
+      id: current.id,
+      saleId: current.saleId,
+      amount: amount,
+      phone: current.phone,
+      paidAt: current.paidAt,
+    );
     _logMoney(
       MoneyEventKind.paymentEdited,
       amount,
@@ -720,11 +739,8 @@ class MemoryStore implements DataStore {
         .where((p) => p.id == payment.id)
         .firstOrNull;
     if (credit == null || current == null) return;
-    if (current.markedPaid) {
-      _unmarkPaid(credit);
-    } else {
-      _payments.removeWhere((p) => p.id == current.id);
-    }
+    _writeDownMark(credit);
+    _payments.removeWhere((p) => p.id == current.id);
     _logMoney(
       MoneyEventKind.paymentDeleted,
       current.amount,
@@ -738,7 +754,7 @@ class MemoryStore implements DataStore {
   Stream<TodayHistory> watchTodayHistory() => _watch(
     () => buildTodayHistory(
       sales: _salesWithCurrentNames,
-      paidCreditSaleIds: paidSaleIds(_liveCredits()),
+      credits: _liveCredits(),
       now: DateTime.now(),
     ),
   );
@@ -749,7 +765,7 @@ class MemoryStore implements DataStore {
         period: period,
         sales: _salesWithCurrentNames,
         expenses: List.of(_expenses),
-        paidCreditSaleIds: paidSaleIds(_liveCredits()),
+        credits: _liveCredits(),
         now: DateTime.now(),
       );
 
@@ -766,7 +782,7 @@ class MemoryStore implements DataStore {
     return buildReport(
       sales: sales,
       expenses: expenses,
-      paidCreditSaleIds: paidSaleIds(_liveCredits()),
+      credits: _liveCredits(),
     );
   });
 }

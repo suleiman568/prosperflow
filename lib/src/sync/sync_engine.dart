@@ -7,6 +7,7 @@ import '../data/db/app_database.dart';
 import '../utils/qty.dart';
 import '../utils/streams.dart';
 import '../data/drift_store.dart';
+import '../data/models.dart' show CreditStatus;
 import '../telemetry/error_reporter.dart';
 import 'sync_backend.dart';
 import 'sync_errors.dart';
@@ -471,7 +472,9 @@ class DriftSyncEngine implements SyncEngine {
       _db.outbox,
     )..where((o) => o.status.isNotValue(OutboxStatus.pending))).get();
     for (final row in setAside) {
-      blockedBy[_ownKey(row)] = row.blockedBySeq ?? row.seq;
+      for (final key in _heldKeys(row)) {
+        blockedBy[key] = row.blockedBySeq ?? row.seq;
+      }
     }
     // Keys of rows deferred this run with an unknown error. Their dependents
     // wait for them, but only for this run: nothing is recorded for them.
@@ -503,13 +506,17 @@ class DriftSyncEngine implements SyncEngine {
 
         final root = keys.map((k) => blockedBy[k]).nonNulls.firstOrNull;
         if (root != null) {
-          blockedBy[_ownKey(row)] = root;
+          for (final key in _heldKeys(row)) {
+            blockedBy[key] = root;
+          }
           run.decisions[row.seq] = _Decision.blocked(root);
           continue;
         }
         final waitingOn = keys.map((k) => deferred[k]).nonNulls.firstOrNull;
         if (waitingOn != null) {
-          deferred[_ownKey(row)] = waitingOn;
+          for (final key in _heldKeys(row)) {
+            deferred[key] = waitingOn;
+          }
           continue;
         }
 
@@ -556,10 +563,14 @@ class DriftSyncEngine implements SyncEngine {
               }
               if (sorted.kind == SyncErrorKind.permanent ||
                   _unknownLimitReached(row)) {
-                blockedBy[_ownKey(row)] = row.seq;
+                for (final key in _heldKeys(row)) {
+                  blockedBy[key] = row.seq;
+                }
                 run.decisions[row.seq] = _Decision.stuck(failure);
               } else {
-                deferred[_ownKey(row)] = row.seq;
+                for (final key in _heldKeys(row)) {
+                  deferred[key] = row.seq;
+                }
                 run.decisions[row.seq] = _Decision.deferred(failure);
               }
           }
@@ -728,6 +739,14 @@ class DriftSyncEngine implements SyncEngine {
   /// The key a row is known by, which rows depending on it refer to.
   static String _ownKey(OutboxRow row) => '${row.entity}:${row.entityId}';
 
+  /// The keys other rows wait on when [row] is held back: its own, and for a
+  /// payment also the one its credit waits on before saying it is paid.
+  static List<String> _heldKeys(OutboxRow row) => [
+    _ownKey(row),
+    if (row.entity == 'credit_payment')
+      'payments:${(jsonDecode(row.payloadJson) as Map)['sale_id']}',
+  ];
+
   /// The row's own key and the keys of what it depends on. A row must not
   /// reach the server ahead of anything here that has been set aside.
   ///
@@ -749,6 +768,12 @@ class DriftSyncEngine implements SyncEngine {
       case 'credit':
         // A credit is keyed by its sale's id.
         keys.add('sale:${row.entityId}');
+        // "Paid" waits for the payments behind it, or older builds would show
+        // a debt as collected that every other phone still shows as owed.
+        final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+        if (payload['status'] == CreditStatus.paid.name) {
+          keys.add('payments:${row.entityId}');
+        }
       case 'credit_payment':
         final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
         final sale = payload['sale_id'];
@@ -1038,6 +1063,12 @@ class DriftSyncEngine implements SyncEngine {
         }
         // Asked and answered, even if the answer was that there is no PIN.
         if (entity == 'manager_settings') await _markManagerChecked(trader);
+      }
+      if (total > 0) {
+        await _db.transaction(() async {
+          await _assertStillOwnedBy(trader);
+          await DriftStore(_db).settleCredits();
+        });
       }
       // Only once every entity is through. A pull that dies half way has
       // brought down products but not the sales against them, and calling that
