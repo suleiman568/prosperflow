@@ -377,12 +377,13 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 amount: bucket.amount,
                 fraction: paymentTotal == 0 ? 0 : bucket.amount / paymentTotal,
                 caption: switch (bucket.method) {
-                  PaymentMethod.cash when report.creditCash > 0 =>
-                    'With ${formatNaira(report.creditCash)} from credit '
-                        'customers',
                   PaymentMethod.credit when bucket.amount > 0 =>
                     'Still owed on these sales',
-                  _ => null,
+                  final method => switch (report.fromCredit[method]) {
+                    null => null,
+                    final paid =>
+                      'With ${formatNaira(paid)} from credit customers',
+                  },
                 },
               );
             },
@@ -597,7 +598,11 @@ class _CreditPaidCard extends StatelessWidget {
                 Text('Credit paid back today', style: AppText.listTitle),
                 const SizedBox(height: 2),
                 Text(
-                  countNoun(history.creditPayments, 'payment'),
+                  // One method to a line, so no amount is parted from its own.
+                  [
+                    countNoun(history.creditPayments, 'payment'),
+                    ...describeByMethod(history.creditPaid),
+                  ].join('\n'),
                   style: AppText.caption,
                 ),
               ],
@@ -605,7 +610,7 @@ class _CreditPaidCard extends StatelessWidget {
           ),
           const SizedBox(width: AppShape.gapSm),
           Text(
-            formatNaira(history.creditPaid),
+            formatNaira(history.creditPaid.values.fold(0, (a, b) => a + b)),
             style: AppText.style(FontWeight.w800, 15, AppColors.positive),
           ),
         ],

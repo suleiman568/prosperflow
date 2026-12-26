@@ -258,7 +258,9 @@ void main() {
       expect((await store.watchCredits().first).single.balance, 32000);
       expect(await cashAndCredit(ReportPeriod.week), (13000, 0));
       expect(await cashAndCredit(ReportPeriod.month), (23000, 32000));
-      expect((await store.watchTodayHistory().first).creditPaid, 13000);
+      expect((await store.watchTodayHistory().first).creditPaid, {
+        PaymentMethod.cash: 13000,
+      });
 
       expect((await engine.syncNow()).failed, isFalse);
       expect(server.only('credit_payment')['amount'], 13000);

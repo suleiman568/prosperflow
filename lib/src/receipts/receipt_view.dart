@@ -9,14 +9,6 @@ import '../utils/naira.dart';
 import '../utils/qty.dart';
 import 'receipt_header.dart';
 
-/// "Cash", "Transfer", "POS", "Credit": how the customer paid, as printed.
-String paymentMethodLabel(PaymentMethod method) => switch (method) {
-  PaymentMethod.cash => 'Cash',
-  PaymentMethod.transfer => 'Transfer',
-  PaymentMethod.pos => 'POS',
-  PaymentMethod.credit => 'Credit',
-};
-
 /// A whole receipt, Design A ("classic till slip").
 ///
 /// Always [width] wide and never scaled by the phone's text size, so the
@@ -88,7 +80,12 @@ class ReceiptView extends StatelessWidget {
               _TotalBand(total: r.total),
               const _Gap(12),
               if (r.isCredit) ...[
-                _SumRow(label: 'Paid now', amount: formatNaira(r.amountPaid)),
+                _SumRow(
+                  label: r.amountPaid > 0
+                      ? 'Paid now · ${paymentMethodLabel(r.paidNowMethod)}'
+                      : 'Paid now',
+                  amount: formatNaira(r.amountPaid),
+                ),
                 if (r.paidLater > 0)
                   _SumRow(
                     label: 'Paid since',

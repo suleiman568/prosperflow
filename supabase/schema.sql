@@ -260,14 +260,18 @@ create table if not exists public.activity_log (
   received_at timestamptz not null default now()
 );
 
--- v13 addition: credits paid in parts. Run BEFORE shipping v13 clients: they
+-- v13 and v14 addition: credits paid in parts. Run BEFORE shipping v13 clients: they
 -- pull credit_payments on every sync. An existing project can run
 -- credit-payments.sql alone instead.
 --
--- paid_now is naira paid at the till on a credit sale; only the rest is owed.
+-- paid_now is naira paid at the till on a credit sale, and paid_now_method how
+-- it was paid; only the rest is owed.
 -- customer_phone is optional.
 alter table public.sales
   add column if not exists paid_now integer check (paid_now >= 0);
+alter table public.sales
+  add column if not exists paid_now_method text
+  check (paid_now_method in ('cash', 'transfer', 'pos'));
 alter table public.credits
   add column if not exists customer_phone text;
 
@@ -279,6 +283,8 @@ create table if not exists public.credit_payments (
   trader_id uuid not null references auth.users (id) on delete cascade,
   sale_id uuid not null,             -- the credit it pays off
   amount integer not null check (amount > 0), -- whole naira
+  method text not null default 'cash'
+    check (method in ('cash', 'transfer', 'pos')),
   phone text not null,               -- the shop phone it was recorded on
   paid_at timestamptz not null,      -- device clock
   updated_at timestamptz not null default now(),
