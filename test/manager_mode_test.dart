@@ -328,6 +328,8 @@ void main() {
         200,
         scrollable: find.byType(Scrollable).first,
       );
+      await tester.ensureVisible(find.text('Palm Oil (25L)').last);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Palm Oil (25L)').last);
       await tester.pumpAndSettle();
       final id = (await credit()).saleId;

@@ -757,6 +757,15 @@ class $SalesTable extends Sales with TableInfo<$SalesTable, SaleRow> {
     type: DriftSqlType.int,
     requiredDuringInsert: false,
   );
+  @override
+  late final GeneratedColumnWithTypeConverter<PaymentMethod?, String>
+  paidNowMethod = GeneratedColumn<String>(
+    'paid_now_method',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  ).withConverter<PaymentMethod?>($SalesTable.$converterpaidNowMethodn);
   static const VerificationMeta _deletedMeta = const VerificationMeta(
     'deleted',
   );
@@ -812,6 +821,7 @@ class $SalesTable extends Sales with TableInfo<$SalesTable, SaleRow> {
     soldAt,
     receiptId,
     paidNow,
+    paidNowMethod,
     deleted,
     updatedAt,
     synced,
@@ -999,6 +1009,12 @@ class $SalesTable extends Sales with TableInfo<$SalesTable, SaleRow> {
         DriftSqlType.int,
         data['${effectivePrefix}paid_now'],
       ),
+      paidNowMethod: $SalesTable.$converterpaidNowMethodn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}paid_now_method'],
+        ),
+      ),
       deleted: attachedDatabase.typeMapping.read(
         DriftSqlType.bool,
         data['${effectivePrefix}deleted'],
@@ -1023,6 +1039,14 @@ class $SalesTable extends Sales with TableInfo<$SalesTable, SaleRow> {
       const EnumNameConverter<PaymentMethod>(PaymentMethod.values);
   static JsonTypeConverter2<Fulfilment, String, String> $converterfulfilment =
       const EnumNameConverter<Fulfilment>(Fulfilment.values);
+  static JsonTypeConverter2<PaymentMethod, String, String>
+  $converterpaidNowMethod = const EnumNameConverter<PaymentMethod>(
+    PaymentMethod.values,
+  );
+  static JsonTypeConverter2<PaymentMethod?, String?, String?>
+  $converterpaidNowMethodn = JsonTypeConverter2.asNullable(
+    $converterpaidNowMethod,
+  );
 }
 
 class SaleRow extends DataClass implements Insertable<SaleRow> {
@@ -1057,6 +1081,9 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
   /// and on credits with nothing paid up front.
   final int? paidNow;
 
+  /// How [paidNow] was paid (v14). Null when nothing was.
+  final PaymentMethod? paidNowMethod;
+
   /// A deleted sale (v11) stays as a row, so the deletion syncs like any other
   /// change and stock history can still say it happened. Every total, report
   /// and stock count leaves it out.
@@ -1080,6 +1107,7 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
     required this.soldAt,
     this.receiptId,
     this.paidNow,
+    this.paidNowMethod,
     required this.deleted,
     this.updatedAt,
     required this.synced,
@@ -1121,6 +1149,11 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
     if (!nullToAbsent || paidNow != null) {
       map['paid_now'] = Variable<int>(paidNow);
     }
+    if (!nullToAbsent || paidNowMethod != null) {
+      map['paid_now_method'] = Variable<String>(
+        $SalesTable.$converterpaidNowMethodn.toSql(paidNowMethod),
+      );
+    }
     map['deleted'] = Variable<bool>(deleted);
     if (!nullToAbsent || updatedAt != null) {
       map['updated_at'] = Variable<DateTime>(updatedAt);
@@ -1157,6 +1190,9 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
       paidNow: paidNow == null && nullToAbsent
           ? const Value.absent()
           : Value(paidNow),
+      paidNowMethod: paidNowMethod == null && nullToAbsent
+          ? const Value.absent()
+          : Value(paidNowMethod),
       deleted: Value(deleted),
       updatedAt: updatedAt == null && nullToAbsent
           ? const Value.absent()
@@ -1189,6 +1225,9 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
       soldAt: serializer.fromJson<DateTime>(json['soldAt']),
       receiptId: serializer.fromJson<String?>(json['receiptId']),
       paidNow: serializer.fromJson<int?>(json['paidNow']),
+      paidNowMethod: $SalesTable.$converterpaidNowMethodn.fromJson(
+        serializer.fromJson<String?>(json['paidNowMethod']),
+      ),
       deleted: serializer.fromJson<bool>(json['deleted']),
       updatedAt: serializer.fromJson<DateTime?>(json['updatedAt']),
       synced: serializer.fromJson<bool>(json['synced']),
@@ -1216,6 +1255,9 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
       'soldAt': serializer.toJson<DateTime>(soldAt),
       'receiptId': serializer.toJson<String?>(receiptId),
       'paidNow': serializer.toJson<int?>(paidNow),
+      'paidNowMethod': serializer.toJson<String?>(
+        $SalesTable.$converterpaidNowMethodn.toJson(paidNowMethod),
+      ),
       'deleted': serializer.toJson<bool>(deleted),
       'updatedAt': serializer.toJson<DateTime?>(updatedAt),
       'synced': serializer.toJson<bool>(synced),
@@ -1237,6 +1279,7 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
     DateTime? soldAt,
     Value<String?> receiptId = const Value.absent(),
     Value<int?> paidNow = const Value.absent(),
+    Value<PaymentMethod?> paidNowMethod = const Value.absent(),
     bool? deleted,
     Value<DateTime?> updatedAt = const Value.absent(),
     bool? synced,
@@ -1255,6 +1298,9 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
     soldAt: soldAt ?? this.soldAt,
     receiptId: receiptId.present ? receiptId.value : this.receiptId,
     paidNow: paidNow.present ? paidNow.value : this.paidNow,
+    paidNowMethod: paidNowMethod.present
+        ? paidNowMethod.value
+        : this.paidNowMethod,
     deleted: deleted ?? this.deleted,
     updatedAt: updatedAt.present ? updatedAt.value : this.updatedAt,
     synced: synced ?? this.synced,
@@ -1279,6 +1325,9 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
       soldAt: data.soldAt.present ? data.soldAt.value : this.soldAt,
       receiptId: data.receiptId.present ? data.receiptId.value : this.receiptId,
       paidNow: data.paidNow.present ? data.paidNow.value : this.paidNow,
+      paidNowMethod: data.paidNowMethod.present
+          ? data.paidNowMethod.value
+          : this.paidNowMethod,
       deleted: data.deleted.present ? data.deleted.value : this.deleted,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
       synced: data.synced.present ? data.synced.value : this.synced,
@@ -1302,6 +1351,7 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
           ..write('soldAt: $soldAt, ')
           ..write('receiptId: $receiptId, ')
           ..write('paidNow: $paidNow, ')
+          ..write('paidNowMethod: $paidNowMethod, ')
           ..write('deleted: $deleted, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('synced: $synced')
@@ -1325,6 +1375,7 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
     soldAt,
     receiptId,
     paidNow,
+    paidNowMethod,
     deleted,
     updatedAt,
     synced,
@@ -1347,6 +1398,7 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
           other.soldAt == this.soldAt &&
           other.receiptId == this.receiptId &&
           other.paidNow == this.paidNow &&
+          other.paidNowMethod == this.paidNowMethod &&
           other.deleted == this.deleted &&
           other.updatedAt == this.updatedAt &&
           other.synced == this.synced);
@@ -1367,6 +1419,7 @@ class SalesCompanion extends UpdateCompanion<SaleRow> {
   final Value<DateTime> soldAt;
   final Value<String?> receiptId;
   final Value<int?> paidNow;
+  final Value<PaymentMethod?> paidNowMethod;
   final Value<bool> deleted;
   final Value<DateTime?> updatedAt;
   final Value<bool> synced;
@@ -1386,6 +1439,7 @@ class SalesCompanion extends UpdateCompanion<SaleRow> {
     this.soldAt = const Value.absent(),
     this.receiptId = const Value.absent(),
     this.paidNow = const Value.absent(),
+    this.paidNowMethod = const Value.absent(),
     this.deleted = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.synced = const Value.absent(),
@@ -1406,6 +1460,7 @@ class SalesCompanion extends UpdateCompanion<SaleRow> {
     required DateTime soldAt,
     this.receiptId = const Value.absent(),
     this.paidNow = const Value.absent(),
+    this.paidNowMethod = const Value.absent(),
     this.deleted = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.synced = const Value.absent(),
@@ -1433,6 +1488,7 @@ class SalesCompanion extends UpdateCompanion<SaleRow> {
     Expression<DateTime>? soldAt,
     Expression<String>? receiptId,
     Expression<int>? paidNow,
+    Expression<String>? paidNowMethod,
     Expression<bool>? deleted,
     Expression<DateTime>? updatedAt,
     Expression<bool>? synced,
@@ -1453,6 +1509,7 @@ class SalesCompanion extends UpdateCompanion<SaleRow> {
       if (soldAt != null) 'sold_at': soldAt,
       if (receiptId != null) 'receipt_id': receiptId,
       if (paidNow != null) 'paid_now': paidNow,
+      if (paidNowMethod != null) 'paid_now_method': paidNowMethod,
       if (deleted != null) 'deleted': deleted,
       if (updatedAt != null) 'updated_at': updatedAt,
       if (synced != null) 'synced': synced,
@@ -1475,6 +1532,7 @@ class SalesCompanion extends UpdateCompanion<SaleRow> {
     Value<DateTime>? soldAt,
     Value<String?>? receiptId,
     Value<int?>? paidNow,
+    Value<PaymentMethod?>? paidNowMethod,
     Value<bool>? deleted,
     Value<DateTime?>? updatedAt,
     Value<bool>? synced,
@@ -1495,6 +1553,7 @@ class SalesCompanion extends UpdateCompanion<SaleRow> {
       soldAt: soldAt ?? this.soldAt,
       receiptId: receiptId ?? this.receiptId,
       paidNow: paidNow ?? this.paidNow,
+      paidNowMethod: paidNowMethod ?? this.paidNowMethod,
       deleted: deleted ?? this.deleted,
       updatedAt: updatedAt ?? this.updatedAt,
       synced: synced ?? this.synced,
@@ -1551,6 +1610,11 @@ class SalesCompanion extends UpdateCompanion<SaleRow> {
     if (paidNow.present) {
       map['paid_now'] = Variable<int>(paidNow.value);
     }
+    if (paidNowMethod.present) {
+      map['paid_now_method'] = Variable<String>(
+        $SalesTable.$converterpaidNowMethodn.toSql(paidNowMethod.value),
+      );
+    }
     if (deleted.present) {
       map['deleted'] = Variable<bool>(deleted.value);
     }
@@ -1583,6 +1647,7 @@ class SalesCompanion extends UpdateCompanion<SaleRow> {
           ..write('soldAt: $soldAt, ')
           ..write('receiptId: $receiptId, ')
           ..write('paidNow: $paidNow, ')
+          ..write('paidNowMethod: $paidNowMethod, ')
           ..write('deleted: $deleted, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('synced: $synced, ')
@@ -5707,6 +5772,16 @@ class $CreditPaymentsTable extends CreditPayments
     type: DriftSqlType.int,
     requiredDuringInsert: true,
   );
+  @override
+  late final GeneratedColumnWithTypeConverter<PaymentMethod, String> method =
+      GeneratedColumn<String>(
+        'method',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+        defaultValue: const Constant('cash'),
+      ).withConverter<PaymentMethod>($CreditPaymentsTable.$convertermethod);
   static const VerificationMeta _phoneMeta = const VerificationMeta('phone');
   @override
   late final GeneratedColumn<String> phone = GeneratedColumn<String>(
@@ -5769,6 +5844,7 @@ class $CreditPaymentsTable extends CreditPayments
     id,
     saleId,
     amount,
+    method,
     phone,
     paidAt,
     updatedAt,
@@ -5865,6 +5941,12 @@ class $CreditPaymentsTable extends CreditPayments
         DriftSqlType.int,
         data['${effectivePrefix}amount'],
       )!,
+      method: $CreditPaymentsTable.$convertermethod.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}method'],
+        )!,
+      ),
       phone: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}phone'],
@@ -5892,6 +5974,9 @@ class $CreditPaymentsTable extends CreditPayments
   $CreditPaymentsTable createAlias(String alias) {
     return $CreditPaymentsTable(attachedDatabase, alias);
   }
+
+  static JsonTypeConverter2<PaymentMethod, String, String> $convertermethod =
+      const EnumNameConverter<PaymentMethod>(PaymentMethod.values);
 }
 
 class CreditPaymentRow extends DataClass
@@ -5901,6 +5986,9 @@ class CreditPaymentRow extends DataClass
   /// The credit it pays off.
   final String saleId;
   final int amount;
+
+  /// Cash, transfer or POS (v14).
+  final PaymentMethod method;
 
   /// The name of the shop phone it was recorded on, at the time.
   final String phone;
@@ -5912,6 +6000,7 @@ class CreditPaymentRow extends DataClass
     required this.id,
     required this.saleId,
     required this.amount,
+    required this.method,
     required this.phone,
     required this.paidAt,
     required this.updatedAt,
@@ -5924,6 +6013,11 @@ class CreditPaymentRow extends DataClass
     map['id'] = Variable<String>(id);
     map['sale_id'] = Variable<String>(saleId);
     map['amount'] = Variable<int>(amount);
+    {
+      map['method'] = Variable<String>(
+        $CreditPaymentsTable.$convertermethod.toSql(method),
+      );
+    }
     map['phone'] = Variable<String>(phone);
     map['paid_at'] = Variable<DateTime>(paidAt);
     map['updated_at'] = Variable<DateTime>(updatedAt);
@@ -5937,6 +6031,7 @@ class CreditPaymentRow extends DataClass
       id: Value(id),
       saleId: Value(saleId),
       amount: Value(amount),
+      method: Value(method),
       phone: Value(phone),
       paidAt: Value(paidAt),
       updatedAt: Value(updatedAt),
@@ -5954,6 +6049,9 @@ class CreditPaymentRow extends DataClass
       id: serializer.fromJson<String>(json['id']),
       saleId: serializer.fromJson<String>(json['saleId']),
       amount: serializer.fromJson<int>(json['amount']),
+      method: $CreditPaymentsTable.$convertermethod.fromJson(
+        serializer.fromJson<String>(json['method']),
+      ),
       phone: serializer.fromJson<String>(json['phone']),
       paidAt: serializer.fromJson<DateTime>(json['paidAt']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
@@ -5968,6 +6066,9 @@ class CreditPaymentRow extends DataClass
       'id': serializer.toJson<String>(id),
       'saleId': serializer.toJson<String>(saleId),
       'amount': serializer.toJson<int>(amount),
+      'method': serializer.toJson<String>(
+        $CreditPaymentsTable.$convertermethod.toJson(method),
+      ),
       'phone': serializer.toJson<String>(phone),
       'paidAt': serializer.toJson<DateTime>(paidAt),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
@@ -5980,6 +6081,7 @@ class CreditPaymentRow extends DataClass
     String? id,
     String? saleId,
     int? amount,
+    PaymentMethod? method,
     String? phone,
     DateTime? paidAt,
     DateTime? updatedAt,
@@ -5989,6 +6091,7 @@ class CreditPaymentRow extends DataClass
     id: id ?? this.id,
     saleId: saleId ?? this.saleId,
     amount: amount ?? this.amount,
+    method: method ?? this.method,
     phone: phone ?? this.phone,
     paidAt: paidAt ?? this.paidAt,
     updatedAt: updatedAt ?? this.updatedAt,
@@ -6000,6 +6103,7 @@ class CreditPaymentRow extends DataClass
       id: data.id.present ? data.id.value : this.id,
       saleId: data.saleId.present ? data.saleId.value : this.saleId,
       amount: data.amount.present ? data.amount.value : this.amount,
+      method: data.method.present ? data.method.value : this.method,
       phone: data.phone.present ? data.phone.value : this.phone,
       paidAt: data.paidAt.present ? data.paidAt.value : this.paidAt,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
@@ -6014,6 +6118,7 @@ class CreditPaymentRow extends DataClass
           ..write('id: $id, ')
           ..write('saleId: $saleId, ')
           ..write('amount: $amount, ')
+          ..write('method: $method, ')
           ..write('phone: $phone, ')
           ..write('paidAt: $paidAt, ')
           ..write('updatedAt: $updatedAt, ')
@@ -6028,6 +6133,7 @@ class CreditPaymentRow extends DataClass
     id,
     saleId,
     amount,
+    method,
     phone,
     paidAt,
     updatedAt,
@@ -6041,6 +6147,7 @@ class CreditPaymentRow extends DataClass
           other.id == this.id &&
           other.saleId == this.saleId &&
           other.amount == this.amount &&
+          other.method == this.method &&
           other.phone == this.phone &&
           other.paidAt == this.paidAt &&
           other.updatedAt == this.updatedAt &&
@@ -6052,6 +6159,7 @@ class CreditPaymentsCompanion extends UpdateCompanion<CreditPaymentRow> {
   final Value<String> id;
   final Value<String> saleId;
   final Value<int> amount;
+  final Value<PaymentMethod> method;
   final Value<String> phone;
   final Value<DateTime> paidAt;
   final Value<DateTime> updatedAt;
@@ -6062,6 +6170,7 @@ class CreditPaymentsCompanion extends UpdateCompanion<CreditPaymentRow> {
     this.id = const Value.absent(),
     this.saleId = const Value.absent(),
     this.amount = const Value.absent(),
+    this.method = const Value.absent(),
     this.phone = const Value.absent(),
     this.paidAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
@@ -6073,6 +6182,7 @@ class CreditPaymentsCompanion extends UpdateCompanion<CreditPaymentRow> {
     required String id,
     required String saleId,
     required int amount,
+    this.method = const Value.absent(),
     required String phone,
     required DateTime paidAt,
     required DateTime updatedAt,
@@ -6089,6 +6199,7 @@ class CreditPaymentsCompanion extends UpdateCompanion<CreditPaymentRow> {
     Expression<String>? id,
     Expression<String>? saleId,
     Expression<int>? amount,
+    Expression<String>? method,
     Expression<String>? phone,
     Expression<DateTime>? paidAt,
     Expression<DateTime>? updatedAt,
@@ -6100,6 +6211,7 @@ class CreditPaymentsCompanion extends UpdateCompanion<CreditPaymentRow> {
       if (id != null) 'id': id,
       if (saleId != null) 'sale_id': saleId,
       if (amount != null) 'amount': amount,
+      if (method != null) 'method': method,
       if (phone != null) 'phone': phone,
       if (paidAt != null) 'paid_at': paidAt,
       if (updatedAt != null) 'updated_at': updatedAt,
@@ -6113,6 +6225,7 @@ class CreditPaymentsCompanion extends UpdateCompanion<CreditPaymentRow> {
     Value<String>? id,
     Value<String>? saleId,
     Value<int>? amount,
+    Value<PaymentMethod>? method,
     Value<String>? phone,
     Value<DateTime>? paidAt,
     Value<DateTime>? updatedAt,
@@ -6124,6 +6237,7 @@ class CreditPaymentsCompanion extends UpdateCompanion<CreditPaymentRow> {
       id: id ?? this.id,
       saleId: saleId ?? this.saleId,
       amount: amount ?? this.amount,
+      method: method ?? this.method,
       phone: phone ?? this.phone,
       paidAt: paidAt ?? this.paidAt,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -6144,6 +6258,11 @@ class CreditPaymentsCompanion extends UpdateCompanion<CreditPaymentRow> {
     }
     if (amount.present) {
       map['amount'] = Variable<int>(amount.value);
+    }
+    if (method.present) {
+      map['method'] = Variable<String>(
+        $CreditPaymentsTable.$convertermethod.toSql(method.value),
+      );
     }
     if (phone.present) {
       map['phone'] = Variable<String>(phone.value);
@@ -6172,6 +6291,7 @@ class CreditPaymentsCompanion extends UpdateCompanion<CreditPaymentRow> {
           ..write('id: $id, ')
           ..write('saleId: $saleId, ')
           ..write('amount: $amount, ')
+          ..write('method: $method, ')
           ..write('phone: $phone, ')
           ..write('paidAt: $paidAt, ')
           ..write('updatedAt: $updatedAt, ')
@@ -6539,6 +6659,7 @@ typedef $$SalesTableCreateCompanionBuilder =
       required DateTime soldAt,
       Value<String?> receiptId,
       Value<int?> paidNow,
+      Value<PaymentMethod?> paidNowMethod,
       Value<bool> deleted,
       Value<DateTime?> updatedAt,
       Value<bool> synced,
@@ -6560,6 +6681,7 @@ typedef $$SalesTableUpdateCompanionBuilder =
       Value<DateTime> soldAt,
       Value<String?> receiptId,
       Value<int?> paidNow,
+      Value<PaymentMethod?> paidNowMethod,
       Value<bool> deleted,
       Value<DateTime?> updatedAt,
       Value<bool> synced,
@@ -6644,6 +6766,12 @@ class $$SalesTableFilterComposer extends Composer<_$AppDatabase, $SalesTable> {
   ColumnFilters<int> get paidNow => $composableBuilder(
     column: $table.paidNow,
     builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<PaymentMethod?, PaymentMethod, String>
+  get paidNowMethod => $composableBuilder(
+    column: $table.paidNowMethod,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<bool> get deleted => $composableBuilder(
@@ -6741,6 +6869,11 @@ class $$SalesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get paidNowMethod => $composableBuilder(
+    column: $table.paidNowMethod,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<bool> get deleted => $composableBuilder(
     column: $table.deleted,
     builder: (column) => ColumnOrderings(column),
@@ -6813,6 +6946,12 @@ class $$SalesTableAnnotationComposer
   GeneratedColumn<int> get paidNow =>
       $composableBuilder(column: $table.paidNow, builder: (column) => column);
 
+  GeneratedColumnWithTypeConverter<PaymentMethod?, String> get paidNowMethod =>
+      $composableBuilder(
+        column: $table.paidNowMethod,
+        builder: (column) => column,
+      );
+
   GeneratedColumn<bool> get deleted =>
       $composableBuilder(column: $table.deleted, builder: (column) => column);
 
@@ -6865,6 +7004,7 @@ class $$SalesTableTableManager
                 Value<DateTime> soldAt = const Value.absent(),
                 Value<String?> receiptId = const Value.absent(),
                 Value<int?> paidNow = const Value.absent(),
+                Value<PaymentMethod?> paidNowMethod = const Value.absent(),
                 Value<bool> deleted = const Value.absent(),
                 Value<DateTime?> updatedAt = const Value.absent(),
                 Value<bool> synced = const Value.absent(),
@@ -6884,6 +7024,7 @@ class $$SalesTableTableManager
                 soldAt: soldAt,
                 receiptId: receiptId,
                 paidNow: paidNow,
+                paidNowMethod: paidNowMethod,
                 deleted: deleted,
                 updatedAt: updatedAt,
                 synced: synced,
@@ -6905,6 +7046,7 @@ class $$SalesTableTableManager
                 required DateTime soldAt,
                 Value<String?> receiptId = const Value.absent(),
                 Value<int?> paidNow = const Value.absent(),
+                Value<PaymentMethod?> paidNowMethod = const Value.absent(),
                 Value<bool> deleted = const Value.absent(),
                 Value<DateTime?> updatedAt = const Value.absent(),
                 Value<bool> synced = const Value.absent(),
@@ -6924,6 +7066,7 @@ class $$SalesTableTableManager
                 soldAt: soldAt,
                 receiptId: receiptId,
                 paidNow: paidNow,
+                paidNowMethod: paidNowMethod,
                 deleted: deleted,
                 updatedAt: updatedAt,
                 synced: synced,
@@ -9068,6 +9211,7 @@ typedef $$CreditPaymentsTableCreateCompanionBuilder =
       required String id,
       required String saleId,
       required int amount,
+      Value<PaymentMethod> method,
       required String phone,
       required DateTime paidAt,
       required DateTime updatedAt,
@@ -9080,6 +9224,7 @@ typedef $$CreditPaymentsTableUpdateCompanionBuilder =
       Value<String> id,
       Value<String> saleId,
       Value<int> amount,
+      Value<PaymentMethod> method,
       Value<String> phone,
       Value<DateTime> paidAt,
       Value<DateTime> updatedAt,
@@ -9110,6 +9255,12 @@ class $$CreditPaymentsTableFilterComposer
   ColumnFilters<int> get amount => $composableBuilder(
     column: $table.amount,
     builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<PaymentMethod, PaymentMethod, String>
+  get method => $composableBuilder(
+    column: $table.method,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
   ColumnFilters<String> get phone => $composableBuilder(
@@ -9162,6 +9313,11 @@ class $$CreditPaymentsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get method => $composableBuilder(
+    column: $table.method,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get phone => $composableBuilder(
     column: $table.phone,
     builder: (column) => ColumnOrderings(column),
@@ -9205,6 +9361,9 @@ class $$CreditPaymentsTableAnnotationComposer
 
   GeneratedColumn<int> get amount =>
       $composableBuilder(column: $table.amount, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<PaymentMethod, String> get method =>
+      $composableBuilder(column: $table.method, builder: (column) => column);
 
   GeneratedColumn<String> get phone =>
       $composableBuilder(column: $table.phone, builder: (column) => column);
@@ -9262,6 +9421,7 @@ class $$CreditPaymentsTableTableManager
                 Value<String> id = const Value.absent(),
                 Value<String> saleId = const Value.absent(),
                 Value<int> amount = const Value.absent(),
+                Value<PaymentMethod> method = const Value.absent(),
                 Value<String> phone = const Value.absent(),
                 Value<DateTime> paidAt = const Value.absent(),
                 Value<DateTime> updatedAt = const Value.absent(),
@@ -9272,6 +9432,7 @@ class $$CreditPaymentsTableTableManager
                 id: id,
                 saleId: saleId,
                 amount: amount,
+                method: method,
                 phone: phone,
                 paidAt: paidAt,
                 updatedAt: updatedAt,
@@ -9284,6 +9445,7 @@ class $$CreditPaymentsTableTableManager
                 required String id,
                 required String saleId,
                 required int amount,
+                Value<PaymentMethod> method = const Value.absent(),
                 required String phone,
                 required DateTime paidAt,
                 required DateTime updatedAt,
@@ -9294,6 +9456,7 @@ class $$CreditPaymentsTableTableManager
                 id: id,
                 saleId: saleId,
                 amount: amount,
+                method: method,
                 phone: phone,
                 paidAt: paidAt,
                 updatedAt: updatedAt,

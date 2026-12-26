@@ -6,6 +6,7 @@ import 'package:prosperflow/src/data/data_store.dart';
 import 'package:prosperflow/src/data/memory_store.dart';
 import 'package:prosperflow/src/data/models.dart';
 import 'package:prosperflow/src/screens/credits/credits_screen.dart';
+import 'package:prosperflow/src/screens/credits/payment_sheet.dart';
 import 'package:prosperflow/src/screens/record_sale/record_sale_screen.dart';
 
 import 'helpers.dart';
@@ -61,6 +62,47 @@ void main() {
       expect(find.text('₦32,000'), findsNWidgets(2)); // the total and the card
       expect(find.textContaining('₦23,000 paid of ₦55,000'), findsOneWidget);
       expect((await store.watchCredits().first).single.balance, 32000);
+    });
+
+    testWidgets('by transfer is saved as one, and can be corrected', (
+      tester,
+    ) async {
+      usePhoneSurface(tester);
+      final store = await pumpWithStore(
+        tester,
+        const CreditsScreen(),
+        store: _underBridge(),
+      );
+      await tester.pump();
+      await tester.tap(find.text('Record payment'));
+      await tester.pumpAndSettle();
+      await tester.enterText(_amount, '23000');
+      await tester.tap(find.text('Transfer'));
+      await tester.tap(find.text('Save payment'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('received from under bridge by Transfer.'),
+        findsOneWidget,
+      );
+      Future<CreditPayment> payment() async =>
+          (await store.watchCredits().first).single.payments.single;
+      expect((await payment()).method, PaymentMethod.transfer);
+
+      await tester.tap(find.text('under bridge'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('₦23,000  Transfer'), findsOneWidget);
+      final edit = showEditPayment(
+        tester.element(find.textContaining('₦23,000  Transfer')),
+        (await store.watchCredits().first).single,
+        await payment(),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('POS'));
+      await tester.tap(find.text('Save change'));
+      await tester.pumpAndSettle();
+      await edit;
+      final saved = await payment();
+      expect((saved.amount, saved.method), (23000, PaymentMethod.pos));
     });
 
     testWidgets('more than is owed is refused, and so is nothing', (
@@ -152,6 +194,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Too much').hitTestable(), findsOneWidget);
     expect(find.text('Save payment').hitTestable(), findsOneWidget);
+    expect(_amount.hitTestable(), findsOneWidget);
+    for (final method in ['Cash', 'Transfer', 'POS']) {
+      expect(find.text(method).hitTestable(), findsOneWidget);
+    }
   });
 
   group('paid now', () {
@@ -174,7 +220,10 @@ void main() {
       await tester.tap(find.text('Credit'));
       await tester.pump();
       expect(find.text('Balance owed'), findsOneWidget);
+      expect(find.text('POS'), findsOneWidget); // for the sale only
       await tester.enterText(_paidNow, '4000'); // of ₦9,200
+      await tester.pump();
+      await tester.tap(find.text('POS').last);
       await tester.pump();
       expect(find.text('₦5,200'), findsOneWidget);
       await tester.enterText(field('Chioma Ojo'), 'Musa');
@@ -185,6 +234,7 @@ void main() {
         (c) => c.customerName == 'Musa',
       );
       expect((credit.paidNow, credit.balance), (4000, 5200));
+      expect(credit.paidNowMethod, PaymentMethod.pos);
     });
 
     testWidgets('the full price or more is refused', (tester) async {

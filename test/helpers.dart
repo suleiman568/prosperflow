@@ -16,6 +16,7 @@ const undoV13 = '''
   DROP TABLE credit_payments;
   ALTER TABLE credits DROP COLUMN customer_phone;
   ALTER TABLE sales DROP COLUMN paid_now;
+  ALTER TABLE sales DROP COLUMN paid_now_method;
 ''';
 
 extension PayInFull on DataStore {

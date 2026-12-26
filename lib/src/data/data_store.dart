@@ -16,7 +16,8 @@ class ExportBundle {
     required this.generatedAt,
     required this.sales,
     required this.expenses,
-    required this.paidCreditSaleIds,
+    required this.credits,
+    required this.creditPayments,
     required this.report,
   });
 
@@ -29,7 +30,16 @@ class ExportBundle {
   /// Newest first, soft-deleted expenses excluded.
   final List<Expense> expenses;
 
-  final Set<String> paidCreditSaleIds;
+  /// The credits behind [sales], by sale id.
+  final Map<String, Credit> credits;
+
+  /// Payments made in the period, newest first, whenever the sale was.
+  final List<CreditPaymentEntry> creditPayments;
+
+  /// Still owed on [sale] now; zero unless it was on credit.
+  int owedOn(Sale sale) => sale.method == PaymentMethod.credit
+      ? credits[sale.id]?.balance ?? sale.total - sale.paidNow
+      : 0;
 
   /// The same aggregates the Reports screen shows for [period].
   final ReportData report;
@@ -66,6 +76,7 @@ class ReportData {
     required this.missingCostCount,
     required this.topProducts,
     required this.paymentBuckets,
+    required this.fromCredit,
   });
 
   final int salesTotal;
@@ -87,7 +98,16 @@ class ReportData {
   final int missingCostCount;
 
   final List<TopProduct> topProducts;
+
+  /// Money by how it came in, [fromCredit] included, on the day it was paid.
+  /// Credit is what is still owed on the period's sales. So in one
+  /// period these need not add up to [salesTotal]: a payment today can be for
+  /// goods sold last month.
   final List<PaymentBucket> paymentBuckets;
+
+  /// What credit customers paid in the period, when the goods were sold or
+  /// later, by how they paid. Only methods that were used are in it.
+  final Map<PaymentMethod, int> fromCredit;
 
   /// Expenses that come off [profit]. Stock purchases don't: goods come off as
   /// [goodsCost] when they are sold, and would otherwise be counted twice.
@@ -186,8 +206,8 @@ abstract class DataStore {
   ///
   /// On a credit sale, [paidNow] is what the customer pays straight away; only
   /// the rest becomes the credit. [LessThanPaid] is thrown when it is more
-  /// than the total. [customerPhone] is kept on the credit. Both are ignored
-  /// for other methods.
+  /// than the total. [paidNowMethod] is how it was paid. [customerPhone] is
+  /// kept on the credit. All three are ignored for other methods.
   ///
   /// Every sale is printed on a numbered receipt, saved in the same
   /// transaction. Returns that receipt's id, for [receipt].
@@ -198,6 +218,7 @@ abstract class DataStore {
     required Fulfilment fulfilment,
     int? unitPrice,
     int paidNow = 0,
+    PaymentMethod paidNowMethod = PaymentMethod.cash,
     String? customerName,
     String? customerPhone,
     String? location,
@@ -216,8 +237,8 @@ abstract class DataStore {
 
   /// Corrects a sale that was recorded wrongly. Stock, the credit, the
   /// receipt and every report follow; the cost and time of sale stay as they
-  /// were. [customerName], [customerPhone] and [paidNow] replace what is saved
-  /// when given; an empty [customerPhone] removes it.
+  /// were. [customerName], [customerPhone], [paidNow] and [paidNowMethod]
+  /// replace what is saved when given; an empty [customerPhone] removes it.
   ///
   /// Payments on the credit are kept, also while the sale is switched to
   /// another method, when they stop counting because the whole sale is paid.
@@ -234,6 +255,7 @@ abstract class DataStore {
     required int unitPrice,
     required PaymentMethod method,
     int? paidNow,
+    PaymentMethod? paidNowMethod,
     String? customerName,
     String? customerPhone,
   });
@@ -329,11 +351,21 @@ abstract class DataStore {
   /// Throws [ArgumentError] unless [amount] is at least 1, [PaymentTooLarge]
   /// when it is more than is still owed on them together, and [StateError] for
   /// an unknown credit. Nothing is saved then.
-  Future<void> recordPayment(List<String> saleIds, int amount);
+  Future<void> recordPayment(
+    List<String> saleIds,
+    int amount, {
+    PaymentMethod method = PaymentMethod.cash,
+  });
 
-  /// Corrects the amount of a payment. The time and phone stay as they were;
-  /// the change is logged. Throws like [recordPayment].
-  Future<void> editPayment(CreditPayment payment, int amount);
+  /// Corrects the amount of a payment and, when given, its [method]. The time
+  /// and phone stay as they were; the change is logged. Whatever is the same as on [payment] is left as it
+  /// is now, in case it was corrected on another phone since. Throws like
+  /// [recordPayment].
+  Future<void> editPayment(
+    CreditPayment payment,
+    int amount, {
+    PaymentMethod? method,
+  });
 
   /// Takes a payment off its credit, which is owed again; logged. One already
   /// deleted is left alone.
@@ -396,11 +428,6 @@ void checkCreditCut(
 CreditStatus storedStatus(Credit credit) =>
     credit.isCovered ? CreditStatus.paid : CreditStatus.owed;
 
-Set<String> paidSaleIds(Iterable<Credit> credits) => {
-  for (final c in credits)
-    if (c.isPaid) c.saleId,
-};
-
 DateTime? periodStart(ReportPeriod period, DateTime now) => switch (period) {
   ReportPeriod.week => now.subtract(const Duration(days: 7)),
   ReportPeriod.month => now.subtract(const Duration(days: 30)),
@@ -425,8 +452,18 @@ String expenseLogTitle(Expense expense, DateTime now) =>
     : '${expense.description} (for ${formatDayMonthYear(expense.spentOn)})';
 
 /// What the log calls a payment that was corrected.
-String paymentEditTitle(Credit credit, CreditPayment before) =>
-    '${credit.customerName} (was ${formatNaira(before.amount)})';
+String paymentEditTitle(
+  Credit credit,
+  CreditPayment before,
+  PaymentMethod method,
+) {
+  final was = method == before.method
+      ? ''
+      : ' ${paymentMethodLabel(before.method)}';
+  final now = was.isEmpty ? '' : ', now ${paymentMethodLabel(method)}';
+  return '${credit.customerName} '
+      '(was ${formatNaira(before.amount)}$was$now)';
+}
 
 /// The rows a sale contributes to stock history: the sale, and once deleted,
 /// the stock coming back. Together a history's deltas still add up to the
@@ -516,11 +553,13 @@ ExportBundle buildExportBundle({
     generatedAt: now,
     sales: periodSales,
     expenses: periodExpenses,
-    paidCreditSaleIds: paidSaleIds(credits),
+    credits: {for (final c in credits) c.saleId: c},
+    creditPayments: creditPaymentsAfter(credits, since),
     report: buildReport(
       sales: periodSales,
       expenses: periodExpenses,
       credits: credits,
+      since: since,
     ),
   );
 }
@@ -540,7 +579,12 @@ TodayHistory buildTodayHistory({
   required DateTime now,
 }) {
   final since = startOfToday(now);
-  final paidCreditSaleIds = paidSaleIds(credits);
+  final credit = {for (final c in credits) c.saleId: c};
+  // A payment at midnight exactly is today's.
+  final paidToday = creditPaymentsAfter(
+    credits,
+    since.subtract(const Duration(microseconds: 1)),
+  );
   final today = sales.where((s) => !s.soldAt.isBefore(since)).toList()
     ..sort((a, b) => b.soldAt.compareTo(a.soldAt));
 
@@ -577,9 +621,9 @@ TodayHistory buildTodayHistory({
               profit: sale.profit,
               soldAt: sale.soldAt,
               method: sale.method,
-              collected:
-                  sale.method == PaymentMethod.credit &&
-                  paidCreditSaleIds.contains(sale.id),
+              owed: sale.method == PaymentMethod.credit
+                  ? credit[sale.id]?.balance ?? sale.total - sale.paidNow
+                  : 0,
             ),
         ],
       ),
@@ -590,10 +634,58 @@ TodayHistory buildTodayHistory({
     profit: sumProfit(today),
     missingCostCount: today.where((s) => s.unitCost == null).length,
     groups: groups,
+    creditPayments: paidToday.length,
+    creditPaid: _byMethod(
+      paidToday.map((p) => (p.payment.method, p.payment.amount)),
+    ),
   );
 }
 
+Map<PaymentMethod, int> _byMethod(Iterable<(PaymentMethod, int)> amounts) {
+  final sums = <PaymentMethod, int>{};
+  for (final (method, amount) in amounts) {
+    sums[method] = (sums[method] ?? 0) + amount;
+  }
+  return sums;
+}
+
+/// "₦20,000 cash", "₦9,000 transfer".
+List<String> describeByMethod(Map<PaymentMethod, int> sums) => [
+  for (final method in PaymentMethod.values)
+    if (sums[method] case final amount?)
+      '${formatNaira(amount)} '
+          '${method == PaymentMethod.pos ? 'POS' : method.name}',
+];
+
+/// Refuses "on credit" as a way of paying a credit off.
+void checkPaidBy(PaymentMethod method) {
+  if (method == PaymentMethod.credit) {
+    throw ArgumentError.value(
+      method,
+      'method',
+      'must be cash, transfer or POS',
+    );
+  }
+}
+
+/// A payment with the credit it was for.
+typedef CreditPaymentEntry = ({Credit credit, CreditPayment payment});
+
+/// Payments made after [since], or all of them, newest first.
+List<CreditPaymentEntry> creditPaymentsAfter(
+  List<Credit> credits,
+  DateTime? since,
+) => [
+  for (final credit in credits)
+    for (final payment in credit.payments)
+      if (since == null || payment.paidAt.isAfter(since))
+        (credit: credit, payment: payment),
+]..sort((a, b) => comparePayments(b.payment, a.payment));
+
+/// [sales] and [expenses] are the period's; [credits] are all of them, since a
+/// payment after [since] can be for an older sale.
 ReportData buildReport({
+  required DateTime? since,
   required List<Sale> sales,
   required List<Expense> expenses,
   required List<Credit> credits,
@@ -615,20 +707,28 @@ ReportData buildReport({
     goodsCost += sale.total - profit;
   }
 
-  // Money already taken on a credit sale counts as cash; the rest is credit.
-  final owed = {for (final c in credits) c.saleId: c.balance};
   final byMethod = {for (final m in PaymentMethod.values) m: 0};
   void add(PaymentMethod method, int amount) =>
       byMethod[method] = byMethod[method]! + amount;
+  final credit = {for (final c in credits) c.saleId: c};
+  final fromCredit = _byMethod([
+    for (final (credit: _, :payment) in creditPaymentsAfter(credits, since))
+      (payment.method, payment.amount),
+    for (final sale in sales)
+      if (sale.method == PaymentMethod.credit && sale.paidNow > 0)
+        (sale.paidNowMethod, sale.paidNow),
+  ]);
   for (final sale in sales) {
     if (sale.method == PaymentMethod.credit) {
-      final left = owed[sale.id] ?? sale.total - sale.paidNow;
-      add(PaymentMethod.credit, left);
-      add(PaymentMethod.cash, sale.total - left);
+      add(
+        PaymentMethod.credit,
+        credit[sale.id]?.balance ?? sale.total - sale.paidNow,
+      );
     } else {
       add(sale.method, sale.total);
     }
   }
+  fromCredit.forEach(add);
 
   final revenueByProduct = <String, int>{};
   for (final sale in sales) {
@@ -661,5 +761,6 @@ ReportData buildReport({
       for (final method in PaymentMethod.values)
         PaymentBucket(method: method, amount: byMethod[method]!),
     ],
+    fromCredit: fromCredit,
   );
 }
