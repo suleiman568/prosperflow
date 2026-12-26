@@ -11,9 +11,11 @@ import 'package:prosperflow/src/data/db/app_database.dart';
 import 'package:prosperflow/src/data/drift_store.dart';
 import 'package:prosperflow/src/data/memory_store.dart';
 import 'package:prosperflow/src/data/models.dart';
+import 'package:prosperflow/src/export/csv_export.dart';
 import 'package:prosperflow/src/sync/sync_backend.dart';
 import 'package:prosperflow/src/sync/sync_engine.dart';
 import 'package:prosperflow/src/telemetry/error_reporter.dart';
+import 'package:prosperflow/src/utils/dates.dart';
 
 import 'helpers.dart';
 
@@ -255,7 +257,16 @@ void main() {
           expect((receipt.amountPaid, receipt.balance), (20000, 30000));
 
           await store.recordPayment([sale], 10000);
+          final later = (await store.receiptForSale(sale))!;
+          expect(
+            (later.amountPaid, later.paidLater, later.balance),
+            (20000, 10000, 20000),
+          );
           final report = await store.watchReport(ReportPeriod.all).first;
+          expect((report.salesTotal, report.creditCash), (50000, 30000));
+          final today = await store.watchTodayHistory().first;
+          expect((today.creditPayments, today.creditPaid), (1, 10000));
+          expect(today.groups.single.entries.single.owed, 20000);
           expect(
             {for (final b in report.paymentBuckets) b.method: b.amount},
             {
@@ -383,6 +394,97 @@ void main() {
     final credit = await creditOf(store, 'old');
     expect(credit.balance, 15000);
     expect(credit.payments.single.paidAt, paidAt);
+  });
+
+  test('Reports count a payment once, as cash on the day it was paid', () {
+    final now = lagosMoment(2026, 12, 26, 15);
+    DateTime ago(int days) => now.subtract(Duration(days: days));
+    Sale sale(String id, int total, int paidNow, int days) => Sale(
+      id: id,
+      productId: 'p',
+      productName: 'Mangyada 25ltr',
+      qty: 1,
+      unitPrice: total,
+      unitCost: null,
+      total: total,
+      paidNow: paidNow,
+      method: PaymentMethod.credit,
+      fulfilment: Fulfilment.walkIn,
+      customerName: 'Musa',
+      soldAt: ago(days),
+    );
+    Credit credit(Sale sale, Map<int, int> payments) => Credit(
+      saleId: sale.id,
+      customerName: 'Musa',
+      amount: sale.total - sale.paidNow,
+      paidNow: sale.paidNow,
+      product: 'Mangyada 25ltr × 1',
+      status: CreditStatus.owed,
+      soldAt: sale.soldAt,
+      recorded: [
+        for (final MapEntry(key: days, value: amount) in payments.entries)
+          CreditPayment(
+            id: '${sale.id}$days',
+            saleId: sale.id,
+            amount: amount,
+            phone: 'Counter',
+            paidAt: ago(days),
+          ),
+      ],
+    );
+    final old = sale('old', 50000, 5000, 20);
+    final recent = sale('recent', 30000, 10000, 2);
+    final credits = [
+      credit(old, {15: 10000, 3: 20000, 0: 1000}),
+      credit(recent, {1: 4000}),
+      // Sold and marked paid by an older build before payments had rows.
+      Credit(
+        saleId: 'marked',
+        customerName: 'Aisha',
+        amount: 7000,
+        product: 'Yam × 1',
+        status: CreditStatus.paid,
+        soldAt: ago(40),
+        paidAt: ago(5),
+      ),
+    ];
+    ExportBundle bundle(ReportPeriod period) => buildExportBundle(
+      period: period,
+      sales: [old, recent],
+      expenses: const [],
+      credits: credits,
+      now: now,
+    );
+    (int, int) cashAndCredit(ReportPeriod period) {
+      final buckets = {
+        for (final b in bundle(period).report.paymentBuckets)
+          b.method: b.amount,
+      };
+      return (buckets[PaymentMethod.cash]!, buckets[PaymentMethod.credit]!);
+    }
+
+    // This week: 10,000 at the till, then 4,000, 20,000, 1,000 and 7,000.
+    expect(cashAndCredit(ReportPeriod.week), (42000, 16000));
+    // The month adds the older sale's 5,000 at the till and first 10,000.
+    expect(cashAndCredit(ReportPeriod.month), (57000, 30000));
+    expect(cashAndCredit(ReportPeriod.all), (57000, 30000));
+    expect(bundle(ReportPeriod.week).report.salesTotal, 30000);
+
+    final today = buildTodayHistory(
+      sales: [old, recent],
+      credits: credits,
+      now: now,
+    );
+    expect(today.isEmpty, isFalse);
+    expect((today.revenue, today.creditPaid), (0, 1000));
+
+    final csv = buildReportCsv(bundle(ReportPeriod.week));
+    expect(csv, contains('Cash from credit customers (₦),42000'));
+    expect(
+      csv,
+      contains('2026-12-23,15:00,Musa,Mangyada 25ltr × 1,20000,Counter'),
+    );
+    expect(csv.split('CREDIT PAYMENTS').last, isNot(contains(',10000,')));
   });
 
   group('two phones', () {

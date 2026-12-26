@@ -376,6 +376,14 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 tint: tint,
                 amount: bucket.amount,
                 fraction: paymentTotal == 0 ? 0 : bucket.amount / paymentTotal,
+                caption: switch (bucket.method) {
+                  PaymentMethod.cash when report.creditCash > 0 =>
+                    'With ${formatNaira(report.creditCash)} from credit '
+                        'customers',
+                  PaymentMethod.credit when bucket.amount > 0 =>
+                    'Still owed on these sales',
+                  _ => null,
+                },
               );
             },
           ),
@@ -391,7 +399,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
 String _methodLabel(SaleHistoryEntry entry) {
   if (entry.method == PaymentMethod.credit) {
-    return entry.collected ? 'Credit → Collected' : 'Credit';
+    return entry.collected
+        ? 'Credit → Collected'
+        : 'Credit, ${formatNaira(entry.owed)} owed';
   }
   return switch (entry.method) {
     PaymentMethod.cash => 'Cash',
@@ -468,7 +478,12 @@ class _SalesHistorySectionState extends State<_SalesHistorySection> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _DaySummaryCard(history: history),
+            if (history.groups.isNotEmpty) _DaySummaryCard(history: history),
+            if (history.creditPayments > 0) ...[
+              if (history.groups.isNotEmpty)
+                const SizedBox(height: AppShape.gapSm),
+              _CreditPaidCard(history: history),
+            ],
             for (final group in history.groups) ...[
               const SizedBox(height: AppShape.gapSm),
               _ProductGroupCard(
@@ -555,6 +570,43 @@ class _DaySummaryCard extends StatelessWidget {
                 ),
               ],
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// What credit customers paid today, kept apart from the day's sales: those
+/// goods counted as revenue on the day they were sold.
+class _CreditPaidCard extends StatelessWidget {
+  const _CreditPaidCard({required this.history});
+
+  final TodayHistory history;
+
+  @override
+  Widget build(BuildContext context) {
+    return AppCard(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Credit paid back today', style: AppText.listTitle),
+                const SizedBox(height: 2),
+                Text(
+                  countNoun(history.creditPayments, 'payment'),
+                  style: AppText.caption,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: AppShape.gapSm),
+          Text(
+            formatNaira(history.creditPaid),
+            style: AppText.style(FontWeight.w800, 15, AppColors.positive),
           ),
         ],
       ),
@@ -976,6 +1028,7 @@ class _PaymentRowCard extends StatelessWidget {
     required this.tint,
     required this.amount,
     required this.fraction,
+    this.caption,
   });
 
   final IconData icon;
@@ -984,9 +1037,11 @@ class _PaymentRowCard extends StatelessWidget {
   final Color tint;
   final int amount;
   final double fraction;
+  final String? caption;
 
   @override
   Widget build(BuildContext context) {
+    final caption = this.caption;
     return AppCard(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       child: Column(
@@ -1014,6 +1069,10 @@ class _PaymentRowCard extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           _ProgressBar(fraction: fraction, color: color, tint: tint),
+          if (caption != null) ...[
+            const SizedBox(height: 6),
+            Text(caption, style: AppText.caption),
+          ],
         ],
       ),
     );

@@ -146,6 +146,14 @@ Future<Uint8List> buildReportPdf(
           cellStyle: const pw.TextStyle(fontSize: 9),
           cellAlignments: {1: pw.Alignment.centerRight},
         ),
+        if (bundle.report.creditCash > 0) ...[
+          pw.SizedBox(height: 4),
+          pw.Text(
+            'Cash includes ${formatNaira(bundle.report.creditCash)} from '
+            'credit customers. Credit is what is still owed on these sales.',
+            style: const pw.TextStyle(fontSize: 8),
+          ),
+        ],
         pw.SizedBox(height: 14),
         pw.Text(
           'Sales (${bundle.sales.length})',
@@ -181,9 +189,9 @@ Future<Uint8List> buildReportPdf(
                   formatNaira(sale.total),
                   profitText(sale.profit),
                   sale.method == PaymentMethod.credit
-                      ? (bundle.paidCreditSaleIds.contains(sale.id)
+                      ? (bundle.owedOn(sale) == 0
                             ? 'credit (collected)'
-                            : 'credit')
+                            : 'credit (${formatNaira(bundle.owedOn(sale))} owed)')
                       : sale.method.name,
                 ],
             ],
@@ -199,6 +207,33 @@ Future<Uint8List> buildReportPdf(
               5: pw.Alignment.centerRight,
             },
           ),
+        if (bundle.creditPayments.isNotEmpty) ...[
+          pw.SizedBox(height: 14),
+          pw.Text(
+            'Credit payments (${bundle.creditPayments.length})',
+            style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold),
+          ),
+          pw.SizedBox(height: 4),
+          pw.TableHelper.fromTextArray(
+            headers: ['Date', 'Customer', 'For', 'Phone', 'Amount'],
+            data: [
+              for (final (:credit, :payment) in bundle.creditPayments)
+                [
+                  formatIsoDate(payment.paidAt),
+                  credit.customerName,
+                  credit.product,
+                  payment.phone,
+                  formatNaira(payment.amount),
+                ],
+            ],
+            headerStyle: pw.TextStyle(
+              fontSize: 8,
+              fontWeight: pw.FontWeight.bold,
+            ),
+            cellStyle: const pw.TextStyle(fontSize: 8),
+            cellAlignments: {4: pw.Alignment.centerRight},
+          ),
+        ],
         pw.SizedBox(height: 14),
         pw.Text(
           'Expenses (${bundle.expenses.length})',

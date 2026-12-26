@@ -56,6 +56,7 @@ Receipt _receipt(
   PaymentMethod method = PaymentMethod.cash,
   String? customer,
   int? amountPaid,
+  int paidLater = 0,
 }) {
   final total = lines.fold(0, (sum, l) => sum + l.total);
   return Receipt(
@@ -65,6 +66,7 @@ Receipt _receipt(
     method: method,
     customerName: customer,
     amountPaid: amountPaid ?? (method == PaymentMethod.credit ? 0 : total),
+    paidLater: paidLater,
     lines: lines,
   );
 }
@@ -226,11 +228,34 @@ void main() {
 
       expect(find.text('Customer'), findsOneWidget);
       expect(find.text('Iya Bisi'), findsOneWidget);
-      expect(find.text('Paid'), findsOneWidget);
+      expect(find.text('Paid now'), findsOneWidget);
+      expect(find.text('Paid since'), findsNothing);
       expect(find.text('₦0'), findsOneWidget);
       expect(find.text('BALANCE OWED'), findsOneWidget);
       expect(find.text('₦9,200'), findsNWidgets(3)); // line, TOTAL, balance
     });
+
+    testWidgets(
+      'a part-paid credit sale shows what was paid and what is left',
+      (tester) async {
+        usePhoneSurface(tester);
+        await tester.pumpWidget(
+          _paper(
+            _receipt(
+              [_line('Mangyada 25ltr', 1, 55000)],
+              method: PaymentMethod.credit,
+              customer: 'Musa',
+              amountPaid: 20000,
+              paidLater: 3000,
+            ),
+          ),
+        );
+        expect(find.text('₦20,000'), findsOneWidget);
+        expect(find.text('Paid since'), findsOneWidget);
+        expect(find.text('₦3,000'), findsOneWidget);
+        expect(find.text('₦32,000'), findsOneWidget);
+      },
+    );
 
     testWidgets('ignores the phone text size so the image never reflows', (
       tester,

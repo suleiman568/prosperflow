@@ -455,7 +455,7 @@ class SaleHistoryEntry {
     required this.profit,
     required this.soldAt,
     required this.method,
-    required this.collected,
+    this.owed = 0,
   });
 
   /// The sale itself, so its receipt can be opened from history.
@@ -476,9 +476,11 @@ class SaleHistoryEntry {
   final DateTime soldAt;
   final PaymentMethod method;
 
-  /// True when this was a credit sale whose credit has been collected
-  /// ("Credit → Collected"); always false for non-credit sales.
-  final bool collected;
+  /// Still owed on a credit sale; zero for any other.
+  final int owed;
+
+  /// A credit sale with nothing left to pay.
+  bool get collected => method == PaymentMethod.credit && owed == 0;
 }
 
 /// One product's sales for the day, expandable into [entries].
@@ -518,6 +520,8 @@ class TodayHistory {
     required this.profit,
     required this.missingCostCount,
     required this.groups,
+    this.creditPayments = 0,
+    this.creditPaid = 0,
   });
 
   final int revenue;
@@ -531,7 +535,12 @@ class TodayHistory {
   /// Ordered by revenue, highest first.
   final List<ProductSalesGroup> groups;
 
-  bool get isEmpty => groups.isEmpty;
+  /// How many payments credit customers made today, whenever they bought, and
+  /// what those come to. Not part of [revenue], which is today's sales.
+  final int creditPayments;
+  final int creditPaid;
+
+  bool get isEmpty => groups.isEmpty && creditPayments == 0;
 }
 
 /// One row of the Reports top-products section.
@@ -595,6 +604,7 @@ class Receipt {
     required this.method,
     this.customerName,
     required this.amountPaid,
+    this.paidLater = 0,
     required this.lines,
   });
 
@@ -608,8 +618,12 @@ class Receipt {
   final PaymentMethod method;
   final String? customerName;
 
-  /// Money taken at the till, whole Naira. Zero on a credit sale.
+  /// Money taken at the till, whole Naira. On a credit sale, what was paid
+  /// when the goods were taken.
   final int amountPaid;
+
+  /// Paid on a credit sale since then.
+  final int paidLater;
 
   final List<ReceiptLine> lines;
 
@@ -624,8 +638,11 @@ class Receipt {
   /// what was charged.
   int get discount => subtotal - total;
 
-  /// What is still owed after [amountPaid]. Zero on a paid-up sale.
-  int get balance => total - amountPaid < 0 ? 0 : total - amountPaid;
+  /// What is still owed now. Zero on a paid-up sale.
+  int get balance {
+    final left = total - amountPaid - paidLater;
+    return left < 0 ? 0 : left;
+  }
 
   bool get isCredit => method == PaymentMethod.credit;
 }

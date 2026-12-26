@@ -541,7 +541,12 @@ class MemoryStore implements DataStore {
         if (sale.receiptId == receiptId) sale,
     ];
     if (number == null || sales.isEmpty) return null;
-    return receiptFromSales(id: receiptId, number: number, sales: sales);
+    return receiptFromSales(
+      id: receiptId,
+      number: number,
+      sales: sales,
+      paidLater: sales.fold(0, (sum, s) => sum + _paidLater(s.id)),
+    );
   }
 
   @override
@@ -552,8 +557,10 @@ class MemoryStore implements DataStore {
     if (sale == null) return null;
     final receiptId = sale.receiptId;
     if (receiptId != null) return receipt(receiptId);
-    return legacyReceipt(sale);
+    return legacyReceipt(sale, paidLater: _paidLater(saleId));
   }
+
+  int _paidLater(String saleId) => _liveCredit(saleId)?.paid ?? 0;
 
   BusinessProfile? _profile;
 
@@ -781,6 +788,7 @@ class MemoryStore implements DataStore {
       sales: sales,
       expenses: expenses,
       credits: _liveCredits(),
+      since: since,
     );
   });
 }

@@ -1071,7 +1071,12 @@ class DriftStore implements DataStore {
     // A receipt pulled ahead of its sales has nothing to print yet.
     final sales = await _salesOn(receiptId);
     if (sales.isEmpty) return null;
-    return receiptFromSales(id: row.id, number: row.receiptNo, sales: sales);
+    return receiptFromSales(
+      id: row.id,
+      number: row.receiptNo,
+      sales: sales,
+      paidLater: await _paidLater(sales.map((s) => s.id)),
+    );
   }
 
   @override
@@ -1083,7 +1088,19 @@ class DriftStore implements DataStore {
     // stand-in: a made-up number sent to a customer would never match the
     // one on the receipt they were given.
     if (receiptId != null) return receipt(receiptId);
-    return legacyReceipt((await _named([row])).single);
+    return legacyReceipt(
+      (await _named([row])).single,
+      paidLater: await _paidLater([saleId]),
+    );
+  }
+
+  /// Credit payments made on these sales since they were sold.
+  Future<int> _paidLater(Iterable<String> saleIds) async {
+    var paid = 0;
+    for (final id in saleIds) {
+      paid += (await _loadCredits(saleId: id)).firstOrNull?.paid ?? 0;
+    }
+    return paid;
   }
 
   // -------------------------------------------------------------- expenses
@@ -1653,6 +1670,11 @@ class DriftStore implements DataStore {
 
     final credits = await _loadCredits();
 
-    return buildReport(sales: sales, expenses: expenses, credits: credits);
+    return buildReport(
+      sales: sales,
+      expenses: expenses,
+      credits: credits,
+      since: since,
+    );
   }
 }
