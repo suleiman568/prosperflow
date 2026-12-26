@@ -111,7 +111,7 @@ void main() {
     usePhoneSurface(tester);
     final store = fixtureStore();
     for (final credit in fixtureCredits) {
-      await store.markCreditPaid(credit.saleId);
+      await store.payInFull(credit.saleId);
     }
     await pumpWithStore(tester, const DashboardScreen(), store: store);
     await tester.pump();

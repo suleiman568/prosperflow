@@ -18,6 +18,7 @@ class FilledInput extends StatelessWidget {
     this.textInputAction,
     this.onChanged,
     this.suffixIcon,
+    this.autofocus = false,
   });
 
   final String hint;
@@ -41,11 +42,15 @@ class FilledInput extends StatelessWidget {
   /// toggle). Left null for plain inputs.
   final Widget? suffixIcon;
 
+  /// For a sheet whose whole job is this one field.
+  final bool autofocus;
+
   @override
   Widget build(BuildContext context) {
     return TextField(
       controller: controller,
       obscureText: obscureText,
+      autofocus: autofocus,
       onChanged: onChanged,
       keyboardType: (digitsOnly || groupThousands)
           ? TextInputType.number

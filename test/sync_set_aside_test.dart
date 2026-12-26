@@ -13,6 +13,8 @@ import 'package:prosperflow/src/sync/sync_backend.dart';
 import 'package:prosperflow/src/sync/sync_engine.dart';
 import 'package:prosperflow/src/telemetry/error_reporter.dart';
 
+import 'helpers.dart';
+
 import 'seed_data.dart';
 
 /// Decides, per row, whether this fake server accepts it.
@@ -231,7 +233,7 @@ void main() {
 
     test('holds back the history entry of a payment or expense', () async {
       final sale = await sell(credit: true);
-      await store.markCreditPaid(sale);
+      await store.payInFull(sale);
       await spend();
       var refuse = true;
       final backend = _ScriptedBackend(

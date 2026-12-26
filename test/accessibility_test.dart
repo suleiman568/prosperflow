@@ -78,13 +78,16 @@ void main() {
       handle.dispose();
     });
 
-    testWidgets('Mark as Paid is a labelled button', (tester) async {
+    testWidgets('Record payment is a labelled button', (tester) async {
       final handle = tester.ensureSemantics();
       usePhoneSurface(tester);
       await pumpWithStore(tester, const CreditsScreen(), store: fixtureStore());
       await tester.pump();
 
-      expect(find.bySemanticsLabel('Mark as paid'), findsWidgets);
+      expect(
+        find.bySemanticsLabel('Record payment from Chioma Ojo'),
+        findsWidgets,
+      );
       handle.dispose();
     });
 

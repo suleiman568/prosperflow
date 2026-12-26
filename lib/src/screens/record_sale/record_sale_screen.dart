@@ -11,6 +11,7 @@ import '../../utils/motion.dart';
 import '../../utils/plural.dart';
 import '../../utils/qty.dart';
 import '../../widgets/app_card.dart';
+import '../../widgets/balance_owed.dart';
 import '../../widgets/money_text.dart';
 import '../../widgets/app_tab_bar.dart';
 import '../../widgets/header_back_button.dart';
@@ -55,11 +56,13 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
   Fulfilment _fulfilment = Fulfilment.walkIn;
   bool _saving = false;
   final _customerController = TextEditingController();
+  final _paidNowController = TextEditingController();
   final _locationController = TextEditingController();
 
   @override
   void dispose() {
     _customerController.dispose();
+    _paidNowController.dispose();
     _locationController.dispose();
     _qtyController.dispose();
     super.dispose();
@@ -71,6 +74,11 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
     _qty = roundQty(qty);
     _qtyController.text = formatQty(_qty!);
   }
+
+  /// Paid at the till on a credit sale; 0 for any other method.
+  int get _paidNow => _method == PaymentMethod.credit
+      ? parseAmount(_paidNowController.text) ?? 0
+      : 0;
 
   void _pickProduct(List<Product> products) {
     showModalBottomSheet<void>(
@@ -145,8 +153,15 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
       return;
     }
 
-    // Warn-but-allow: selling below cost needs an explicit confirmation.
     final price = _customPrice ?? product.sellPrice;
+    final paidNow = _paidNow;
+    final paidNowError = paidNowProblem(paidNow, (qty * price).round());
+    if (paidNowError != null) {
+      showAppToast(context, '⚠ $paidNowError');
+      return;
+    }
+
+    // Warn-but-allow: selling below cost needs an explicit confirmation.
     if (price < product.buyPrice) {
       final loss = ((product.buyPrice - price) * qty).round();
       final proceed = await showDialog<bool>(
@@ -199,6 +214,7 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
         method: _method,
         fulfilment: _fulfilment,
         unitPrice: _customPrice,
+        paidNow: paidNow,
         customerName: customer.isEmpty ? null : customer,
         location: _fulfilment == Fulfilment.delivery && location.isNotEmpty
             ? location
@@ -562,6 +578,18 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
               style: AppText.style(FontWeight.w700, 12, AppColors.credit),
             ),
           ),
+          const SizedBox(height: AppShape.cardGap),
+          const _FieldLabel('PAID NOW (₦), IF ANY'),
+          FilledInput(
+            key: const Key('paid-now'),
+            hint: '0',
+            controller: _paidNowController,
+            groupThousands: true,
+            textInputAction: TextInputAction.done,
+            onChanged: (_) => setState(() {}),
+          ),
+          const SizedBox(height: AppShape.gapSm),
+          BalanceOwed(paidNow: _paidNow, total: total),
         ],
         const SizedBox(height: AppShape.cardGap),
         Row(

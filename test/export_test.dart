@@ -248,7 +248,7 @@ void main() {
         final credit = (await memory.watchOwedCredits().first).firstWhere(
           (c) => c.customerName == 'Ngozi',
         );
-        await memory.markCreditPaid(credit.saleId);
+        await memory.payInFull(credit.saleId);
 
         final csv = buildReportCsv(
           await memory.exportBundle(ReportPeriod.week),

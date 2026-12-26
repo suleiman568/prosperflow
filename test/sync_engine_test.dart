@@ -10,6 +10,8 @@ import 'package:prosperflow/src/sync/sync_backend.dart';
 import 'package:prosperflow/src/sync/sync_engine.dart';
 import 'package:prosperflow/src/telemetry/error_reporter.dart';
 
+import 'helpers.dart';
+
 import 'seed_data.dart';
 
 class RecordingBackend implements SyncBackend {
@@ -159,7 +161,7 @@ void main() {
     engine = makeEngine();
     final credit = (await store.watchOwedCredits().first).first;
 
-    await store.markCreditPaid(credit.saleId);
+    await store.payInFull(credit.saleId);
     final result = await engine.syncNow();
 
     expect(result.failed, isFalse);

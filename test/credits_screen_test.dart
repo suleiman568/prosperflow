@@ -24,18 +24,17 @@ void main() {
     expect(find.text('Chioma Ojo'), findsOneWidget);
     expect(find.text('Palm Oil (25L) × 2'), findsOneWidget);
     expect(find.text('₦18,400'), findsOneWidget);
-    expect(find.text('Mark as Paid'), findsNWidgets(3));
+    expect(find.text('Record payment'), findsNWidgets(3));
   });
 
-  testWidgets('mark as paid removes the card and updates the total', (
+  testWidgets('paying everything removes the card and updates the total', (
     tester,
   ) async {
     usePhoneSurface(tester);
     await pumpWithStore(tester, const CreditsScreen());
     await tester.pump();
 
-    await tester.tap(find.text('Mark as Paid').first);
-    await tester.pumpAndSettle();
+    await recordPaymentOnFirst(tester);
 
     expect(find.text('Chioma Ojo'), findsNothing);
     // 69,400 − 18,400.
@@ -114,8 +113,7 @@ void main() {
     await tester.pump();
 
     for (var i = 0; i < 3; i++) {
-      await tester.tap(find.text('Mark as Paid').first);
-      await tester.pumpAndSettle();
+      await recordPaymentOnFirst(tester);
     }
 
     expect(find.text('All credits collected!'), findsOneWidget);

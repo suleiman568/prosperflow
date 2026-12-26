@@ -1339,13 +1339,6 @@ class DriftStore implements DataStore {
         );
       });
 
-  @override
-  Future<void> markCreditPaid(String saleId) => db.transaction(() async {
-    final credit = (await _loadCredits(saleId: saleId)).firstOrNull;
-    if (credit == null || credit.isPaid) return;
-    await recordPayment(saleId, credit.balance);
-  });
-
   Future<String> _insertPayment(
     String saleId,
     int amount, {

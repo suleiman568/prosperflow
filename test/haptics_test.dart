@@ -67,8 +67,7 @@ void main() {
     await tester.pump();
     final log = _captureHaptics(tester);
 
-    await tester.tap(find.text('Mark as Paid').first);
-    await tester.pumpAndSettle();
+    await recordPaymentOnFirst(tester);
 
     expect(log, contains('HapticFeedbackType.mediumImpact'));
   });

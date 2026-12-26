@@ -338,10 +338,6 @@ abstract class DataStore {
   /// deleted is left alone.
   Future<void> deletePayment(CreditPayment payment);
 
-  /// Records a payment of everything still owed on a credit. Does nothing when
-  /// nothing is.
-  Future<void> markCreditPaid(String saleId);
-
   Stream<ReportData> watchReport(ReportPeriod period);
 
   /// Today's sales grouped per product for the Reports history section.

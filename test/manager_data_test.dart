@@ -200,7 +200,7 @@ void main() {
           expect((owed.customerName, owed.amount), ('Chioma', 3200));
           expect((await store.receiptForSale(sale))!.amountPaid, 0);
 
-          await store.markCreditPaid(sale);
+          await store.payInFull(sale);
           await pay(PaymentMethod.cash);
           expect(await store.watchOwedCredits().first, isEmpty);
           expect((await store.receiptForSale(sale))!.amountPaid, 3200);
@@ -221,7 +221,7 @@ void main() {
             method: PaymentMethod.credit,
             customer: 'Chioma',
           );
-          await store.markCreditPaid(sale);
+          await store.payInFull(sale);
           Future<void> correct() => store.updateSale(
             saleId: sale,
             qty: 1,
@@ -325,8 +325,7 @@ void main() {
           method: PaymentMethod.credit,
           customer: 'Chioma',
         );
-        await store.markCreditPaid(sale);
-        await store.markCreditPaid(sale); // a double tap is one payment
+        await store.payInFull(sale);
         await store.savePhoneName('Front counter');
         final now = DateTime.now();
         for (final (what, day) in [
@@ -652,7 +651,7 @@ void main() {
     addTearDown(db.close);
     final store = DriftStore(db);
     expect(await store.watchManagerPinHash().first, 'hash');
-    await store.markCreditPaid(sale);
+    await store.payInFull(sale);
     final log = await store.watchMoneyHistory(limit: 9).first;
     expect(log.single.title, 'Chioma');
     final sent = await (db.select(
