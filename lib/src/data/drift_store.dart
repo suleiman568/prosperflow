@@ -1407,14 +1407,17 @@ class DriftStore implements DataStore {
   /// dated when it was marked. Needed before anything else on the credit
   /// changes: the mark means "whatever was left", so it would grow to cover a
   /// payment that is deleted, or a sale corrected upwards.
-  Future<void> _writeDownMark(Credit credit, DateTime now) async {
-    if (!credit.markedPaid) return;
+  ///
+  /// Returns the id of that row, or null when there was nothing to write.
+  Future<String?> _writeDownMark(Credit credit, DateTime now) async {
+    if (!credit.markedPaid) return null;
+    String? id;
     final mark = credit.payments.where((p) => p.markedPaid).firstOrNull;
     if (mark != null) {
       final taken = await (db.select(
         db.creditPayments,
       )..where((p) => p.id.equals(mark.id))).getSingleOrNull();
-      await _insertPayment(
+      id = await _insertPayment(
         credit.saleId,
         mark.amount,
         // Taken only when an older build marked it again after this.
@@ -1425,6 +1428,7 @@ class DriftStore implements DataStore {
       );
     }
     await _writeStatus(credit.saleId, CreditStatus.owed, now);
+    return id;
   }
 
   /// Sets the status with no paid date, which is what tells it apart from an
@@ -1461,9 +1465,11 @@ class DriftStore implements DataStore {
         checkPayment(amount, mostForPayment(credit, current));
         if (amount == current.amount) return;
         final now = DateTime.now();
-        await _writeDownMark(credit, now);
+        final markId = await _writeDownMark(credit, now);
+        final id = current.markedPaid ? markId! : current.id;
         await _changePayment(
-          current,
+          id,
+          credit.saleId,
           now,
           row: CreditPaymentsCompanion(amount: Value(amount)),
           wire: {'amount': amount},
@@ -1473,7 +1479,7 @@ class DriftStore implements DataStore {
           MoneyEventKind.paymentEdited,
           amount: amount,
           title: paymentEditTitle(credit, current),
-          refId: current.id,
+          refId: id,
           now: now,
         );
       });
@@ -1486,9 +1492,11 @@ class DriftStore implements DataStore {
         .firstOrNull;
     if (credit == null || current == null) return;
     final now = DateTime.now();
-    await _writeDownMark(credit, now);
+    final markId = await _writeDownMark(credit, now);
+    final id = current.markedPaid ? markId! : current.id;
     await _changePayment(
-      current,
+      id,
+      credit.saleId,
       now,
       row: const CreditPaymentsCompanion(deleted: Value(true)),
       wire: {'deleted': true},
@@ -1498,23 +1506,25 @@ class DriftStore implements DataStore {
       MoneyEventKind.paymentDeleted,
       amount: current.amount,
       title: credit.customerName,
-      refId: current.id,
+      refId: id,
       now: now,
     );
   });
 
   Future<void> _changePayment(
-    CreditPayment payment,
+    String id,
+    String saleId,
     DateTime now, {
     required CreditPaymentsCompanion row,
     required Map<String, Object?> wire,
   }) async {
-    await (db.update(db.creditPayments)..where((p) => p.id.equals(payment.id)))
-        .write(row.copyWith(updatedAt: Value(now), synced: const Value(false)));
-    await _appendOutbox('credit_payment', payment.id, 'update', {
-      'id': payment.id,
+    await (db.update(db.creditPayments)..where((p) => p.id.equals(id))).write(
+      row.copyWith(updatedAt: Value(now), synced: const Value(false)),
+    );
+    await _appendOutbox('credit_payment', id, 'update', {
+      'id': id,
       // Unchanged; what it depends on, and what the review sheet names it by.
-      'sale_id': payment.saleId,
+      'sale_id': saleId,
       ...wire,
       'updated_at': wireTime(now),
     });
