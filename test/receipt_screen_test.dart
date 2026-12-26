@@ -464,6 +464,43 @@ void main() {
       expect(find.text('MEM0-0001'), findsOneWidget);
     });
 
+    testWidgets('a payment another phone took shows after the next sync', (
+      tester,
+    ) async {
+      usePhoneSurface(tester);
+      final store = fixtureStore();
+      final id = await store.recordSale(
+        productId: fixtureProducts.first.id,
+        qty: 1,
+        unitPrice: 9200,
+        method: PaymentMethod.credit,
+        fulfilment: Fulfilment.walkIn,
+        customerName: 'Musa',
+      );
+      final sync = _SteppedSync();
+      addTearDown(sync.close);
+      await tester.pumpWidget(
+        AppScope(
+          store: store,
+          auth: FakeAuthService(signedIn: true),
+          sync: sync,
+          reporter: const NoopErrorReporter(),
+          child: MaterialApp(home: ReceiptScreen(receiptId: id)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Paid since'), findsNothing);
+
+      final credit = (await store.watchCredits().first).firstWhere(
+        (c) => c.customerName == 'Musa',
+      );
+      await store.recordPayment([credit.saleId], 3200);
+      sync.finish(lagosMoment(2026, 12, 21, 15));
+      await tester.pumpAndSettle();
+      expect(find.text('Paid since'), findsOneWidget);
+      expect(find.text('₦6,000'), findsOneWidget);
+    });
+
     testWidgets('a sale from before receipts opens with an R- number', (
       tester,
     ) async {

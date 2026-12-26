@@ -60,40 +60,49 @@ class ReceiptScreen extends StatefulWidget {
 
 class _ReceiptScreenState extends State<ReceiptScreen> {
   final _paperKey = GlobalKey();
-  Future<Receipt?>? _receipt;
   bool _sharing = false;
 
-  /// Set while the receipt is not on this phone yet (made on another phone
-  /// and not synced down). Each finished sync then looks again.
-  bool _missing = false;
+  /// Null while loading, and while the receipt is not on this phone yet (made
+  /// on another phone and not synced down). Each finished sync looks again,
+  /// which also picks up a payment another phone took on it.
+  Receipt? _receipt;
+  bool _loaded = false;
   StreamSubscription<SyncState>? _syncSub;
   DateTime? _lastSyncAt;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_receipt != null) return;
+    if (_syncSub != null) return;
     final sync = AppScope.syncOf(context);
     _lastSyncAt = sync.state.lastSyncAt;
     _syncSub = sync.watchState().listen((state) {
       final at = state.lastSyncAt;
       if (at == _lastSyncAt) return;
       _lastSyncAt = at;
-      if (_missing && mounted) setState(_load);
+      _load();
     });
     _load();
   }
 
-  void _load() {
+  Future<void> _load() async {
+    try {
+      await _refresh();
+    } catch (_) {
+      if (mounted) setState(() => _loaded = true);
+    }
+  }
+
+  Future<void> _refresh() async {
     final store = AppScope.of(context);
     final receiptId = widget.receiptId;
-    final future = receiptId != null
-        ? store.receipt(receiptId)
-        : store.receiptForSale(widget.saleId!);
-    _missing = false;
-    _receipt = future.then((receipt) {
-      _missing = receipt == null;
-      return receipt;
+    final receipt = receiptId != null
+        ? await store.receipt(receiptId)
+        : await store.receiptForSale(widget.saleId!);
+    if (!mounted) return;
+    setState(() {
+      _receipt = receipt;
+      _loaded = true;
     });
   }
 
@@ -120,6 +129,9 @@ class _ReceiptScreenState extends State<ReceiptScreen> {
     }
     setState(() => _sharing = true);
     try {
+      // What is owed may have changed since this opened.
+      await _refresh();
+      if (!mounted) return;
       final latest = await AppScope.of(context).watchBusinessProfile().first;
       final logo = latest?.logo;
       if (logo != null && mounted) {
@@ -203,15 +215,14 @@ class _ReceiptScreenState extends State<ReceiptScreen> {
           children: [
             const _Header(),
             Expanded(
-              child: FutureBuilder<Receipt?>(
-                future: _receipt,
-                builder: (context, receiptSnap) {
-                  if (receiptSnap.connectionState != ConnectionState.done) {
+              child: Builder(
+                builder: (context) {
+                  if (!_loaded) {
                     return const Center(
                       child: CircularProgressIndicator.adaptive(),
                     );
                   }
-                  final receipt = receiptSnap.data;
+                  final receipt = _receipt;
                   if (receipt == null) return const _NotHereYet();
                   return StreamBuilder<BusinessProfile?>(
                     stream: store.watchBusinessProfile(),
