@@ -40,7 +40,9 @@ class _GatedStore extends MemoryStore {
     required PaymentMethod method,
     required Fulfilment fulfilment,
     int? unitPrice,
+    int paidNow = 0,
     String? customerName,
+    String? customerPhone,
     String? location,
   }) async {
     recordSaleCalls++;
@@ -51,7 +53,9 @@ class _GatedStore extends MemoryStore {
       method: method,
       fulfilment: fulfilment,
       unitPrice: unitPrice,
+      paidNow: paidNow,
       customerName: customerName,
+      customerPhone: customerPhone,
       location: location,
     );
   }
@@ -91,7 +95,9 @@ class _FailingRecordStore extends MemoryStore {
     required PaymentMethod method,
     required Fulfilment fulfilment,
     int? unitPrice,
+    int paidNow = 0,
     String? customerName,
+    String? customerPhone,
     String? location,
   }) async {
     recordSaleCalls++;

@@ -7,7 +7,6 @@ import '../data/db/app_database.dart';
 import '../utils/qty.dart';
 import '../utils/streams.dart';
 import '../data/drift_store.dart';
-import '../data/models.dart' show MoneyEventKind;
 import '../telemetry/error_reporter.dart';
 import 'sync_backend.dart';
 import 'sync_errors.dart';
@@ -84,8 +83,9 @@ class StuckItem {
   /// The stuck row's outbox seq; pass it to [SyncEngine.retryStuck].
   final int seq;
 
-  /// `sale`, `credit`, `expense`, `product`, `stock_adjustment`, `receipt`,
-  /// `business_profile`, `manager_settings` or `activity`.
+  /// `sale`, `credit`, `credit_payment`, `expense`, `product`,
+  /// `stock_adjustment`, `receipt`, `business_profile`, `manager_settings` or
+  /// `activity`.
   final String entity;
 
   /// What the trader will recognise: the product sold, the expense, etc.
@@ -216,6 +216,8 @@ class DriftSyncEngine implements SyncEngine {
     'receipt',
     'sale',
     'expense',
+    // Before credits, so a credit never shows more owed than there is.
+    'credit_payment',
     'credit',
     'business_profile',
     'manager_settings',
@@ -747,14 +749,22 @@ class DriftSyncEngine implements SyncEngine {
       case 'credit':
         // A credit is keyed by its sale's id.
         keys.add('sale:${row.entityId}');
+      case 'credit_payment':
+        final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+        final sale = payload['sale_id'];
+        keys
+          ..add('credit:$sale')
+          ..add('sale:$sale');
       case 'activity':
         // A history entry waits for the payment or expense it describes, so
-        // no other phone reads "Credit paid" beside a credit still owed.
+        // no other phone reads "Credit payment" beside a credit still owed.
+        // An id is only ever one of these, and which one depends on the entry.
         final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
-        final about = payload['kind'] == MoneyEventKind.creditPaid.name
-            ? 'credit'
-            : 'expense';
-        keys.add('$about:${payload['ref_id']}');
+        final ref = payload['ref_id'];
+        keys
+          ..add('credit_payment:$ref')
+          ..add('credit:$ref')
+          ..add('expense:$ref');
     }
     return keys;
   }
@@ -774,6 +784,10 @@ class DriftSyncEngine implements SyncEngine {
     final names = {
       for (final p in await _db.select(_db.products).get()) p.id: p.name,
     };
+    final customers = {
+      for (final c in await _db.select(_db.credits).get())
+        c.saleId: c.customerName,
+    };
     final stuckSeqs = {
       for (final row in setAside)
         if (row.status == OutboxStatus.stuck) row.seq,
@@ -791,11 +805,12 @@ class DriftSyncEngine implements SyncEngine {
         _describe(
           row,
           names,
+          customers,
           blocked: [
             for (final dependent in setAside)
               if (row.status == OutboxStatus.stuck &&
                   dependent.blockedBySeq == row.seq)
-                _describe(dependent, names),
+                _describe(dependent, names, customers),
           ],
         ),
       );
@@ -806,7 +821,8 @@ class DriftSyncEngine implements SyncEngine {
   /// What the trader will recognise a queued change by.
   StuckItem _describe(
     OutboxRow row,
-    Map<String, String> names, {
+    Map<String, String> names,
+    Map<String, String> customers, {
     List<StuckItem> blocked = const [],
   }) {
     final p = jsonDecode(row.payloadJson) as Map<String, dynamic>;
@@ -821,6 +837,13 @@ class DriftSyncEngine implements SyncEngine {
         'Credit: ${p['customer_name'] ?? p['product'] ?? 'customer'}',
         p['amount'] as int?,
         p['sold_at'] as String?,
+      ),
+      'credit_payment' => (
+        p['deleted'] == true
+            ? 'Payment deleted: ${customers[p['sale_id']] ?? 'customer'}'
+            : 'Payment: ${customers[p['sale_id']] ?? 'customer'}',
+        p['amount'] as int?,
+        p['paid_at'] as String?,
       ),
       'expense' => (
         '${p['description'] ?? 'Expense'}',
@@ -1115,6 +1138,10 @@ class DriftSyncEngine implements SyncEngine {
       case 'credit':
         await (_db.update(_db.credits)..where((c) => c.saleId.equals(entityId)))
             .write(const CreditsCompanion(synced: Value(true)));
+      case 'credit_payment':
+        await (_db.update(_db.creditPayments)
+              ..where((p) => p.id.equals(entityId)))
+            .write(const CreditPaymentsCompanion(synced: Value(true)));
       case 'stock_adjustment':
         await (_db.update(_db.stockAdjustments)
               ..where((a) => a.id.equals(entityId)))

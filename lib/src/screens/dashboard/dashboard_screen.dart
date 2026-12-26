@@ -253,7 +253,7 @@ class DashboardScreen extends StatelessWidget {
                           }
                           final total = credits.fold(
                             0,
-                            (sum, c) => sum + c.amount,
+                            (sum, c) => sum + c.balance,
                           );
                           return Padding(
                             padding: const EdgeInsets.only(

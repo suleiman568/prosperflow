@@ -20,6 +20,8 @@ import 'package:prosperflow/src/sync/sync_engine.dart';
 import 'package:prosperflow/src/telemetry/error_reporter.dart';
 import 'package:prosperflow/src/utils/dates.dart';
 
+import 'helpers.dart';
+
 /// Shape of a receipt number: 4-character code, dash, at least 4 digits.
 final _numberPattern = RegExp(
   '^[$receiptCodeAlphabet]{$receiptCodeLength}-[0-9]{4,}\$',
@@ -451,6 +453,7 @@ void main() {
     final raw = sqlite.sqlite3.open(file.path);
     final at = lagosMoment(2026, 12, 18).millisecondsSinceEpoch ~/ 1000;
     raw.execute('''
+      $undoV13
       DROP TABLE receipts;
       DROP TABLE business_profiles;
       DROP TABLE manager_settings;

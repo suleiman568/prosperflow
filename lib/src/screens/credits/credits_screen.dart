@@ -78,7 +78,7 @@ class _CreditsScreenState extends State<CreditsScreen> {
     AppHaptics.success();
     showAppToast(
       context,
-      '✅ ${formatNaira(credit.amount)} collected from ${credit.customerName}',
+      '✅ ${formatNaira(credit.balance)} collected from ${credit.customerName}',
     );
   }
 
@@ -111,7 +111,7 @@ class _CreditsScreenState extends State<CreditsScreen> {
                     );
                   } else {
                     final credits = snapshot.data!;
-                    final total = credits.fold(0, (sum, c) => sum + c.amount);
+                    final total = credits.fold(0, (sum, c) => sum + c.balance);
                     body = ListView(
                       padding: AppShape.screenBody,
                       physics: const AlwaysScrollableScrollPhysics(),
@@ -369,7 +369,7 @@ class _CreditCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
                         Text(
-                          formatNaira(credit.amount),
+                          formatNaira(credit.balance),
                           style: AppText.style(
                             FontWeight.w800,
                             14,

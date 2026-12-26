@@ -199,6 +199,7 @@ void main() {
           'receipt',
           'sale',
           'credit',
+          'credit_payment',
           'activity',
           'expense',
           'manager_settings',

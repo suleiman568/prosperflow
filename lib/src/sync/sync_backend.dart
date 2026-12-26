@@ -127,6 +127,7 @@ class SupabaseSyncBackend implements SyncBackend {
     'sale': 'sales',
     'expense': 'expenses',
     'credit': 'credits',
+    'credit_payment': 'credit_payments',
     'stock_adjustment': 'stock_adjustments',
     'receipt': 'receipts',
     'business_profile': 'business_profiles',

@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../utils/dates.dart';
+import '../utils/naira.dart';
 import '../utils/qty.dart';
 import 'models.dart';
 
@@ -183,6 +184,11 @@ abstract class DataStore {
   /// the normal price is kept as the sale's listPrice so history can show
   /// the discount. Profit still uses the product's buyPrice snapshot.
   ///
+  /// On a credit sale, [paidNow] is what the customer pays straight away; only
+  /// the rest becomes the credit. [LessThanPaid] is thrown when it is more
+  /// than the total. [customerPhone] is kept on the credit. Both are ignored
+  /// for other methods.
+  ///
   /// Every sale is printed on a numbered receipt, saved in the same
   /// transaction. Returns that receipt's id, for [receipt].
   Future<String> recordSale({
@@ -191,7 +197,9 @@ abstract class DataStore {
     required PaymentMethod method,
     required Fulfilment fulfilment,
     int? unitPrice,
+    int paidNow = 0,
     String? customerName,
+    String? customerPhone,
     String? location,
   });
 
@@ -208,10 +216,15 @@ abstract class DataStore {
 
   /// Corrects a sale that was recorded wrongly. Stock, the credit, the
   /// receipt and every report follow; the cost and time of sale stay as they
-  /// were. [customerName] replaces the saved name when given.
+  /// were. [customerName], [customerPhone] and [paidNow] replace what is saved
+  /// when given; an empty [customerPhone] removes it.
   ///
-  /// Throws [NotEnoughStock] when a larger [qty] needs more than is left, and
-  /// [StateError] when the sale is unknown or deleted.
+  /// Payments on the credit are kept, also while the sale is switched to
+  /// another method, when they stop counting because the whole sale is paid.
+  ///
+  /// Throws [NotEnoughStock] when a larger [qty] needs more than is left,
+  /// [LessThanPaid] when a credit sale would come to less than was already
+  /// paid on it, and [StateError] when the sale is unknown or deleted.
   ///
   /// Known behavior: like product edits, if two devices edit the same sale
   /// offline, whichever syncs last wins.
@@ -220,7 +233,9 @@ abstract class DataStore {
     required double qty,
     required int unitPrice,
     required PaymentMethod method,
+    int? paidNow,
     String? customerName,
+    String? customerPhone,
   });
 
   /// Soft-deletes a sale: its stock comes back, and it leaves every total,
@@ -300,10 +315,31 @@ abstract class DataStore {
   /// and the amount leaves every total and report.
   Future<void> deleteExpense(String id);
 
-  /// Open credits, newest sale first.
+  /// Every credit, paid or not, newest sale first, with its payments. A sale
+  /// that was deleted or is no longer on credit has none.
+  Stream<List<Credit>> watchCredits();
+
+  /// The credits still owed, newest sale first.
   Stream<List<Credit>> watchOwedCredits();
 
-  /// Collects a credit. The owed amount then counts as cash in reports.
+  /// Records a payment on a credit, made now on this phone. The credit is paid
+  /// once nothing is left. Logged in the history.
+  ///
+  /// Throws [ArgumentError] unless [amount] is at least 1, [PaymentTooLarge]
+  /// when it is more than is still owed, and [StateError] for an unknown
+  /// credit.
+  Future<void> recordPayment(String saleId, int amount);
+
+  /// Corrects the amount of a payment. The time and phone stay as they were;
+  /// the change is logged. Throws like [recordPayment].
+  Future<void> editPayment(CreditPayment payment, int amount);
+
+  /// Takes a payment off its credit, which is owed again; logged. One already
+  /// deleted is left alone.
+  Future<void> deletePayment(CreditPayment payment);
+
+  /// Records a payment of everything still owed on a credit. Does nothing when
+  /// nothing is.
   Future<void> markCreditPaid(String saleId);
 
   Stream<ReportData> watchReport(ReportPeriod period);
@@ -317,6 +353,55 @@ abstract class DataStore {
   /// Read-only; matches what the Reports screen shows for the same period.
   Future<ExportBundle> exportBundle(ReportPeriod period);
 }
+
+/// Checks a payment of [amount] on a credit that can take [most] more.
+void checkPayment(int amount, int most) {
+  if (amount < 1) {
+    throw ArgumentError.value(amount, 'amount', 'must be 1 or more');
+  }
+  if (amount > most) throw PaymentTooLarge(most);
+}
+
+/// The most [payment] could be changed to: what the other payments on
+/// [credit] leave of it.
+int mostForPayment(Credit credit, CreditPayment payment) {
+  final others = credit.paid - payment.amount;
+  return others >= credit.amount ? 0 : credit.amount - others;
+}
+
+/// What goes on credit when [paidNow] of a sale's [total] is paid up front.
+int creditAmount({required int total, required int paidNow}) {
+  if (paidNow < 0) {
+    throw ArgumentError.value(paidNow, 'paidNow', 'must not be negative');
+  }
+  if (paidNow > total) throw LessThanPaid(paidNow);
+  return total - paidNow;
+}
+
+/// Refuses an edit that would cut the credit behind [before] to [amount] when
+/// more than that was already [paid] on it. An edit that doesn't cut it goes
+/// through, so a credit two phones overpaid can still have its name corrected.
+void checkCreditCut(
+  Sale before, {
+  required int amount,
+  required int paidNow,
+  required int paid,
+}) {
+  final was = before.method == PaymentMethod.credit
+      ? before.total - before.paidNow
+      : before.total;
+  if (paid > amount && amount < was) throw LessThanPaid(paidNow + paid);
+}
+
+/// The status to store for [credit], for older builds that can't read its
+/// payments.
+CreditStatus storedStatus(Credit credit) =>
+    credit.isPaid ? CreditStatus.paid : CreditStatus.owed;
+
+Set<String> paidSaleIds(Iterable<Credit> credits) => {
+  for (final c in credits)
+    if (c.isPaid) c.saleId,
+};
 
 DateTime? periodStart(ReportPeriod period, DateTime now) => switch (period) {
   ReportPeriod.week => now.subtract(const Duration(days: 7)),
@@ -340,6 +425,10 @@ String expenseLogTitle(Expense expense, DateTime now) =>
     startOfToday(expense.spentOn) == startOfToday(now)
     ? expense.description
     : '${expense.description} (for ${formatDayMonthYear(expense.spentOn)})';
+
+/// What the log calls a payment that was corrected.
+String paymentEditTitle(Credit credit, CreditPayment before) =>
+    '${credit.customerName} (was ${formatNaira(before.amount)})';
 
 /// The rows a sale contributes to stock history: the sale, and once deleted,
 /// the stock coming back. Together a history's deltas still add up to the

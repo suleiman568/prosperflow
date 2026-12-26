@@ -42,7 +42,16 @@ sealed class HistoryEvent {
 }
 
 /// What a [MoneyEvent] records. The names are stored and synced.
-enum MoneyEventKind { creditPaid, expenseAdded, expenseDeleted }
+///
+/// [creditPaid] is any credit payment, part or whole; the name is from when a
+/// credit could only be paid in one go, and older builds still read it.
+enum MoneyEventKind {
+  creditPaid,
+  paymentEdited,
+  paymentDeleted,
+  expenseAdded,
+  expenseDeleted,
+}
 
 /// A credit payment or an expense, as it was logged at the time.
 ///
@@ -137,6 +146,30 @@ class PinAttempts {
   final DateTime? lastWrongAt;
 }
 
+/// Thrown when a payment is more than there is left to pay. Overpaying is
+/// never saved from one phone.
+class PaymentTooLarge implements Exception {
+  const PaymentTooLarge(this.most);
+
+  /// The largest amount that would have been accepted.
+  final int most;
+
+  @override
+  String toString() => 'PaymentTooLarge: at most $most';
+}
+
+/// Thrown when a credit sale would be edited to less than has already been
+/// paid on it.
+class LessThanPaid implements Exception {
+  const LessThanPaid(this.paid);
+
+  /// Everything the customer has paid on the sale, the till included.
+  final int paid;
+
+  @override
+  String toString() => 'LessThanPaid: $paid is already paid';
+}
+
 class Product {
   /// The low-stock alert a newly added product starts with.
   ///
@@ -195,6 +228,7 @@ class Sale {
     this.location,
     required this.soldAt,
     this.receiptId,
+    this.paidNow = 0,
   });
 
   final String id;
@@ -221,6 +255,10 @@ class Sale {
   /// The receipt this sale is printed on; null for sales recorded before
   /// receipts existed.
   final String? receiptId;
+
+  /// Naira taken at the till on a credit sale; only the rest is owed. Always
+  /// zero for other payment methods, where [total] was paid.
+  final int paidNow;
 
   /// What the product normally sold for at the time of this sale.
   int get normalPrice => listPrice ?? unitPrice;
@@ -251,27 +289,133 @@ class Expense {
   final DateTime spentOn;
 }
 
+/// One payment a customer made on a credit.
+class CreditPayment {
+  const CreditPayment({
+    required this.id,
+    required this.saleId,
+    required this.amount,
+    required this.phone,
+    required this.paidAt,
+    this.markedPaid = false,
+  });
+
+  final String id;
+
+  /// The credit it pays off.
+  final String saleId;
+
+  /// Whole Naira, always positive.
+  final int amount;
+
+  /// The name of the shop phone it was recorded on; empty when unknown.
+  final String phone;
+
+  final DateTime paidAt;
+
+  /// True for the payment implied by an older build's "Mark as Paid". There is
+  /// no payment row behind it, only the credit's own status.
+  final bool markedPaid;
+}
+
+/// Money a customer owes for a sale.
+///
+/// What is left to pay is worked out from [payments], never stored: a stored
+/// balance would let one phone's payment overwrite another's.
 class Credit {
   const Credit({
     required this.saleId,
     required this.customerName,
+    this.customerPhone,
     required this.amount,
+    this.paidNow = 0,
     required this.product,
     required this.status,
     required this.soldAt,
     this.paidAt,
+    this.recorded = const [],
   });
 
   final String saleId;
   final String customerName;
+
+  /// As typed, e.g. "0803 412 7781"; null when not given.
+  final String? customerPhone;
+
+  /// What was put on credit: the sale's total less [paidNow].
   final int amount;
+
+  /// Taken at the till when the sale was made, and not part of [amount].
+  final int paidNow;
 
   /// Display line, e.g. "Palm Oil (25L) × 2" or "Mangyada 75cl × 0.5".
   final String product;
 
+  /// As stored. With a [paidAt], "paid" was set by an older build's "Mark as
+  /// Paid" and means the whole amount was collected then. Without one, it is
+  /// only a note to older builds, which can't read payments; use [isPaid].
   final CreditStatus status;
   final DateTime soldAt;
   final DateTime? paidAt;
+
+  /// Payments with a row of their own, oldest first.
+  final List<CreditPayment> recorded;
+
+  /// Collected in one go with an older build's "Mark as Paid".
+  bool get markedPaid => status == CreditStatus.paid && paidAt != null;
+
+  /// Every payment, oldest first, including one implied by "Mark as Paid" for
+  /// whatever [recorded] leaves uncovered.
+  List<CreditPayment> get payments {
+    final rest = amount - _sum(recorded);
+    if (!markedPaid || rest <= 0) return recorded;
+    return [
+      ...recorded,
+      CreditPayment(
+        id: 'marked-paid:$saleId',
+        saleId: saleId,
+        amount: rest,
+        phone: '',
+        paidAt: paidAt!,
+        markedPaid: true,
+      ),
+    ]..sort(comparePayments);
+  }
+
+  static int _sum(List<CreditPayment> payments) =>
+      payments.fold(0, (sum, p) => sum + p.amount);
+
+  /// Paid since the sale; [paidNow] is not in it.
+  int get paid => _sum(payments);
+
+  /// Still owed; never negative.
+  int get balance => paid >= amount ? 0 : amount - paid;
+
+  /// Paid beyond [amount]. Only possible when two phones each took a payment
+  /// while offline, or the sale was edited meanwhile.
+  int get overpaid => paid > amount ? paid - amount : 0;
+
+  bool get isPaid => balance == 0;
+
+  Credit copyWith({int? amount, int? paidNow, List<CreditPayment>? recorded}) =>
+      Credit(
+        saleId: saleId,
+        customerName: customerName,
+        customerPhone: customerPhone,
+        amount: amount ?? this.amount,
+        paidNow: paidNow ?? this.paidNow,
+        product: product,
+        status: status,
+        soldAt: soldAt,
+        paidAt: paidAt,
+        recorded: recorded ?? this.recorded,
+      );
+}
+
+/// Oldest first, with a fixed order for payments made at the same moment.
+int comparePayments(CreditPayment a, CreditPayment b) {
+  final byTime = a.paidAt.compareTo(b.paidAt);
+  return byTime != 0 ? byTime : a.id.compareTo(b.id);
 }
 
 /// Aggregates for the Dashboard stat cards.
