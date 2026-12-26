@@ -47,6 +47,7 @@ class MemoryStore implements DataStore {
       _sales.clear();
       _expenses.clear();
       _credits.clear();
+      _payments.clear();
       _deletedIds.clear();
       _profile = null;
       _adjustments.clear();
@@ -84,6 +85,7 @@ class MemoryStore implements DataStore {
       location: sale.location,
       soldAt: sale.soldAt,
       receiptId: sale.receiptId,
+      paidNow: sale.paidNow,
     );
   }
 
@@ -234,7 +236,9 @@ class MemoryStore implements DataStore {
     required PaymentMethod method,
     required Fulfilment fulfilment,
     int? unitPrice,
+    int paidNow = 0,
     String? customerName,
+    String? customerPhone,
     String? location,
   }) async {
     final index = _products.indexWhere((p) => p.id == productId);
@@ -243,6 +247,8 @@ class MemoryStore implements DataStore {
     final price = unitPrice ?? product.sellPrice;
     final listPrice = price == product.sellPrice ? null : product.sellPrice;
     final total = (qty * price).round();
+    final onCredit = method == PaymentMethod.credit;
+    final owed = onCredit ? creditAmount(total: total, paidNow: paidNow) : 0;
     final saleId = _uuid.v4();
     final receiptId = _uuid.v4();
     _receipts[receiptId] = formatReceiptNumber('MEM0', ++_receiptSeq);
@@ -263,15 +269,17 @@ class MemoryStore implements DataStore {
         location: location,
         soldAt: now,
         receiptId: receiptId,
+        paidNow: onCredit ? paidNow : 0,
       ),
     );
     _moveStock(productId, -qty);
-    if (method == PaymentMethod.credit) {
+    if (onCredit) {
       _credits.add(
         Credit(
           saleId: saleId,
           customerName: customerName ?? '',
-          amount: total,
+          customerPhone: customerPhone,
+          amount: owed,
           product: '${product.name} × ${formatQty(qty)}',
           status: CreditStatus.owed,
           soldAt: now,
@@ -351,7 +359,9 @@ class MemoryStore implements DataStore {
     required double qty,
     required int unitPrice,
     required PaymentMethod method,
+    int? paidNow,
     String? customerName,
+    String? customerPhone,
   }) async {
     final before = await sale(saleId);
     if (before == null) throw StateError('No sale $saleId to edit');
@@ -360,6 +370,27 @@ class MemoryStore implements DataStore {
 
     final total = (qty * unitPrice).round();
     final customer = customerName ?? before.customerName;
+    final onCredit = method == PaymentMethod.credit;
+    final upFront = onCredit ? paidNow ?? before.paidNow : 0;
+    if (onCredit) {
+      final amount = creditAmount(total: total, paidNow: upFront);
+      final stored = _credits.where((c) => c.saleId == saleId).firstOrNull;
+      if (stored != null) {
+        final credit = stored.copyWith(
+          amount: before.method == PaymentMethod.credit
+              ? before.total - before.paidNow
+              : null,
+          recorded: _paymentsOn(saleId),
+        );
+        checkCreditCut(
+          before,
+          amount: amount,
+          paidNow: upFront,
+          paid: credit.paid,
+        );
+        if (amount != credit.amount) _writeDownMark(credit);
+      }
+    }
     _sales[_sales.indexWhere((s) => s.id == saleId)] = Sale(
       id: before.id,
       productId: before.productId,
@@ -375,24 +406,28 @@ class MemoryStore implements DataStore {
       location: before.location,
       soldAt: before.soldAt,
       receiptId: before.receiptId,
+      paidNow: upFront,
     );
     _saleChanges[saleId] = DateTime.now();
     _moveStock(before.productId, before.qty - qty);
 
-    final old = _credits.where((c) => c.saleId == saleId).firstOrNull;
-    _credits.removeWhere((c) => c.saleId == saleId);
-    if (method == PaymentMethod.credit) {
-      _credits.add(
-        Credit(
-          saleId: saleId,
-          customerName: customer ?? '',
-          amount: total,
-          product: '${before.productName} × ${formatQty(qty)}',
-          status: old?.status ?? CreditStatus.owed,
-          soldAt: before.soldAt,
-          paidAt: old?.paidAt,
-        ),
-      );
+    if (onCredit) {
+      final old = _credits.where((c) => c.saleId == saleId).firstOrNull;
+      final phone = customerPhone ?? old?.customerPhone;
+      _credits
+        ..removeWhere((c) => c.saleId == saleId)
+        ..add(
+          Credit(
+            saleId: saleId,
+            customerName: customer ?? '',
+            customerPhone: phone == null || phone.isEmpty ? null : phone,
+            amount: total - upFront,
+            product: '${before.productName} × ${formatQty(qty)}',
+            status: old?.status ?? CreditStatus.owed,
+            soldAt: before.soldAt,
+            paidAt: old?.paidAt,
+          ),
+        );
     }
     _notify();
   }
@@ -581,33 +616,136 @@ class MemoryStore implements DataStore {
     _notify();
   }
 
+  final _payments = <CreditPayment>[];
+
+  List<CreditPayment> _paymentsOn(String saleId) =>
+      _payments.where((p) => p.saleId == saleId).toList()
+        ..sort(comparePayments);
+
+  /// Every live credit, newest sale first. The rules are DriftStore's.
+  List<Credit> _liveCredits() {
+    final sales = {for (final s in _sales) s.id: s};
+    return [
+      for (final credit in _credits)
+        if (sales[credit.saleId]?.method case null || PaymentMethod.credit)
+          credit.copyWith(
+            amount: switch (sales[credit.saleId]) {
+              null => null,
+              final sale => sale.total - sale.paidNow,
+            },
+            paidNow: sales[credit.saleId]?.paidNow,
+            recorded: _paymentsOn(credit.saleId),
+          ),
+    ]..sort((a, b) => b.soldAt.compareTo(a.soldAt));
+  }
+
+  Credit? _liveCredit(String saleId) =>
+      _liveCredits().where((c) => c.saleId == saleId).firstOrNull;
+
+  Credit _creditOf(String saleId) =>
+      _liveCredit(saleId) ?? (throw StateError('No credit $saleId'));
+
   @override
-  Stream<List<Credit>> watchOwedCredits() => _watch(() {
-    final owed = _credits.where((c) => c.status == CreditStatus.owed).toList()
-      ..sort((a, b) => b.soldAt.compareTo(a.soldAt));
-    return owed;
-  });
+  Stream<List<Credit>> watchCredits() => _watch(_liveCredits);
+
+  @override
+  Stream<List<Credit>> watchOwedCredits() =>
+      _watch(() => _liveCredits().where((c) => !c.isPaid).toList());
+
+  @override
+  Future<void> recordPayment(String saleId, int amount) async {
+    final credit = _creditOf(saleId);
+    checkPayment(amount, credit.balance);
+    final now = DateTime.now();
+    _addPayment(saleId, amount, now);
+    _logMoney(MoneyEventKind.creditPaid, amount, credit.customerName, now);
+    _notify();
+  }
 
   @override
   Future<void> markCreditPaid(String saleId) async {
-    final index = _credits.indexWhere((c) => c.saleId == saleId);
-    if (index == -1 || _credits[index].status == CreditStatus.paid) return;
-    final credit = _credits[index];
-    final now = DateTime.now();
-    _logMoney(
-      MoneyEventKind.creditPaid,
-      credit.amount,
-      credit.customerName,
-      now,
-    );
-    _credits[index] = Credit(
+    final credit = _liveCredit(saleId);
+    if (credit == null || credit.isPaid) return;
+    await recordPayment(saleId, credit.balance);
+  }
+
+  void _addPayment(String saleId, int amount, DateTime paidAt) => _payments.add(
+    CreditPayment(
+      id: _uuid.v4(),
+      saleId: saleId,
+      amount: amount,
+      phone: _phoneName,
+      paidAt: paidAt,
+    ),
+  );
+
+  /// Turns a "Mark as Paid" that came with the starting data into a payment of
+  /// its own. The rule is DriftStore's.
+  void _writeDownMark(Credit credit) {
+    if (!credit.markedPaid) return;
+    final mark = credit.payments.where((p) => p.markedPaid).firstOrNull;
+    if (mark != null) {
+      _payments.add(
+        CreditPayment(
+          id: mark.id,
+          saleId: mark.saleId,
+          amount: mark.amount,
+          phone: mark.phone,
+          paidAt: mark.paidAt,
+        ),
+      );
+    }
+    _credits[_credits.indexWhere((c) => c.saleId == credit.saleId)] = Credit(
       saleId: credit.saleId,
       customerName: credit.customerName,
+      customerPhone: credit.customerPhone,
       amount: credit.amount,
       product: credit.product,
-      status: CreditStatus.paid,
+      status: CreditStatus.owed,
       soldAt: credit.soldAt,
-      paidAt: now,
+    );
+  }
+
+  @override
+  Future<void> editPayment(CreditPayment payment, int amount) async {
+    final credit = _creditOf(payment.saleId);
+    final current = credit.payments
+        .where((p) => p.id == payment.id)
+        .firstOrNull;
+    if (current == null) throw StateError('No payment ${payment.id}');
+    checkPayment(amount, mostForPayment(credit, current));
+    if (amount == current.amount) return;
+    _writeDownMark(credit);
+    _payments[_payments.indexWhere((p) => p.id == current.id)] = CreditPayment(
+      id: current.id,
+      saleId: current.saleId,
+      amount: amount,
+      phone: current.phone,
+      paidAt: current.paidAt,
+    );
+    _logMoney(
+      MoneyEventKind.paymentEdited,
+      amount,
+      paymentEditTitle(credit, current),
+      DateTime.now(),
+    );
+    _notify();
+  }
+
+  @override
+  Future<void> deletePayment(CreditPayment payment) async {
+    final credit = _liveCredit(payment.saleId);
+    final current = credit?.payments
+        .where((p) => p.id == payment.id)
+        .firstOrNull;
+    if (credit == null || current == null) return;
+    _writeDownMark(credit);
+    _payments.removeWhere((p) => p.id == current.id);
+    _logMoney(
+      MoneyEventKind.paymentDeleted,
+      current.amount,
+      credit.customerName,
+      DateTime.now(),
     );
     _notify();
   }
@@ -616,10 +754,7 @@ class MemoryStore implements DataStore {
   Stream<TodayHistory> watchTodayHistory() => _watch(
     () => buildTodayHistory(
       sales: _salesWithCurrentNames,
-      paidCreditSaleIds: {
-        for (final c in _credits)
-          if (c.status == CreditStatus.paid) c.saleId,
-      },
+      credits: _liveCredits(),
       now: DateTime.now(),
     ),
   );
@@ -630,10 +765,7 @@ class MemoryStore implements DataStore {
         period: period,
         sales: _salesWithCurrentNames,
         expenses: List.of(_expenses),
-        paidCreditSaleIds: {
-          for (final c in _credits)
-            if (c.status == CreditStatus.paid) c.saleId,
-        },
+        credits: _liveCredits(),
         now: DateTime.now(),
       );
 
@@ -650,10 +782,7 @@ class MemoryStore implements DataStore {
     return buildReport(
       sales: sales,
       expenses: expenses,
-      paidCreditSaleIds: {
-        for (final c in _credits)
-          if (c.status == CreditStatus.paid) c.saleId,
-      },
+      credits: _liveCredits(),
     );
   });
 }

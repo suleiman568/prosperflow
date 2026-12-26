@@ -7,7 +7,7 @@ import '../data/db/app_database.dart';
 import '../utils/qty.dart';
 import '../utils/streams.dart';
 import '../data/drift_store.dart';
-import '../data/models.dart' show MoneyEventKind;
+import '../data/models.dart' show CreditStatus;
 import '../telemetry/error_reporter.dart';
 import 'sync_backend.dart';
 import 'sync_errors.dart';
@@ -84,8 +84,9 @@ class StuckItem {
   /// The stuck row's outbox seq; pass it to [SyncEngine.retryStuck].
   final int seq;
 
-  /// `sale`, `credit`, `expense`, `product`, `stock_adjustment`, `receipt`,
-  /// `business_profile`, `manager_settings` or `activity`.
+  /// `sale`, `credit`, `credit_payment`, `expense`, `product`,
+  /// `stock_adjustment`, `receipt`, `business_profile`, `manager_settings` or
+  /// `activity`.
   final String entity;
 
   /// What the trader will recognise: the product sold, the expense, etc.
@@ -216,6 +217,8 @@ class DriftSyncEngine implements SyncEngine {
     'receipt',
     'sale',
     'expense',
+    // Before credits, so a credit never shows more owed than there is.
+    'credit_payment',
     'credit',
     'business_profile',
     'manager_settings',
@@ -469,7 +472,9 @@ class DriftSyncEngine implements SyncEngine {
       _db.outbox,
     )..where((o) => o.status.isNotValue(OutboxStatus.pending))).get();
     for (final row in setAside) {
-      blockedBy[_ownKey(row)] = row.blockedBySeq ?? row.seq;
+      for (final key in _heldKeys(row)) {
+        blockedBy[key] = row.blockedBySeq ?? row.seq;
+      }
     }
     // Keys of rows deferred this run with an unknown error. Their dependents
     // wait for them, but only for this run: nothing is recorded for them.
@@ -501,13 +506,17 @@ class DriftSyncEngine implements SyncEngine {
 
         final root = keys.map((k) => blockedBy[k]).nonNulls.firstOrNull;
         if (root != null) {
-          blockedBy[_ownKey(row)] = root;
+          for (final key in _heldKeys(row)) {
+            blockedBy[key] = root;
+          }
           run.decisions[row.seq] = _Decision.blocked(root);
           continue;
         }
         final waitingOn = keys.map((k) => deferred[k]).nonNulls.firstOrNull;
         if (waitingOn != null) {
-          deferred[_ownKey(row)] = waitingOn;
+          for (final key in _heldKeys(row)) {
+            deferred[key] = waitingOn;
+          }
           continue;
         }
 
@@ -554,10 +563,14 @@ class DriftSyncEngine implements SyncEngine {
               }
               if (sorted.kind == SyncErrorKind.permanent ||
                   _unknownLimitReached(row)) {
-                blockedBy[_ownKey(row)] = row.seq;
+                for (final key in _heldKeys(row)) {
+                  blockedBy[key] = row.seq;
+                }
                 run.decisions[row.seq] = _Decision.stuck(failure);
               } else {
-                deferred[_ownKey(row)] = row.seq;
+                for (final key in _heldKeys(row)) {
+                  deferred[key] = row.seq;
+                }
                 run.decisions[row.seq] = _Decision.deferred(failure);
               }
           }
@@ -726,6 +739,14 @@ class DriftSyncEngine implements SyncEngine {
   /// The key a row is known by, which rows depending on it refer to.
   static String _ownKey(OutboxRow row) => '${row.entity}:${row.entityId}';
 
+  /// The keys other rows wait on when [row] is held back: its own, and for a
+  /// payment also the one its credit waits on before saying it is paid.
+  static List<String> _heldKeys(OutboxRow row) => [
+    _ownKey(row),
+    if (row.entity == 'credit_payment')
+      'payments:${(jsonDecode(row.payloadJson) as Map)['sale_id']}',
+  ];
+
   /// The row's own key and the keys of what it depends on. A row must not
   /// reach the server ahead of anything here that has been set aside.
   ///
@@ -747,14 +768,28 @@ class DriftSyncEngine implements SyncEngine {
       case 'credit':
         // A credit is keyed by its sale's id.
         keys.add('sale:${row.entityId}');
+        // "Paid" waits for the payments behind it, or older builds would show
+        // a debt as collected that every other phone still shows as owed.
+        final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+        if (payload['status'] == CreditStatus.paid.name) {
+          keys.add('payments:${row.entityId}');
+        }
+      case 'credit_payment':
+        final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
+        final sale = payload['sale_id'];
+        keys
+          ..add('credit:$sale')
+          ..add('sale:$sale');
       case 'activity':
         // A history entry waits for the payment or expense it describes, so
-        // no other phone reads "Credit paid" beside a credit still owed.
+        // no other phone reads "Credit payment" beside a credit still owed.
+        // An id is only ever one of these, and which one depends on the entry.
         final payload = jsonDecode(row.payloadJson) as Map<String, dynamic>;
-        final about = payload['kind'] == MoneyEventKind.creditPaid.name
-            ? 'credit'
-            : 'expense';
-        keys.add('$about:${payload['ref_id']}');
+        final ref = payload['ref_id'];
+        keys
+          ..add('credit_payment:$ref')
+          ..add('credit:$ref')
+          ..add('expense:$ref');
     }
     return keys;
   }
@@ -774,6 +809,10 @@ class DriftSyncEngine implements SyncEngine {
     final names = {
       for (final p in await _db.select(_db.products).get()) p.id: p.name,
     };
+    final customers = {
+      for (final c in await _db.select(_db.credits).get())
+        c.saleId: c.customerName,
+    };
     final stuckSeqs = {
       for (final row in setAside)
         if (row.status == OutboxStatus.stuck) row.seq,
@@ -791,11 +830,12 @@ class DriftSyncEngine implements SyncEngine {
         _describe(
           row,
           names,
+          customers,
           blocked: [
             for (final dependent in setAside)
               if (row.status == OutboxStatus.stuck &&
                   dependent.blockedBySeq == row.seq)
-                _describe(dependent, names),
+                _describe(dependent, names, customers),
           ],
         ),
       );
@@ -806,7 +846,8 @@ class DriftSyncEngine implements SyncEngine {
   /// What the trader will recognise a queued change by.
   StuckItem _describe(
     OutboxRow row,
-    Map<String, String> names, {
+    Map<String, String> names,
+    Map<String, String> customers, {
     List<StuckItem> blocked = const [],
   }) {
     final p = jsonDecode(row.payloadJson) as Map<String, dynamic>;
@@ -821,6 +862,13 @@ class DriftSyncEngine implements SyncEngine {
         'Credit: ${p['customer_name'] ?? p['product'] ?? 'customer'}',
         p['amount'] as int?,
         p['sold_at'] as String?,
+      ),
+      'credit_payment' => (
+        p['deleted'] == true
+            ? 'Payment deleted: ${customers[p['sale_id']] ?? 'customer'}'
+            : 'Payment: ${customers[p['sale_id']] ?? 'customer'}',
+        p['amount'] as int?,
+        p['paid_at'] as String?,
       ),
       'expense' => (
         '${p['description'] ?? 'Expense'}',
@@ -1016,6 +1064,12 @@ class DriftSyncEngine implements SyncEngine {
         // Asked and answered, even if the answer was that there is no PIN.
         if (entity == 'manager_settings') await _markManagerChecked(trader);
       }
+      if (total > 0) {
+        await _db.transaction(() async {
+          await _assertStillOwnedBy(trader);
+          await DriftStore(_db).settleCredits();
+        });
+      }
       // Only once every entity is through. A pull that dies half way has
       // brought down products but not the sales against them, and calling that
       // restored would swap "your data is coming" for "you have no sales" on a
@@ -1115,6 +1169,10 @@ class DriftSyncEngine implements SyncEngine {
       case 'credit':
         await (_db.update(_db.credits)..where((c) => c.saleId.equals(entityId)))
             .write(const CreditsCompanion(synced: Value(true)));
+      case 'credit_payment':
+        await (_db.update(_db.creditPayments)
+              ..where((p) => p.id.equals(entityId)))
+            .write(const CreditPaymentsCompanion(synced: Value(true)));
       case 'stock_adjustment':
         await (_db.update(_db.stockAdjustments)
               ..where((a) => a.id.equals(entityId)))

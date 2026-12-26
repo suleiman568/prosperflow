@@ -50,7 +50,7 @@ void main() {
             _todaySale('b', palm, 1, unitCost: 6800), // 2400
             _todaySale('c', yam, 4, unitCost: 1200), // (2500−1200)×4 = 5200
           ],
-          paidCreditSaleIds: {},
+          credits: const [],
           now: DateTime.now(),
         );
 
@@ -75,7 +75,7 @@ void main() {
           _todaySale('b', palm, 1), // legacy: no cost
           _todaySale('c', yam, 1), // legacy: no cost
         ],
-        paidCreditSaleIds: {},
+        credits: const [],
         now: DateTime.now(),
       );
 
@@ -110,7 +110,7 @@ void main() {
           _todaySale('a', palm, 1, unitCost: 6800),
           _todaySale('b', otherPalm, 1, unitCost: 7000),
         ],
-        paidCreditSaleIds: {},
+        credits: const [],
         now: DateTime.now(),
       );
 
@@ -145,7 +145,16 @@ void main() {
           ),
           _todaySale('cash-sale', palm, 1, unitCost: 6800),
         ],
-        paidCreditSaleIds: {'paid-sale'},
+        credits: [
+          Credit(
+            saleId: 'paid-sale',
+            customerName: '',
+            amount: 0,
+            product: '',
+            status: CreditStatus.owed,
+            soldAt: DateTime.now(),
+          ),
+        ],
         now: DateTime.now(),
       );
 
@@ -180,7 +189,7 @@ void main() {
       );
       final history = buildTodayHistory(
         sales: [yesterday, _todaySale('t', palm, 1, unitCost: 6800)],
-        paidCreditSaleIds: {},
+        credits: const [],
         now: now,
       );
       expect(history.groups.single.entries, hasLength(1));

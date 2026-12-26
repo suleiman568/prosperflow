@@ -101,9 +101,9 @@ void main() {
       interceptor.selects.clear();
       await loggedStore.exportBundle(ReportPeriod.week);
 
-      final salesSelects = interceptor.selects
-          .where((s) => s.contains('sales'))
-          .toList();
+      // Credits are read whole, joined to their sales; that isn't a sales read.
+      bool readsSales(String s) => s.contains('FROM "sales"');
+      final salesSelects = interceptor.selects.where(readsSales).toList();
       expect(salesSelects, isNotEmpty);
       // Every sales read carries the sold_at window — no full-table load.
       expect(
@@ -118,9 +118,7 @@ void main() {
       interceptor.selects.clear();
       await loggedStore.exportBundle(ReportPeriod.all);
       expect(
-        interceptor.selects
-            .where((s) => s.contains('sales'))
-            .any((s) => s.contains('sold_at')),
+        interceptor.selects.where(readsSales).any((s) => s.contains('sold_at')),
         isFalse,
       );
     });

@@ -86,7 +86,7 @@ void main() {
       List<String> on(DateTime now) => [
         for (final group in buildTodayHistory(
           sales: [sale('late', late), sale('after', afterMidnight)],
-          paidCreditSaleIds: const {},
+          credits: const [],
           now: now,
         ).groups)
           for (final entry in group.entries) entry.saleId,
@@ -101,7 +101,7 @@ void main() {
           period: ReportPeriod.all,
           sales: [sale('late', late)],
           expenses: const [],
-          paidCreditSaleIds: const {},
+          credits: const [],
           now: afterMidnight,
         ),
       );
@@ -199,6 +199,7 @@ void main() {
           'receipt',
           'sale',
           'credit',
+          'credit_payment',
           'activity',
           'expense',
           'manager_settings',

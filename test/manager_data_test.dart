@@ -17,6 +17,8 @@ import 'package:prosperflow/src/sync/sync_backend.dart';
 import 'package:prosperflow/src/sync/sync_engine.dart';
 import 'package:prosperflow/src/telemetry/error_reporter.dart';
 
+import 'helpers.dart';
+
 Future<String> _addProduct(DataStore store, {int stock = 10}) async {
   await store.addProduct(
     name: 'Mangyada 75cl',
@@ -181,54 +183,65 @@ void main() {
         expect(await _stock(store), 0);
       });
 
-      test('cash to credit and back opens and closes the debt', () async {
-        final sale = await _sell(store, product);
-        Future<void> pay(PaymentMethod method) => store.updateSale(
-          saleId: sale,
-          qty: 2,
-          unitPrice: 1600,
-          method: method,
-          customerName: method == PaymentMethod.credit ? 'Chioma' : null,
-        );
+      test(
+        'cash to credit and back closes the debt and keeps its payments',
+        () async {
+          final sale = await _sell(store, product);
+          Future<void> pay(PaymentMethod method) => store.updateSale(
+            saleId: sale,
+            qty: 2,
+            unitPrice: 1600,
+            method: method,
+            customerName: method == PaymentMethod.credit ? 'Chioma' : null,
+          );
 
-        await pay(PaymentMethod.credit);
-        final owed = (await store.watchOwedCredits().first).single;
-        expect((owed.customerName, owed.amount), ('Chioma', 3200));
-        expect((await store.receiptForSale(sale))!.amountPaid, 0);
+          await pay(PaymentMethod.credit);
+          final owed = (await store.watchOwedCredits().first).single;
+          expect((owed.customerName, owed.amount), ('Chioma', 3200));
+          expect((await store.receiptForSale(sale))!.amountPaid, 0);
 
-        await store.markCreditPaid(sale);
-        await pay(PaymentMethod.cash);
-        expect(await store.watchOwedCredits().first, isEmpty);
-        expect((await store.receiptForSale(sale))!.amountPaid, 3200);
+          await store.markCreditPaid(sale);
+          await pay(PaymentMethod.cash);
+          expect(await store.watchOwedCredits().first, isEmpty);
+          expect((await store.receiptForSale(sale))!.amountPaid, 3200);
 
-        // A fresh debt, not the one already collected.
-        await pay(PaymentMethod.credit);
-        expect(await store.watchOwedCredits().first, hasLength(1));
-      });
+          // What was already collected still counts.
+          await pay(PaymentMethod.credit);
+          final again = (await store.watchCredits().first).single;
+          expect((again.paid, again.balance), (3200, 0));
+        },
+      );
 
-      test('correcting a collected credit leaves it collected', () async {
-        final sale = await _sell(
-          store,
-          product,
-          method: PaymentMethod.credit,
-          customer: 'Chioma',
-        );
-        await store.markCreditPaid(sale);
-        await store.updateSale(
-          saleId: sale,
-          qty: 1,
-          unitPrice: 1600,
-          method: PaymentMethod.credit,
-        );
-        expect(await store.watchOwedCredits().first, isEmpty);
-        final report = await store.watchReport(ReportPeriod.all).first;
-        expect(
-          report.paymentBuckets
-              .firstWhere((b) => b.method == PaymentMethod.cash)
-              .amount,
-          1600,
-        );
-      });
+      test(
+        'a collected credit is corrected payment first, then sale',
+        () async {
+          final sale = await _sell(
+            store,
+            product,
+            method: PaymentMethod.credit,
+            customer: 'Chioma',
+          );
+          await store.markCreditPaid(sale);
+          Future<void> correct() => store.updateSale(
+            saleId: sale,
+            qty: 1,
+            unitPrice: 1600,
+            method: PaymentMethod.credit,
+          );
+          await expectLater(correct(), throwsA(isA<LessThanPaid>()));
+          final paid = (await store.watchCredits().first).single;
+          await store.editPayment(paid.payments.single, 1600);
+          await correct();
+          expect(await store.watchOwedCredits().first, isEmpty);
+          final report = await store.watchReport(ReportPeriod.all).first;
+          expect(
+            report.paymentBuckets
+                .firstWhere((b) => b.method == PaymentMethod.cash)
+                .amount,
+            1600,
+          );
+        },
+      );
 
       test('a deleted sale leaves every figure and gives stock back', () async {
         final sale = await _sell(
@@ -584,6 +597,7 @@ void main() {
     // Take v11 back out: what a phone on the Add stock build has.
     final raw = sqlite.sqlite3.open(file.path);
     raw.execute('''
+      $undoV13
       DROP TABLE manager_settings;
       DROP TABLE activity_log;
       ALTER TABLE sales DROP COLUMN deleted;
@@ -631,7 +645,7 @@ void main() {
     await old.saveManagerPinHash('hash');
     await setup.close();
     final raw = sqlite.sqlite3.open(file.path);
-    raw.execute('DROP TABLE activity_log; PRAGMA user_version = 11;');
+    raw.execute('$undoV13 DROP TABLE activity_log; PRAGMA user_version = 11;');
     raw.dispose();
 
     final db = AppDatabase(NativeDatabase(file));

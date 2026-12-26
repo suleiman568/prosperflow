@@ -155,7 +155,7 @@ void main() {
     expect(await db.select(db.outbox).get(), isEmpty);
   });
 
-  test('marking a credit paid syncs the status update', () async {
+  test('marking a credit paid syncs the payment and the status', () async {
     engine = makeEngine();
     final credit = (await store.watchOwedCredits().first).first;
 
@@ -163,9 +163,14 @@ void main() {
     final result = await engine.syncNow();
 
     expect(result.failed, isFalse);
-    // The payment, then its entry in the history.
-    expect(backend.applied.map((a) => a.$1), ['credit', 'activity']);
-    final (entity, op, payload) = backend.applied.first;
+    // The payment, the status older builds read, then the history entry.
+    expect(backend.applied.map((a) => a.$1), [
+      'credit_payment',
+      'credit',
+      'activity',
+    ]);
+    expect(backend.applied.first.$3['amount'], credit.amount);
+    final (entity, op, payload) = backend.applied[1];
     expect(entity, 'credit');
     expect(op, 'update');
     expect(payload['sale_id'], credit.saleId);

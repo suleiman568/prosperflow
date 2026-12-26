@@ -350,8 +350,22 @@ class _MoneyCard extends StatelessWidget {
         Icons.payments_rounded,
         AppColors.positive,
         AppColors.positiveTint,
-        'Credit paid',
+        'Credit payment',
         '+',
+      ),
+      MoneyEventKind.paymentEdited => (
+        Icons.edit_rounded,
+        AppColors.credit,
+        AppColors.creditTint,
+        'Payment changed',
+        '',
+      ),
+      MoneyEventKind.paymentDeleted => (
+        Icons.undo_rounded,
+        AppColors.credit,
+        AppColors.creditTint,
+        'Payment deleted',
+        '−',
       ),
       MoneyEventKind.expenseAdded => (
         Icons.receipt_rounded,
@@ -401,9 +415,7 @@ class _MoneyCard extends StatelessWidget {
             style: AppText.style(
               FontWeight.w800,
               15,
-              event.kind == MoneyEventKind.expenseAdded
-                  ? AppColors.textPrimary
-                  : AppColors.positive,
+              sign == '+' ? AppColors.positive : AppColors.textPrimary,
             ),
           ),
         ],

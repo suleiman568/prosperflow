@@ -235,7 +235,7 @@ void main() {
       await spend();
       var refuse = true;
       final backend = _ScriptedBackend(
-        (e, p) => refuse && (e == 'expense' || p['status'] == 'paid')
+        (e, p) => refuse && (e == 'expense' || e == 'credit_payment')
             ? pg('23514')
             : null,
       );
@@ -245,7 +245,8 @@ void main() {
       expect(backend.applied.map((a) => a.$1), isNot(contains('activity')));
       final rows = await outbox();
       expect(rows.map((r) => (r.entity, r.status)), [
-        ('credit', OutboxStatus.stuck),
+        ('credit_payment', OutboxStatus.stuck),
+        ('credit', OutboxStatus.blocked),
         ('activity', OutboxStatus.blocked),
         ('expense', OutboxStatus.stuck),
         ('activity', OutboxStatus.blocked),
@@ -257,6 +258,7 @@ void main() {
       await engine.retryStuck();
       await engine.syncNow();
       expect(backend.applied.map((a) => a.$1), [
+        'credit_payment',
         'credit',
         'activity',
         'expense',

@@ -243,6 +243,7 @@ void main() {
     await setup.close();
     final raw = sqlite.sqlite3.open(file.path);
     raw.execute('''
+      $undoV13
       DROP TABLE business_profiles;
       DROP TABLE manager_settings;
       DROP TABLE activity_log;

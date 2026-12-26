@@ -86,6 +86,10 @@ class Sales extends Table {
   /// build; those show a number derived from the sale's own id.
   TextColumn get receiptId => text().nullable()();
 
+  /// Naira taken at the till on a credit sale (v13). Null on every other sale
+  /// and on credits with nothing paid up front.
+  IntColumn get paidNow => integer().nullable()();
+
   /// A deleted sale (v11) stays as a row, so the deletion syncs like any other
   /// change and stock history can still say it happened. Every total, report
   /// and stock count leaves it out.
@@ -162,6 +166,9 @@ class Expenses extends Table {
 class Credits extends Table {
   TextColumn get saleId => text()();
   TextColumn get customerName => text()();
+
+  /// The customer's phone number, if given (v13).
+  TextColumn get customerPhone => text().nullable()();
   IntColumn get amount => integer()();
   TextColumn get product => text()();
   TextColumn get status => textEnum<CreditStatus>()();
@@ -172,6 +179,30 @@ class Credits extends Table {
 
   @override
   Set<Column> get primaryKey => {saleId};
+}
+
+/// A payment on a credit (v13).
+///
+/// What is left to pay is the credit less these, worked out on each phone, for
+/// the reason [StockAdjustments] gives: rows from two phones add together,
+/// where a stored balance would let the last phone to sync win.
+@DataClassName('CreditPaymentRow')
+class CreditPayments extends Table {
+  TextColumn get id => text()();
+
+  /// The credit it pays off.
+  TextColumn get saleId => text()();
+  IntColumn get amount => integer()();
+
+  /// The name of the shop phone it was recorded on, at the time.
+  TextColumn get phone => text()();
+  DateTimeColumn get paidAt => dateTime()();
+  DateTimeColumn get updatedAt => dateTime()();
+  BoolColumn get deleted => boolean().withDefault(const Constant(false))();
+  BoolColumn get synced => boolean().withDefault(const Constant(false))();
+
+  @override
+  Set<Column> get primaryKey => {id};
 }
 
 /// Every deliberate change to a product's stock level, as an event.
@@ -239,7 +270,8 @@ class ActivityLog extends Table {
   /// The name of the phone it was recorded on, at the time.
   TextColumn get phone => text()();
 
-  /// The credit's sale id or the expense's id.
+  /// The payment's or the expense's id. Entries from before v13 hold the
+  /// credit's sale id instead of a payment's.
   TextColumn get refId => text()();
   DateTimeColumn get createdAt => dateTime()();
   BoolColumn get synced => boolean().withDefault(const Constant(false))();
@@ -321,13 +353,14 @@ class Outbox extends Table {
     BusinessProfiles,
     ManagerSettings,
     ActivityLog,
+    CreditPayments,
   ],
 )
 class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
   @override
-  int get schemaVersion => 12;
+  int get schemaVersion => 13;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -423,7 +456,12 @@ class AppDatabase extends _$AppDatabase {
         await m.alterTable(
           TableMigration(
             sales,
-            newColumns: [sales.receiptId, sales.deleted, sales.updatedAt],
+            newColumns: [
+              sales.receiptId,
+              sales.paidNow,
+              sales.deleted,
+              sales.updatedAt,
+            ],
           ),
         );
         await m.alterTable(TableMigration(products));
@@ -456,6 +494,20 @@ class AppDatabase extends _$AppDatabase {
       if (from < 12) {
         // v12: the log of credit payments and expenses.
         await m.createTable(activityLog);
+      }
+      if (from < 13) {
+        // v13: credits paid in parts.
+        await m.createTable(creditPayments);
+        await m.addColumn(credits, credits.customerPhone);
+        // From below v8 the rebuild above already added it.
+        if (from >= 8) await m.addColumn(sales, sales.paidNow);
+        // Fetch sales and credits from the beginning once. The old build threw
+        // away the columns above when it pulled a row from a phone already on
+        // this one, and its cursors have moved past those rows.
+        await customStatement(
+          "DELETE FROM meta WHERE key LIKE 'cursor:%:sale' "
+          "OR key LIKE 'cursor:%:credit'",
+        );
       }
     },
   );

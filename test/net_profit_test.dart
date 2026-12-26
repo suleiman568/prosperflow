@@ -43,11 +43,7 @@ void main() {
   );
 
   ReportData report(List<Sale> sales, [List<Expense> expenses = const []]) =>
-      buildReport(
-        sales: sales,
-        expenses: expenses,
-        paidCreditSaleIds: const {},
-      );
+      buildReport(sales: sales, expenses: expenses, credits: const []);
 
   test('a bottle bought at 1,500 and sold at 1,600 makes 100', () {
     final r = report([sale('a')]);

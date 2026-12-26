@@ -11,6 +11,13 @@ import 'package:prosperflow/src/sync/sync_engine.dart';
 import 'package:prosperflow/src/telemetry/error_reporter.dart';
 import 'package:prosperflow/src/utils/dates.dart';
 
+/// Takes a database back to before v13 (part payments).
+const undoV13 = '''
+  DROP TABLE credit_payments;
+  ALTER TABLE credits DROP COLUMN customer_phone;
+  ALTER TABLE sales DROP COLUMN paid_now;
+''';
+
 const palm = Product(
   id: 'p1',
   name: 'Palm Oil (25L)',

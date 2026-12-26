@@ -746,6 +746,17 @@ class $SalesTable extends Sales with TableInfo<$SalesTable, SaleRow> {
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _paidNowMeta = const VerificationMeta(
+    'paidNow',
+  );
+  @override
+  late final GeneratedColumn<int> paidNow = GeneratedColumn<int>(
+    'paid_now',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _deletedMeta = const VerificationMeta(
     'deleted',
   );
@@ -800,6 +811,7 @@ class $SalesTable extends Sales with TableInfo<$SalesTable, SaleRow> {
     location,
     soldAt,
     receiptId,
+    paidNow,
     deleted,
     updatedAt,
     synced,
@@ -894,6 +906,12 @@ class $SalesTable extends Sales with TableInfo<$SalesTable, SaleRow> {
         receiptId.isAcceptableOrUnknown(data['receipt_id']!, _receiptIdMeta),
       );
     }
+    if (data.containsKey('paid_now')) {
+      context.handle(
+        _paidNowMeta,
+        paidNow.isAcceptableOrUnknown(data['paid_now']!, _paidNowMeta),
+      );
+    }
     if (data.containsKey('deleted')) {
       context.handle(
         _deletedMeta,
@@ -977,6 +995,10 @@ class $SalesTable extends Sales with TableInfo<$SalesTable, SaleRow> {
         DriftSqlType.string,
         data['${effectivePrefix}receipt_id'],
       ),
+      paidNow: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}paid_now'],
+      ),
       deleted: attachedDatabase.typeMapping.read(
         DriftSqlType.bool,
         data['${effectivePrefix}deleted'],
@@ -1031,6 +1053,10 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
   /// build; those show a number derived from the sale's own id.
   final String? receiptId;
 
+  /// Naira taken at the till on a credit sale (v13). Null on every other sale
+  /// and on credits with nothing paid up front.
+  final int? paidNow;
+
   /// A deleted sale (v11) stays as a row, so the deletion syncs like any other
   /// change and stock history can still say it happened. Every total, report
   /// and stock count leaves it out.
@@ -1053,6 +1079,7 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
     this.location,
     required this.soldAt,
     this.receiptId,
+    this.paidNow,
     required this.deleted,
     this.updatedAt,
     required this.synced,
@@ -1091,6 +1118,9 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
     if (!nullToAbsent || receiptId != null) {
       map['receipt_id'] = Variable<String>(receiptId);
     }
+    if (!nullToAbsent || paidNow != null) {
+      map['paid_now'] = Variable<int>(paidNow);
+    }
     map['deleted'] = Variable<bool>(deleted);
     if (!nullToAbsent || updatedAt != null) {
       map['updated_at'] = Variable<DateTime>(updatedAt);
@@ -1124,6 +1154,9 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
       receiptId: receiptId == null && nullToAbsent
           ? const Value.absent()
           : Value(receiptId),
+      paidNow: paidNow == null && nullToAbsent
+          ? const Value.absent()
+          : Value(paidNow),
       deleted: Value(deleted),
       updatedAt: updatedAt == null && nullToAbsent
           ? const Value.absent()
@@ -1155,6 +1188,7 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
       location: serializer.fromJson<String?>(json['location']),
       soldAt: serializer.fromJson<DateTime>(json['soldAt']),
       receiptId: serializer.fromJson<String?>(json['receiptId']),
+      paidNow: serializer.fromJson<int?>(json['paidNow']),
       deleted: serializer.fromJson<bool>(json['deleted']),
       updatedAt: serializer.fromJson<DateTime?>(json['updatedAt']),
       synced: serializer.fromJson<bool>(json['synced']),
@@ -1181,6 +1215,7 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
       'location': serializer.toJson<String?>(location),
       'soldAt': serializer.toJson<DateTime>(soldAt),
       'receiptId': serializer.toJson<String?>(receiptId),
+      'paidNow': serializer.toJson<int?>(paidNow),
       'deleted': serializer.toJson<bool>(deleted),
       'updatedAt': serializer.toJson<DateTime?>(updatedAt),
       'synced': serializer.toJson<bool>(synced),
@@ -1201,6 +1236,7 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
     Value<String?> location = const Value.absent(),
     DateTime? soldAt,
     Value<String?> receiptId = const Value.absent(),
+    Value<int?> paidNow = const Value.absent(),
     bool? deleted,
     Value<DateTime?> updatedAt = const Value.absent(),
     bool? synced,
@@ -1218,6 +1254,7 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
     location: location.present ? location.value : this.location,
     soldAt: soldAt ?? this.soldAt,
     receiptId: receiptId.present ? receiptId.value : this.receiptId,
+    paidNow: paidNow.present ? paidNow.value : this.paidNow,
     deleted: deleted ?? this.deleted,
     updatedAt: updatedAt.present ? updatedAt.value : this.updatedAt,
     synced: synced ?? this.synced,
@@ -1241,6 +1278,7 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
       location: data.location.present ? data.location.value : this.location,
       soldAt: data.soldAt.present ? data.soldAt.value : this.soldAt,
       receiptId: data.receiptId.present ? data.receiptId.value : this.receiptId,
+      paidNow: data.paidNow.present ? data.paidNow.value : this.paidNow,
       deleted: data.deleted.present ? data.deleted.value : this.deleted,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
       synced: data.synced.present ? data.synced.value : this.synced,
@@ -1263,6 +1301,7 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
           ..write('location: $location, ')
           ..write('soldAt: $soldAt, ')
           ..write('receiptId: $receiptId, ')
+          ..write('paidNow: $paidNow, ')
           ..write('deleted: $deleted, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('synced: $synced')
@@ -1285,6 +1324,7 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
     location,
     soldAt,
     receiptId,
+    paidNow,
     deleted,
     updatedAt,
     synced,
@@ -1306,6 +1346,7 @@ class SaleRow extends DataClass implements Insertable<SaleRow> {
           other.location == this.location &&
           other.soldAt == this.soldAt &&
           other.receiptId == this.receiptId &&
+          other.paidNow == this.paidNow &&
           other.deleted == this.deleted &&
           other.updatedAt == this.updatedAt &&
           other.synced == this.synced);
@@ -1325,6 +1366,7 @@ class SalesCompanion extends UpdateCompanion<SaleRow> {
   final Value<String?> location;
   final Value<DateTime> soldAt;
   final Value<String?> receiptId;
+  final Value<int?> paidNow;
   final Value<bool> deleted;
   final Value<DateTime?> updatedAt;
   final Value<bool> synced;
@@ -1343,6 +1385,7 @@ class SalesCompanion extends UpdateCompanion<SaleRow> {
     this.location = const Value.absent(),
     this.soldAt = const Value.absent(),
     this.receiptId = const Value.absent(),
+    this.paidNow = const Value.absent(),
     this.deleted = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.synced = const Value.absent(),
@@ -1362,6 +1405,7 @@ class SalesCompanion extends UpdateCompanion<SaleRow> {
     this.location = const Value.absent(),
     required DateTime soldAt,
     this.receiptId = const Value.absent(),
+    this.paidNow = const Value.absent(),
     this.deleted = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.synced = const Value.absent(),
@@ -1388,6 +1432,7 @@ class SalesCompanion extends UpdateCompanion<SaleRow> {
     Expression<String>? location,
     Expression<DateTime>? soldAt,
     Expression<String>? receiptId,
+    Expression<int>? paidNow,
     Expression<bool>? deleted,
     Expression<DateTime>? updatedAt,
     Expression<bool>? synced,
@@ -1407,6 +1452,7 @@ class SalesCompanion extends UpdateCompanion<SaleRow> {
       if (location != null) 'location': location,
       if (soldAt != null) 'sold_at': soldAt,
       if (receiptId != null) 'receipt_id': receiptId,
+      if (paidNow != null) 'paid_now': paidNow,
       if (deleted != null) 'deleted': deleted,
       if (updatedAt != null) 'updated_at': updatedAt,
       if (synced != null) 'synced': synced,
@@ -1428,6 +1474,7 @@ class SalesCompanion extends UpdateCompanion<SaleRow> {
     Value<String?>? location,
     Value<DateTime>? soldAt,
     Value<String?>? receiptId,
+    Value<int?>? paidNow,
     Value<bool>? deleted,
     Value<DateTime?>? updatedAt,
     Value<bool>? synced,
@@ -1447,6 +1494,7 @@ class SalesCompanion extends UpdateCompanion<SaleRow> {
       location: location ?? this.location,
       soldAt: soldAt ?? this.soldAt,
       receiptId: receiptId ?? this.receiptId,
+      paidNow: paidNow ?? this.paidNow,
       deleted: deleted ?? this.deleted,
       updatedAt: updatedAt ?? this.updatedAt,
       synced: synced ?? this.synced,
@@ -1500,6 +1548,9 @@ class SalesCompanion extends UpdateCompanion<SaleRow> {
     if (receiptId.present) {
       map['receipt_id'] = Variable<String>(receiptId.value);
     }
+    if (paidNow.present) {
+      map['paid_now'] = Variable<int>(paidNow.value);
+    }
     if (deleted.present) {
       map['deleted'] = Variable<bool>(deleted.value);
     }
@@ -1531,6 +1582,7 @@ class SalesCompanion extends UpdateCompanion<SaleRow> {
           ..write('location: $location, ')
           ..write('soldAt: $soldAt, ')
           ..write('receiptId: $receiptId, ')
+          ..write('paidNow: $paidNow, ')
           ..write('deleted: $deleted, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('synced: $synced, ')
@@ -2087,6 +2139,17 @@ class $CreditsTable extends Credits with TableInfo<$CreditsTable, CreditRow> {
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _customerPhoneMeta = const VerificationMeta(
+    'customerPhone',
+  );
+  @override
+  late final GeneratedColumn<String> customerPhone = GeneratedColumn<String>(
+    'customer_phone',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _amountMeta = const VerificationMeta('amount');
   @override
   late final GeneratedColumn<int> amount = GeneratedColumn<int>(
@@ -2162,6 +2225,7 @@ class $CreditsTable extends Credits with TableInfo<$CreditsTable, CreditRow> {
   List<GeneratedColumn> get $columns => [
     saleId,
     customerName,
+    customerPhone,
     amount,
     product,
     status,
@@ -2200,6 +2264,15 @@ class $CreditsTable extends Credits with TableInfo<$CreditsTable, CreditRow> {
       );
     } else if (isInserting) {
       context.missing(_customerNameMeta);
+    }
+    if (data.containsKey('customer_phone')) {
+      context.handle(
+        _customerPhoneMeta,
+        customerPhone.isAcceptableOrUnknown(
+          data['customer_phone']!,
+          _customerPhoneMeta,
+        ),
+      );
     }
     if (data.containsKey('amount')) {
       context.handle(
@@ -2262,6 +2335,10 @@ class $CreditsTable extends Credits with TableInfo<$CreditsTable, CreditRow> {
         DriftSqlType.string,
         data['${effectivePrefix}customer_name'],
       )!,
+      customerPhone: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}customer_phone'],
+      ),
       amount: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}amount'],
@@ -2307,6 +2384,9 @@ class $CreditsTable extends Credits with TableInfo<$CreditsTable, CreditRow> {
 class CreditRow extends DataClass implements Insertable<CreditRow> {
   final String saleId;
   final String customerName;
+
+  /// The customer's phone number, if given (v13).
+  final String? customerPhone;
   final int amount;
   final String product;
   final CreditStatus status;
@@ -2317,6 +2397,7 @@ class CreditRow extends DataClass implements Insertable<CreditRow> {
   const CreditRow({
     required this.saleId,
     required this.customerName,
+    this.customerPhone,
     required this.amount,
     required this.product,
     required this.status,
@@ -2330,6 +2411,9 @@ class CreditRow extends DataClass implements Insertable<CreditRow> {
     final map = <String, Expression>{};
     map['sale_id'] = Variable<String>(saleId);
     map['customer_name'] = Variable<String>(customerName);
+    if (!nullToAbsent || customerPhone != null) {
+      map['customer_phone'] = Variable<String>(customerPhone);
+    }
     map['amount'] = Variable<int>(amount);
     map['product'] = Variable<String>(product);
     {
@@ -2350,6 +2434,9 @@ class CreditRow extends DataClass implements Insertable<CreditRow> {
     return CreditsCompanion(
       saleId: Value(saleId),
       customerName: Value(customerName),
+      customerPhone: customerPhone == null && nullToAbsent
+          ? const Value.absent()
+          : Value(customerPhone),
       amount: Value(amount),
       product: Value(product),
       status: Value(status),
@@ -2370,6 +2457,7 @@ class CreditRow extends DataClass implements Insertable<CreditRow> {
     return CreditRow(
       saleId: serializer.fromJson<String>(json['saleId']),
       customerName: serializer.fromJson<String>(json['customerName']),
+      customerPhone: serializer.fromJson<String?>(json['customerPhone']),
       amount: serializer.fromJson<int>(json['amount']),
       product: serializer.fromJson<String>(json['product']),
       status: $CreditsTable.$converterstatus.fromJson(
@@ -2387,6 +2475,7 @@ class CreditRow extends DataClass implements Insertable<CreditRow> {
     return <String, dynamic>{
       'saleId': serializer.toJson<String>(saleId),
       'customerName': serializer.toJson<String>(customerName),
+      'customerPhone': serializer.toJson<String?>(customerPhone),
       'amount': serializer.toJson<int>(amount),
       'product': serializer.toJson<String>(product),
       'status': serializer.toJson<String>(
@@ -2402,6 +2491,7 @@ class CreditRow extends DataClass implements Insertable<CreditRow> {
   CreditRow copyWith({
     String? saleId,
     String? customerName,
+    Value<String?> customerPhone = const Value.absent(),
     int? amount,
     String? product,
     CreditStatus? status,
@@ -2412,6 +2502,9 @@ class CreditRow extends DataClass implements Insertable<CreditRow> {
   }) => CreditRow(
     saleId: saleId ?? this.saleId,
     customerName: customerName ?? this.customerName,
+    customerPhone: customerPhone.present
+        ? customerPhone.value
+        : this.customerPhone,
     amount: amount ?? this.amount,
     product: product ?? this.product,
     status: status ?? this.status,
@@ -2426,6 +2519,9 @@ class CreditRow extends DataClass implements Insertable<CreditRow> {
       customerName: data.customerName.present
           ? data.customerName.value
           : this.customerName,
+      customerPhone: data.customerPhone.present
+          ? data.customerPhone.value
+          : this.customerPhone,
       amount: data.amount.present ? data.amount.value : this.amount,
       product: data.product.present ? data.product.value : this.product,
       status: data.status.present ? data.status.value : this.status,
@@ -2441,6 +2537,7 @@ class CreditRow extends DataClass implements Insertable<CreditRow> {
     return (StringBuffer('CreditRow(')
           ..write('saleId: $saleId, ')
           ..write('customerName: $customerName, ')
+          ..write('customerPhone: $customerPhone, ')
           ..write('amount: $amount, ')
           ..write('product: $product, ')
           ..write('status: $status, ')
@@ -2456,6 +2553,7 @@ class CreditRow extends DataClass implements Insertable<CreditRow> {
   int get hashCode => Object.hash(
     saleId,
     customerName,
+    customerPhone,
     amount,
     product,
     status,
@@ -2470,6 +2568,7 @@ class CreditRow extends DataClass implements Insertable<CreditRow> {
       (other is CreditRow &&
           other.saleId == this.saleId &&
           other.customerName == this.customerName &&
+          other.customerPhone == this.customerPhone &&
           other.amount == this.amount &&
           other.product == this.product &&
           other.status == this.status &&
@@ -2482,6 +2581,7 @@ class CreditRow extends DataClass implements Insertable<CreditRow> {
 class CreditsCompanion extends UpdateCompanion<CreditRow> {
   final Value<String> saleId;
   final Value<String> customerName;
+  final Value<String?> customerPhone;
   final Value<int> amount;
   final Value<String> product;
   final Value<CreditStatus> status;
@@ -2493,6 +2593,7 @@ class CreditsCompanion extends UpdateCompanion<CreditRow> {
   const CreditsCompanion({
     this.saleId = const Value.absent(),
     this.customerName = const Value.absent(),
+    this.customerPhone = const Value.absent(),
     this.amount = const Value.absent(),
     this.product = const Value.absent(),
     this.status = const Value.absent(),
@@ -2505,6 +2606,7 @@ class CreditsCompanion extends UpdateCompanion<CreditRow> {
   CreditsCompanion.insert({
     required String saleId,
     required String customerName,
+    this.customerPhone = const Value.absent(),
     required int amount,
     required String product,
     required CreditStatus status,
@@ -2523,6 +2625,7 @@ class CreditsCompanion extends UpdateCompanion<CreditRow> {
   static Insertable<CreditRow> custom({
     Expression<String>? saleId,
     Expression<String>? customerName,
+    Expression<String>? customerPhone,
     Expression<int>? amount,
     Expression<String>? product,
     Expression<String>? status,
@@ -2535,6 +2638,7 @@ class CreditsCompanion extends UpdateCompanion<CreditRow> {
     return RawValuesInsertable({
       if (saleId != null) 'sale_id': saleId,
       if (customerName != null) 'customer_name': customerName,
+      if (customerPhone != null) 'customer_phone': customerPhone,
       if (amount != null) 'amount': amount,
       if (product != null) 'product': product,
       if (status != null) 'status': status,
@@ -2549,6 +2653,7 @@ class CreditsCompanion extends UpdateCompanion<CreditRow> {
   CreditsCompanion copyWith({
     Value<String>? saleId,
     Value<String>? customerName,
+    Value<String?>? customerPhone,
     Value<int>? amount,
     Value<String>? product,
     Value<CreditStatus>? status,
@@ -2561,6 +2666,7 @@ class CreditsCompanion extends UpdateCompanion<CreditRow> {
     return CreditsCompanion(
       saleId: saleId ?? this.saleId,
       customerName: customerName ?? this.customerName,
+      customerPhone: customerPhone ?? this.customerPhone,
       amount: amount ?? this.amount,
       product: product ?? this.product,
       status: status ?? this.status,
@@ -2580,6 +2686,9 @@ class CreditsCompanion extends UpdateCompanion<CreditRow> {
     }
     if (customerName.present) {
       map['customer_name'] = Variable<String>(customerName.value);
+    }
+    if (customerPhone.present) {
+      map['customer_phone'] = Variable<String>(customerPhone.value);
     }
     if (amount.present) {
       map['amount'] = Variable<int>(amount.value);
@@ -2615,6 +2724,7 @@ class CreditsCompanion extends UpdateCompanion<CreditRow> {
     return (StringBuffer('CreditsCompanion(')
           ..write('saleId: $saleId, ')
           ..write('customerName: $customerName, ')
+          ..write('customerPhone: $customerPhone, ')
           ..write('amount: $amount, ')
           ..write('product: $product, ')
           ..write('status: $status, ')
@@ -5291,7 +5401,8 @@ class ActivityRow extends DataClass implements Insertable<ActivityRow> {
   /// The name of the phone it was recorded on, at the time.
   final String phone;
 
-  /// The credit's sale id or the expense's id.
+  /// The payment's or the expense's id. Entries from before v13 hold the
+  /// credit's sale id instead of a payment's.
   final String refId;
   final DateTime createdAt;
   final bool synced;
@@ -5563,6 +5674,515 @@ class ActivityLogCompanion extends UpdateCompanion<ActivityRow> {
   }
 }
 
+class $CreditPaymentsTable extends CreditPayments
+    with TableInfo<$CreditPaymentsTable, CreditPaymentRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $CreditPaymentsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _saleIdMeta = const VerificationMeta('saleId');
+  @override
+  late final GeneratedColumn<String> saleId = GeneratedColumn<String>(
+    'sale_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _amountMeta = const VerificationMeta('amount');
+  @override
+  late final GeneratedColumn<int> amount = GeneratedColumn<int>(
+    'amount',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _phoneMeta = const VerificationMeta('phone');
+  @override
+  late final GeneratedColumn<String> phone = GeneratedColumn<String>(
+    'phone',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _paidAtMeta = const VerificationMeta('paidAt');
+  @override
+  late final GeneratedColumn<DateTime> paidAt = GeneratedColumn<DateTime>(
+    'paid_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _deletedMeta = const VerificationMeta(
+    'deleted',
+  );
+  @override
+  late final GeneratedColumn<bool> deleted = GeneratedColumn<bool>(
+    'deleted',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("deleted" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _syncedMeta = const VerificationMeta('synced');
+  @override
+  late final GeneratedColumn<bool> synced = GeneratedColumn<bool>(
+    'synced',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("synced" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    saleId,
+    amount,
+    phone,
+    paidAt,
+    updatedAt,
+    deleted,
+    synced,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'credit_payments';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<CreditPaymentRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('sale_id')) {
+      context.handle(
+        _saleIdMeta,
+        saleId.isAcceptableOrUnknown(data['sale_id']!, _saleIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_saleIdMeta);
+    }
+    if (data.containsKey('amount')) {
+      context.handle(
+        _amountMeta,
+        amount.isAcceptableOrUnknown(data['amount']!, _amountMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_amountMeta);
+    }
+    if (data.containsKey('phone')) {
+      context.handle(
+        _phoneMeta,
+        phone.isAcceptableOrUnknown(data['phone']!, _phoneMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_phoneMeta);
+    }
+    if (data.containsKey('paid_at')) {
+      context.handle(
+        _paidAtMeta,
+        paidAt.isAcceptableOrUnknown(data['paid_at']!, _paidAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_paidAtMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    if (data.containsKey('deleted')) {
+      context.handle(
+        _deletedMeta,
+        deleted.isAcceptableOrUnknown(data['deleted']!, _deletedMeta),
+      );
+    }
+    if (data.containsKey('synced')) {
+      context.handle(
+        _syncedMeta,
+        synced.isAcceptableOrUnknown(data['synced']!, _syncedMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  CreditPaymentRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return CreditPaymentRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      saleId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sale_id'],
+      )!,
+      amount: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}amount'],
+      )!,
+      phone: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}phone'],
+      )!,
+      paidAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}paid_at'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      )!,
+      deleted: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}deleted'],
+      )!,
+      synced: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}synced'],
+      )!,
+    );
+  }
+
+  @override
+  $CreditPaymentsTable createAlias(String alias) {
+    return $CreditPaymentsTable(attachedDatabase, alias);
+  }
+}
+
+class CreditPaymentRow extends DataClass
+    implements Insertable<CreditPaymentRow> {
+  final String id;
+
+  /// The credit it pays off.
+  final String saleId;
+  final int amount;
+
+  /// The name of the shop phone it was recorded on, at the time.
+  final String phone;
+  final DateTime paidAt;
+  final DateTime updatedAt;
+  final bool deleted;
+  final bool synced;
+  const CreditPaymentRow({
+    required this.id,
+    required this.saleId,
+    required this.amount,
+    required this.phone,
+    required this.paidAt,
+    required this.updatedAt,
+    required this.deleted,
+    required this.synced,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['sale_id'] = Variable<String>(saleId);
+    map['amount'] = Variable<int>(amount);
+    map['phone'] = Variable<String>(phone);
+    map['paid_at'] = Variable<DateTime>(paidAt);
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    map['deleted'] = Variable<bool>(deleted);
+    map['synced'] = Variable<bool>(synced);
+    return map;
+  }
+
+  CreditPaymentsCompanion toCompanion(bool nullToAbsent) {
+    return CreditPaymentsCompanion(
+      id: Value(id),
+      saleId: Value(saleId),
+      amount: Value(amount),
+      phone: Value(phone),
+      paidAt: Value(paidAt),
+      updatedAt: Value(updatedAt),
+      deleted: Value(deleted),
+      synced: Value(synced),
+    );
+  }
+
+  factory CreditPaymentRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return CreditPaymentRow(
+      id: serializer.fromJson<String>(json['id']),
+      saleId: serializer.fromJson<String>(json['saleId']),
+      amount: serializer.fromJson<int>(json['amount']),
+      phone: serializer.fromJson<String>(json['phone']),
+      paidAt: serializer.fromJson<DateTime>(json['paidAt']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+      deleted: serializer.fromJson<bool>(json['deleted']),
+      synced: serializer.fromJson<bool>(json['synced']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'saleId': serializer.toJson<String>(saleId),
+      'amount': serializer.toJson<int>(amount),
+      'phone': serializer.toJson<String>(phone),
+      'paidAt': serializer.toJson<DateTime>(paidAt),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+      'deleted': serializer.toJson<bool>(deleted),
+      'synced': serializer.toJson<bool>(synced),
+    };
+  }
+
+  CreditPaymentRow copyWith({
+    String? id,
+    String? saleId,
+    int? amount,
+    String? phone,
+    DateTime? paidAt,
+    DateTime? updatedAt,
+    bool? deleted,
+    bool? synced,
+  }) => CreditPaymentRow(
+    id: id ?? this.id,
+    saleId: saleId ?? this.saleId,
+    amount: amount ?? this.amount,
+    phone: phone ?? this.phone,
+    paidAt: paidAt ?? this.paidAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+    deleted: deleted ?? this.deleted,
+    synced: synced ?? this.synced,
+  );
+  CreditPaymentRow copyWithCompanion(CreditPaymentsCompanion data) {
+    return CreditPaymentRow(
+      id: data.id.present ? data.id.value : this.id,
+      saleId: data.saleId.present ? data.saleId.value : this.saleId,
+      amount: data.amount.present ? data.amount.value : this.amount,
+      phone: data.phone.present ? data.phone.value : this.phone,
+      paidAt: data.paidAt.present ? data.paidAt.value : this.paidAt,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      deleted: data.deleted.present ? data.deleted.value : this.deleted,
+      synced: data.synced.present ? data.synced.value : this.synced,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CreditPaymentRow(')
+          ..write('id: $id, ')
+          ..write('saleId: $saleId, ')
+          ..write('amount: $amount, ')
+          ..write('phone: $phone, ')
+          ..write('paidAt: $paidAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deleted: $deleted, ')
+          ..write('synced: $synced')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    saleId,
+    amount,
+    phone,
+    paidAt,
+    updatedAt,
+    deleted,
+    synced,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is CreditPaymentRow &&
+          other.id == this.id &&
+          other.saleId == this.saleId &&
+          other.amount == this.amount &&
+          other.phone == this.phone &&
+          other.paidAt == this.paidAt &&
+          other.updatedAt == this.updatedAt &&
+          other.deleted == this.deleted &&
+          other.synced == this.synced);
+}
+
+class CreditPaymentsCompanion extends UpdateCompanion<CreditPaymentRow> {
+  final Value<String> id;
+  final Value<String> saleId;
+  final Value<int> amount;
+  final Value<String> phone;
+  final Value<DateTime> paidAt;
+  final Value<DateTime> updatedAt;
+  final Value<bool> deleted;
+  final Value<bool> synced;
+  final Value<int> rowid;
+  const CreditPaymentsCompanion({
+    this.id = const Value.absent(),
+    this.saleId = const Value.absent(),
+    this.amount = const Value.absent(),
+    this.phone = const Value.absent(),
+    this.paidAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.deleted = const Value.absent(),
+    this.synced = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  CreditPaymentsCompanion.insert({
+    required String id,
+    required String saleId,
+    required int amount,
+    required String phone,
+    required DateTime paidAt,
+    required DateTime updatedAt,
+    this.deleted = const Value.absent(),
+    this.synced = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       saleId = Value(saleId),
+       amount = Value(amount),
+       phone = Value(phone),
+       paidAt = Value(paidAt),
+       updatedAt = Value(updatedAt);
+  static Insertable<CreditPaymentRow> custom({
+    Expression<String>? id,
+    Expression<String>? saleId,
+    Expression<int>? amount,
+    Expression<String>? phone,
+    Expression<DateTime>? paidAt,
+    Expression<DateTime>? updatedAt,
+    Expression<bool>? deleted,
+    Expression<bool>? synced,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (saleId != null) 'sale_id': saleId,
+      if (amount != null) 'amount': amount,
+      if (phone != null) 'phone': phone,
+      if (paidAt != null) 'paid_at': paidAt,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (deleted != null) 'deleted': deleted,
+      if (synced != null) 'synced': synced,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  CreditPaymentsCompanion copyWith({
+    Value<String>? id,
+    Value<String>? saleId,
+    Value<int>? amount,
+    Value<String>? phone,
+    Value<DateTime>? paidAt,
+    Value<DateTime>? updatedAt,
+    Value<bool>? deleted,
+    Value<bool>? synced,
+    Value<int>? rowid,
+  }) {
+    return CreditPaymentsCompanion(
+      id: id ?? this.id,
+      saleId: saleId ?? this.saleId,
+      amount: amount ?? this.amount,
+      phone: phone ?? this.phone,
+      paidAt: paidAt ?? this.paidAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      deleted: deleted ?? this.deleted,
+      synced: synced ?? this.synced,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (saleId.present) {
+      map['sale_id'] = Variable<String>(saleId.value);
+    }
+    if (amount.present) {
+      map['amount'] = Variable<int>(amount.value);
+    }
+    if (phone.present) {
+      map['phone'] = Variable<String>(phone.value);
+    }
+    if (paidAt.present) {
+      map['paid_at'] = Variable<DateTime>(paidAt.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (deleted.present) {
+      map['deleted'] = Variable<bool>(deleted.value);
+    }
+    if (synced.present) {
+      map['synced'] = Variable<bool>(synced.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CreditPaymentsCompanion(')
+          ..write('id: $id, ')
+          ..write('saleId: $saleId, ')
+          ..write('amount: $amount, ')
+          ..write('phone: $phone, ')
+          ..write('paidAt: $paidAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deleted: $deleted, ')
+          ..write('synced: $synced, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -5583,6 +6203,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     this,
   );
   late final $ActivityLogTable activityLog = $ActivityLogTable(this);
+  late final $CreditPaymentsTable creditPayments = $CreditPaymentsTable(this);
   late final Index outboxStatusSeq = Index(
     'outbox_status_seq',
     'CREATE INDEX outbox_status_seq ON outbox (status, seq)',
@@ -5603,6 +6224,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     businessProfiles,
     managerSettings,
     activityLog,
+    creditPayments,
     outboxStatusSeq,
   ];
 }
@@ -5916,6 +6538,7 @@ typedef $$SalesTableCreateCompanionBuilder =
       Value<String?> location,
       required DateTime soldAt,
       Value<String?> receiptId,
+      Value<int?> paidNow,
       Value<bool> deleted,
       Value<DateTime?> updatedAt,
       Value<bool> synced,
@@ -5936,6 +6559,7 @@ typedef $$SalesTableUpdateCompanionBuilder =
       Value<String?> location,
       Value<DateTime> soldAt,
       Value<String?> receiptId,
+      Value<int?> paidNow,
       Value<bool> deleted,
       Value<DateTime?> updatedAt,
       Value<bool> synced,
@@ -6014,6 +6638,11 @@ class $$SalesTableFilterComposer extends Composer<_$AppDatabase, $SalesTable> {
 
   ColumnFilters<String> get receiptId => $composableBuilder(
     column: $table.receiptId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get paidNow => $composableBuilder(
+    column: $table.paidNow,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -6107,6 +6736,11 @@ class $$SalesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get paidNow => $composableBuilder(
+    column: $table.paidNow,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<bool> get deleted => $composableBuilder(
     column: $table.deleted,
     builder: (column) => ColumnOrderings(column),
@@ -6176,6 +6810,9 @@ class $$SalesTableAnnotationComposer
   GeneratedColumn<String> get receiptId =>
       $composableBuilder(column: $table.receiptId, builder: (column) => column);
 
+  GeneratedColumn<int> get paidNow =>
+      $composableBuilder(column: $table.paidNow, builder: (column) => column);
+
   GeneratedColumn<bool> get deleted =>
       $composableBuilder(column: $table.deleted, builder: (column) => column);
 
@@ -6227,6 +6864,7 @@ class $$SalesTableTableManager
                 Value<String?> location = const Value.absent(),
                 Value<DateTime> soldAt = const Value.absent(),
                 Value<String?> receiptId = const Value.absent(),
+                Value<int?> paidNow = const Value.absent(),
                 Value<bool> deleted = const Value.absent(),
                 Value<DateTime?> updatedAt = const Value.absent(),
                 Value<bool> synced = const Value.absent(),
@@ -6245,6 +6883,7 @@ class $$SalesTableTableManager
                 location: location,
                 soldAt: soldAt,
                 receiptId: receiptId,
+                paidNow: paidNow,
                 deleted: deleted,
                 updatedAt: updatedAt,
                 synced: synced,
@@ -6265,6 +6904,7 @@ class $$SalesTableTableManager
                 Value<String?> location = const Value.absent(),
                 required DateTime soldAt,
                 Value<String?> receiptId = const Value.absent(),
+                Value<int?> paidNow = const Value.absent(),
                 Value<bool> deleted = const Value.absent(),
                 Value<DateTime?> updatedAt = const Value.absent(),
                 Value<bool> synced = const Value.absent(),
@@ -6283,6 +6923,7 @@ class $$SalesTableTableManager
                 location: location,
                 soldAt: soldAt,
                 receiptId: receiptId,
+                paidNow: paidNow,
                 deleted: deleted,
                 updatedAt: updatedAt,
                 synced: synced,
@@ -6571,6 +7212,7 @@ typedef $$CreditsTableCreateCompanionBuilder =
     CreditsCompanion Function({
       required String saleId,
       required String customerName,
+      Value<String?> customerPhone,
       required int amount,
       required String product,
       required CreditStatus status,
@@ -6584,6 +7226,7 @@ typedef $$CreditsTableUpdateCompanionBuilder =
     CreditsCompanion Function({
       Value<String> saleId,
       Value<String> customerName,
+      Value<String?> customerPhone,
       Value<int> amount,
       Value<String> product,
       Value<CreditStatus> status,
@@ -6610,6 +7253,11 @@ class $$CreditsTableFilterComposer
 
   ColumnFilters<String> get customerName => $composableBuilder(
     column: $table.customerName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get customerPhone => $composableBuilder(
+    column: $table.customerPhone,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -6669,6 +7317,11 @@ class $$CreditsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get customerPhone => $composableBuilder(
+    column: $table.customerPhone,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get amount => $composableBuilder(
     column: $table.amount,
     builder: (column) => ColumnOrderings(column),
@@ -6719,6 +7372,11 @@ class $$CreditsTableAnnotationComposer
 
   GeneratedColumn<String> get customerName => $composableBuilder(
     column: $table.customerName,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get customerPhone => $composableBuilder(
+    column: $table.customerPhone,
     builder: (column) => column,
   );
 
@@ -6774,6 +7432,7 @@ class $$CreditsTableTableManager
               ({
                 Value<String> saleId = const Value.absent(),
                 Value<String> customerName = const Value.absent(),
+                Value<String?> customerPhone = const Value.absent(),
                 Value<int> amount = const Value.absent(),
                 Value<String> product = const Value.absent(),
                 Value<CreditStatus> status = const Value.absent(),
@@ -6785,6 +7444,7 @@ class $$CreditsTableTableManager
               }) => CreditsCompanion(
                 saleId: saleId,
                 customerName: customerName,
+                customerPhone: customerPhone,
                 amount: amount,
                 product: product,
                 status: status,
@@ -6798,6 +7458,7 @@ class $$CreditsTableTableManager
               ({
                 required String saleId,
                 required String customerName,
+                Value<String?> customerPhone = const Value.absent(),
                 required int amount,
                 required String product,
                 required CreditStatus status,
@@ -6809,6 +7470,7 @@ class $$CreditsTableTableManager
               }) => CreditsCompanion.insert(
                 saleId: saleId,
                 customerName: customerName,
+                customerPhone: customerPhone,
                 amount: amount,
                 product: product,
                 status: status,
@@ -8401,6 +9063,269 @@ typedef $$ActivityLogTableProcessedTableManager =
       ActivityRow,
       PrefetchHooks Function()
     >;
+typedef $$CreditPaymentsTableCreateCompanionBuilder =
+    CreditPaymentsCompanion Function({
+      required String id,
+      required String saleId,
+      required int amount,
+      required String phone,
+      required DateTime paidAt,
+      required DateTime updatedAt,
+      Value<bool> deleted,
+      Value<bool> synced,
+      Value<int> rowid,
+    });
+typedef $$CreditPaymentsTableUpdateCompanionBuilder =
+    CreditPaymentsCompanion Function({
+      Value<String> id,
+      Value<String> saleId,
+      Value<int> amount,
+      Value<String> phone,
+      Value<DateTime> paidAt,
+      Value<DateTime> updatedAt,
+      Value<bool> deleted,
+      Value<bool> synced,
+      Value<int> rowid,
+    });
+
+class $$CreditPaymentsTableFilterComposer
+    extends Composer<_$AppDatabase, $CreditPaymentsTable> {
+  $$CreditPaymentsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get saleId => $composableBuilder(
+    column: $table.saleId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get amount => $composableBuilder(
+    column: $table.amount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get phone => $composableBuilder(
+    column: $table.phone,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get paidAt => $composableBuilder(
+    column: $table.paidAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get deleted => $composableBuilder(
+    column: $table.deleted,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get synced => $composableBuilder(
+    column: $table.synced,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$CreditPaymentsTableOrderingComposer
+    extends Composer<_$AppDatabase, $CreditPaymentsTable> {
+  $$CreditPaymentsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get saleId => $composableBuilder(
+    column: $table.saleId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get amount => $composableBuilder(
+    column: $table.amount,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get phone => $composableBuilder(
+    column: $table.phone,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get paidAt => $composableBuilder(
+    column: $table.paidAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get deleted => $composableBuilder(
+    column: $table.deleted,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get synced => $composableBuilder(
+    column: $table.synced,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$CreditPaymentsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $CreditPaymentsTable> {
+  $$CreditPaymentsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get saleId =>
+      $composableBuilder(column: $table.saleId, builder: (column) => column);
+
+  GeneratedColumn<int> get amount =>
+      $composableBuilder(column: $table.amount, builder: (column) => column);
+
+  GeneratedColumn<String> get phone =>
+      $composableBuilder(column: $table.phone, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get paidAt =>
+      $composableBuilder(column: $table.paidAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<bool> get deleted =>
+      $composableBuilder(column: $table.deleted, builder: (column) => column);
+
+  GeneratedColumn<bool> get synced =>
+      $composableBuilder(column: $table.synced, builder: (column) => column);
+}
+
+class $$CreditPaymentsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $CreditPaymentsTable,
+          CreditPaymentRow,
+          $$CreditPaymentsTableFilterComposer,
+          $$CreditPaymentsTableOrderingComposer,
+          $$CreditPaymentsTableAnnotationComposer,
+          $$CreditPaymentsTableCreateCompanionBuilder,
+          $$CreditPaymentsTableUpdateCompanionBuilder,
+          (
+            CreditPaymentRow,
+            BaseReferences<
+              _$AppDatabase,
+              $CreditPaymentsTable,
+              CreditPaymentRow
+            >,
+          ),
+          CreditPaymentRow,
+          PrefetchHooks Function()
+        > {
+  $$CreditPaymentsTableTableManager(
+    _$AppDatabase db,
+    $CreditPaymentsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$CreditPaymentsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$CreditPaymentsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$CreditPaymentsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> saleId = const Value.absent(),
+                Value<int> amount = const Value.absent(),
+                Value<String> phone = const Value.absent(),
+                Value<DateTime> paidAt = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<bool> deleted = const Value.absent(),
+                Value<bool> synced = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => CreditPaymentsCompanion(
+                id: id,
+                saleId: saleId,
+                amount: amount,
+                phone: phone,
+                paidAt: paidAt,
+                updatedAt: updatedAt,
+                deleted: deleted,
+                synced: synced,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String saleId,
+                required int amount,
+                required String phone,
+                required DateTime paidAt,
+                required DateTime updatedAt,
+                Value<bool> deleted = const Value.absent(),
+                Value<bool> synced = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => CreditPaymentsCompanion.insert(
+                id: id,
+                saleId: saleId,
+                amount: amount,
+                phone: phone,
+                paidAt: paidAt,
+                updatedAt: updatedAt,
+                deleted: deleted,
+                synced: synced,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$CreditPaymentsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $CreditPaymentsTable,
+      CreditPaymentRow,
+      $$CreditPaymentsTableFilterComposer,
+      $$CreditPaymentsTableOrderingComposer,
+      $$CreditPaymentsTableAnnotationComposer,
+      $$CreditPaymentsTableCreateCompanionBuilder,
+      $$CreditPaymentsTableUpdateCompanionBuilder,
+      (
+        CreditPaymentRow,
+        BaseReferences<_$AppDatabase, $CreditPaymentsTable, CreditPaymentRow>,
+      ),
+      CreditPaymentRow,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -8426,4 +9351,6 @@ class $AppDatabaseManager {
       $$ManagerSettingsTableTableManager(_db, _db.managerSettings);
   $$ActivityLogTableTableManager get activityLog =>
       $$ActivityLogTableTableManager(_db, _db.activityLog);
+  $$CreditPaymentsTableTableManager get creditPayments =>
+      $$CreditPaymentsTableTableManager(_db, _db.creditPayments);
 }

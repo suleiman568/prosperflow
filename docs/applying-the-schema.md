@@ -90,7 +90,7 @@ psql "$DATABASE_URL" -f supabase/schema.sql
 - **Symptom** an error naming a table that does not exist means the file was run
   in pieces. Start over with the full file.
 
-## 3. Verify: the watermark column and trigger exist on all nine tables
+## 3. Verify: the watermark column and trigger exist on all ten tables
 
 This is what every pull cursor reads. The trigger count matters as much as the
 column: the reason this column exists at all is that `received_at` was a column
@@ -111,13 +111,14 @@ where c.table_schema = 'public'
 order by c.table_name;
 ```
 
-- **Expect** exactly nine rows — `activity_log`, `business_profiles`, `credits`,
+- **Expect** exactly ten rows — `activity_log`, `business_profiles`,
+  `credit_payments`, `credits`,
   `expenses`, `manager_settings`, `products`, `receipts`, `sales`, `stock_adjustments` — each with `trigger_rows = 2`. Two because
   `information_schema` lists one row per event, and the trigger fires
   `before insert or update`.
 - **Symptom** `trigger_rows = 1` is the dangerous result: the watermark would
   move on insert and not on edit, which is exactly the bug this column
-  replaced. Fewer than nine rows means the `do $$` block did not complete.
+  replaced. Fewer than ten rows means the `do $$` block did not complete.
 
 ## 4. Verify: the trigger actually fires on an update
 
@@ -178,7 +179,7 @@ where schemaname = 'public'
 order by tablename;
 ```
 
-- **Expect** nine rows. Eight read `(trader_id, server_updated_at, id)`;
+- **Expect** ten rows. Nine read `(trader_id, server_updated_at, id)`;
   `credits` reads `(trader_id, server_updated_at, sale_id)`, because credits are
   keyed on the sale they belong to.
 - **Symptom** a two-column index, or the columns in another order. Nothing looks
@@ -204,13 +205,15 @@ where t.schemaname = 'public'
   and t.tablename in
       ('products', 'sales', 'expenses', 'credits', 'stock_adjustments',
        'receipts', 'business_profiles', 'manager_settings',
-       'activity_log')
+       'activity_log', 'credit_payments')
 order by t.tablename;
 ```
 
-- **Expect** ten rows, every `rowsecurity` true and `roles = {authenticated}`.
+- **Expect** thirteen rows, every `rowsecurity` true and `roles = {authenticated}`.
   Eight tables have one policy for `cmd = ALL`. `activity_log` has two, for
   `SELECT` and `INSERT`: phones may add to the log but not rewrite it.
+  `credit_payments` has three, for `SELECT`, `INSERT` and `UPDATE`: a deleted
+  payment is flagged, never removed.
 - **Symptom** `rowsecurity = false` on any table means every trader's rows are
   readable by every other signed-in trader. A null `policyname` with security
   enabled is the opposite failure: nothing is readable and every push fails.
@@ -253,6 +256,12 @@ elsewhere, and stops syncing once it is sent half a unit of a stock change.
 The log of credit payments and expenses adds `activity_log`. A live project
 that already has manager mode doesn't need the whole file for it:
 `supabase/activity-log.sql` holds only what is new.
+
+Part payments add `credit_payments`, `paid_now` on `sales` and
+`customer_phone` on `credits`; for a live project,
+`supabase/credit-payments.sql` holds only that. Update every phone before the
+first part payment is recorded: an older build can't read payments, so it shows
+the whole debt until the credit is fully paid.
 
 ## If you need to go back
 

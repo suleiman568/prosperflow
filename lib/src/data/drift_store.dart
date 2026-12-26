@@ -132,6 +132,7 @@ class DriftStore implements DataStore {
         // indistinguishable from a successful one over the wire.
         await db.delete(db.outbox).go();
         await db.delete(db.credits).go();
+        await db.delete(db.creditPayments).go();
         await db.delete(db.sales).go();
         await db.delete(db.expenses).go();
         await db.delete(db.stockAdjustments).go();
@@ -196,6 +197,7 @@ class DriftStore implements DataStore {
     location: row.location,
     soldAt: row.soldAt,
     receiptId: row.receiptId,
+    paidNow: row.method == PaymentMethod.credit ? row.paidNow ?? 0 : 0,
   );
 
   Expense _expense(ExpenseRow row) => Expense(
@@ -206,13 +208,11 @@ class DriftStore implements DataStore {
     spentOn: row.spentOn,
   );
 
-  Credit _credit(CreditRow row) => Credit(
+  CreditPayment _payment(CreditPaymentRow row) => CreditPayment(
+    id: row.id,
     saleId: row.saleId,
-    customerName: row.customerName,
     amount: row.amount,
-    product: row.product,
-    status: row.status,
-    soldAt: row.soldAt,
+    phone: row.phone,
     paidAt: row.paidAt,
   );
 
@@ -555,7 +555,9 @@ class DriftStore implements DataStore {
     required PaymentMethod method,
     required Fulfilment fulfilment,
     int? unitPrice,
+    int paidNow = 0,
     String? customerName,
+    String? customerPhone,
     String? location,
   }) async {
     return db.transaction(() async {
@@ -571,8 +573,10 @@ class DriftStore implements DataStore {
       // Rounded to whole Naira: half a ₦1,600 bottle is ₦800, and money
       // stays integer everywhere.
       final total = (qty * price).round();
-      // Credit is all-or-nothing for now: nothing changes hands at the till.
-      final amountPaid = method == PaymentMethod.credit ? 0 : total;
+      final onCredit = method == PaymentMethod.credit;
+      final owed = onCredit ? creditAmount(total: total, paidNow: paidNow) : 0;
+      final amountPaid = total - owed;
+      final upFront = onCredit && paidNow > 0 ? paidNow : null;
 
       // The receipt goes out first, so the server never holds a sale that
       // points at a receipt it hasn't heard of.
@@ -611,6 +615,7 @@ class DriftStore implements DataStore {
               location: Value(location),
               soldAt: now,
               receiptId: Value(receiptId),
+              paidNow: Value(upFront),
             ),
           );
       await _appendOutbox('sale', saleId, 'create', {
@@ -627,6 +632,7 @@ class DriftStore implements DataStore {
         'location': location,
         'sold_at': wireTime(now),
         'receipt_id': receiptId,
+        'paid_now': ?upFront,
       });
 
       // No stock write goes to the server here. The sale itself is the event;
@@ -635,14 +641,15 @@ class DriftStore implements DataStore {
       // recomputed from the events that now include this sale.
       await recomputeStock(productId);
 
-      if (method == PaymentMethod.credit) {
+      if (onCredit) {
         await db
             .into(db.credits)
             .insert(
               CreditsCompanion.insert(
                 saleId: saleId,
                 customerName: customerName ?? '',
-                amount: total,
+                customerPhone: Value(customerPhone),
+                amount: owed,
                 product: '${product.name} × ${formatQty(qty)}',
                 status: CreditStatus.owed,
                 soldAt: now,
@@ -652,7 +659,8 @@ class DriftStore implements DataStore {
         await _appendOutbox('credit', saleId, 'create', {
           'sale_id': saleId,
           'customer_name': customerName,
-          'amount': total,
+          'customer_phone': ?customerPhone,
+          'amount': owed,
           'product': '${product.name} × ${formatQty(qty)}',
           'status': 'owed',
           'sold_at': wireTime(now),
@@ -681,7 +689,9 @@ class DriftStore implements DataStore {
     required double qty,
     required int unitPrice,
     required PaymentMethod method,
+    int? paidNow,
     String? customerName,
+    String? customerPhone,
   }) async {
     await db.transaction(() async {
       final before = await sale(saleId);
@@ -695,6 +705,9 @@ class DriftStore implements DataStore {
       final now = DateTime.now();
       final total = (qty * unitPrice).round();
       final customer = customerName ?? before.customerName;
+      final upFront = method == PaymentMethod.credit
+          ? paidNow ?? before.paidNow
+          : 0;
       final normal = before.normalPrice;
       final listPrice = unitPrice == normal ? null : normal;
       await (db.update(db.sales)..where((s) => s.id.equals(saleId))).write(
@@ -706,6 +719,7 @@ class DriftStore implements DataStore {
           method: Value(method),
           customerName: Value(customer),
           updatedAt: Value(now),
+          paidNow: Value(upFront > 0 ? upFront : null),
           synced: const Value(false),
         ),
       );
@@ -720,6 +734,7 @@ class DriftStore implements DataStore {
         'total': total,
         'method': method.name,
         'customer_name': customer,
+        if (upFront != before.paidNow) 'paid_now': upFront,
         'updated_at': wireTime(now),
       });
       await recomputeStock(before.productId);
@@ -728,7 +743,9 @@ class DriftStore implements DataStore {
         await _creditForEditedSale(
           before,
           customer: customer ?? '',
-          amount: total,
+          customerPhone: customerPhone,
+          amount: creditAmount(total: total, paidNow: upFront),
+          paidNow: upFront,
           product: '${before.productName} × ${formatQty(qty)}',
           now: now,
         );
@@ -737,38 +754,66 @@ class DriftStore implements DataStore {
   }
 
   /// Opens or corrects the credit behind an edited sale. [before] is the sale
-  /// as it was: one that has only now become a credit starts out owed, even
-  /// over a leftover credit from an earlier edit.
+  /// as it was. Payments already recorded stay on it.
   Future<void> _creditForEditedSale(
     Sale before, {
     required String customer,
+    required String? customerPhone,
     required int amount,
+    required int paidNow,
     required String product,
     required DateTime now,
   }) async {
     final existing = await (db.select(
       db.credits,
     )..where((c) => c.saleId.equals(before.id))).getSingleOrNull();
-    final reopened = before.method != PaymentMethod.credit;
-    final paid =
-        existing != null && existing.status == CreditStatus.paid && !reopened;
-    final paidAt = paid ? existing.paidAt : null;
-    final status = paid ? CreditStatus.paid : CreditStatus.owed;
+    if (existing != null) {
+      final sale = await (db.select(
+        db.sales,
+      )..where((s) => s.id.equals(before.id))).getSingle();
+      final old = _credit(existing, sale, await _paymentsOn(before.id))
+          .copyWith(
+            // The sale's row already holds the edit.
+            amount: before.method == PaymentMethod.credit
+                ? before.total - before.paidNow
+                : existing.amount,
+          );
+      checkCreditCut(before, amount: amount, paidNow: paidNow, paid: old.paid);
+      if (amount != old.amount) await _writeDownMark(old, now);
+    }
+    final phone = customerPhone ?? existing?.customerPhone;
+    final stored = await (db.select(
+      db.credits,
+    )..where((c) => c.saleId.equals(before.id))).getSingleOrNull();
+    final credit = Credit(
+      saleId: before.id,
+      customerName: customer,
+      customerPhone: phone == null || phone.isEmpty ? null : phone,
+      amount: amount,
+      product: product,
+      status: stored?.status ?? CreditStatus.owed,
+      soldAt: before.soldAt,
+      paidAt: stored?.paidAt,
+      recorded: await _paymentsOn(before.id),
+    );
+    final status = credit.markedPaid ? CreditStatus.paid : storedStatus(credit);
     await db
         .into(db.credits)
         .insertOnConflictUpdate(
           CreditsCompanion.insert(
             saleId: before.id,
             customerName: customer,
+            customerPhone: Value(credit.customerPhone),
             amount: amount,
             product: product,
             status: status,
             soldAt: before.soldAt,
-            paidAt: Value(paidAt),
+            paidAt: Value(credit.paidAt),
             updatedAt: now,
             synced: const Value(false),
           ),
         );
+    final paidAt = credit.paidAt;
     await _appendOutbox(
       'credit',
       before.id,
@@ -776,6 +821,8 @@ class DriftStore implements DataStore {
       {
         'sale_id': before.id,
         'customer_name': customer,
+        if (credit.customerPhone != existing?.customerPhone)
+          'customer_phone': credit.customerPhone,
         'amount': amount,
         'product': product,
         'status': status.name,
@@ -1193,60 +1240,300 @@ class DriftStore implements DataStore {
   // --------------------------------------------------------------- credits
 
   @override
-  Stream<List<Credit>> watchOwedCredits() {
-    final query = db.select(db.credits)
-      ..where(
-        (c) =>
-            c.status.equalsValue(CreditStatus.owed) &
-            // A credit lives and dies with its sale: once the sale is deleted
-            // or edited to another payment method, nothing is owed. Read from
-            // the sale rather than written to the credit, so two phones can
-            // never disagree about it.
-            c.saleId.isNotInQuery(
-              db.selectOnly(db.sales)
-                ..addColumns([db.sales.id])
-                ..where(
-                  db.sales.deleted.equals(true) |
-                      db.sales.method.equalsValue(PaymentMethod.credit).not(),
-                ),
-            ),
+  Stream<List<Credit>> watchCredits() => db
+      .customSelect(
+        'SELECT 1',
+        readsFrom: {db.credits, db.creditPayments, db.sales},
       )
-      ..orderBy([(c) => OrderingTerm.desc(c.soldAt)]);
-    return query.watch().map((rows) => rows.map(_credit).toList());
+      .watch()
+      .asyncMap((_) => _loadCredits());
+
+  @override
+  Stream<List<Credit>> watchOwedCredits() =>
+      watchCredits().map((credits) => credits.where((c) => !c.isPaid).toList());
+
+  /// Every live credit, or just [saleId]'s, newest sale first.
+  ///
+  /// A credit lives and dies with its sale: once the sale is deleted or edited
+  /// to another payment method, nothing is owed. That and the amount are read
+  /// from the sale rather than from the credit's own copy, so two phones can
+  /// never disagree about them.
+  Future<List<Credit>> _loadCredits({String? saleId}) async {
+    final query = db.select(db.credits).join([
+      leftOuterJoin(db.sales, db.sales.id.equalsExp(db.credits.saleId)),
+    ]);
+    query.where(
+      db.sales.id.isNull() |
+          (db.sales.deleted.equals(false) &
+              db.sales.method.equalsValue(PaymentMethod.credit)),
+    );
+    if (saleId != null) query.where(db.credits.saleId.equals(saleId));
+    query.orderBy([OrderingTerm.desc(db.credits.soldAt)]);
+
+    final payments = db.select(db.creditPayments)
+      ..where((p) => p.deleted.equals(false));
+    if (saleId != null) payments.where((p) => p.saleId.equals(saleId));
+    final recorded = <String, List<CreditPayment>>{};
+    for (final row in await payments.get()) {
+      recorded.putIfAbsent(row.saleId, () => []).add(_payment(row));
+    }
+
+    return [
+      for (final row in await query.get())
+        _credit(
+          row.readTable(db.credits),
+          row.readTableOrNull(db.sales),
+          (recorded[row.readTable(db.credits).saleId] ?? [])
+            ..sort(comparePayments),
+        ),
+    ];
+  }
+
+  Credit _credit(CreditRow row, SaleRow? sale, List<CreditPayment> recorded) {
+    final paidNow = sale?.paidNow ?? 0;
+    return Credit(
+      saleId: row.saleId,
+      customerName: row.customerName,
+      customerPhone: row.customerPhone,
+      amount: sale == null ? row.amount : sale.total - paidNow,
+      paidNow: paidNow,
+      product: row.product,
+      status: row.status,
+      soldAt: row.soldAt,
+      paidAt: row.paidAt,
+      recorded: recorded,
+    );
+  }
+
+  Future<List<CreditPayment>> _paymentsOn(String saleId) async {
+    final rows = await (db.select(
+      db.creditPayments,
+    )..where((p) => p.saleId.equals(saleId) & p.deleted.equals(false))).get();
+    return rows.map(_payment).toList()..sort(comparePayments);
+  }
+
+  Future<Credit> _creditOf(String saleId) async =>
+      (await _loadCredits(saleId: saleId)).firstOrNull ??
+      (throw StateError('No credit $saleId'));
+
+  @override
+  Future<void> recordPayment(String saleId, int amount) =>
+      db.transaction(() async {
+        final credit = await _creditOf(saleId);
+        checkPayment(amount, credit.balance);
+        final now = DateTime.now();
+        final id = await _insertPayment(
+          saleId,
+          amount,
+          phone: await phoneName(),
+          paidAt: now,
+          now: now,
+        );
+        await _settle(saleId, now);
+        await _logMoney(
+          MoneyEventKind.creditPaid,
+          amount: amount,
+          title: credit.customerName,
+          refId: id,
+          now: now,
+        );
+      });
+
+  @override
+  Future<void> markCreditPaid(String saleId) => db.transaction(() async {
+    final credit = (await _loadCredits(saleId: saleId)).firstOrNull;
+    if (credit == null || credit.isPaid) return;
+    await recordPayment(saleId, credit.balance);
+  });
+
+  Future<String> _insertPayment(
+    String saleId,
+    int amount, {
+    String? id,
+    required String phone,
+    required DateTime paidAt,
+    required DateTime now,
+  }) async {
+    id ??= _uuid.v4();
+    await db
+        .into(db.creditPayments)
+        .insert(
+          CreditPaymentsCompanion.insert(
+            id: id,
+            saleId: saleId,
+            amount: amount,
+            phone: phone,
+            paidAt: paidAt,
+            updatedAt: now,
+          ),
+        );
+    await _appendOutbox('credit_payment', id, 'create', {
+      'id': id,
+      'sale_id': saleId,
+      'amount': amount,
+      'phone': phone,
+      'paid_at': wireTime(paidAt),
+      'updated_at': wireTime(now),
+    });
+    return id;
+  }
+
+  /// Brings the credit's stored status in line with its payments. Only older
+  /// builds read it; see [Credit.status].
+  Future<void> _settle(String saleId, DateTime now) async {
+    final credit = await _creditOf(saleId);
+    final status = storedStatus(credit);
+    if (status != credit.status) await _writeStatus(saleId, status, now);
+  }
+
+  /// [_settle] for every credit, once a pull has put together what several
+  /// phones took: each may have seen only a part payment, and none the last.
+  ///
+  /// Leaves alone an older build's "Mark as Paid", and a credit with a change
+  /// of its own still to be sent.
+  Future<void> settleCredits() => db.transaction(() async {
+    final unsent = {
+      for (final row in await (db.select(
+        db.credits,
+      )..where((c) => c.synced.equals(false))).get())
+        row.saleId,
+    };
+    final now = DateTime.now();
+    for (final credit in await _loadCredits()) {
+      final status = storedStatus(credit);
+      if (credit.markedPaid ||
+          status == credit.status ||
+          unsent.contains(credit.saleId)) {
+        continue;
+      }
+      await _writeStatus(credit.saleId, status, now);
+    }
+  });
+
+  /// Turns the payment implied by an older build's "Mark as Paid" into a row,
+  /// dated when it was marked. Needed before anything else on the credit
+  /// changes: the mark means "whatever was left", so it would grow to cover a
+  /// payment that is deleted, or a sale corrected upwards.
+  ///
+  /// Returns the id of that row, or null when there was nothing to write.
+  Future<String?> _writeDownMark(Credit credit, DateTime now) async {
+    if (!credit.markedPaid) return null;
+    String? id;
+    final mark = credit.payments.where((p) => p.markedPaid).firstOrNull;
+    if (mark != null) {
+      final taken = await (db.select(
+        db.creditPayments,
+      )..where((p) => p.id.equals(mark.id))).getSingleOrNull();
+      id = await _insertPayment(
+        credit.saleId,
+        mark.amount,
+        // Taken only when an older build marked it again after this.
+        id: taken == null ? mark.id : null,
+        phone: mark.phone,
+        paidAt: mark.paidAt,
+        now: now,
+      );
+    }
+    await _writeStatus(credit.saleId, CreditStatus.owed, now);
+    return id;
+  }
+
+  /// Sets the status with no paid date, which is what tells it apart from an
+  /// older build's "Mark as Paid".
+  Future<void> _writeStatus(
+    String saleId,
+    CreditStatus status,
+    DateTime now,
+  ) async {
+    await (db.update(db.credits)..where((c) => c.saleId.equals(saleId))).write(
+      CreditsCompanion(
+        status: Value(status),
+        paidAt: const Value(null),
+        updatedAt: Value(now),
+        synced: const Value(false),
+      ),
+    );
+    await _appendOutbox('credit', saleId, 'update', {
+      'sale_id': saleId,
+      'status': status.name,
+      'paid_at': null,
+      'updated_at': wireTime(now),
+    });
   }
 
   @override
-  Future<void> markCreditPaid(String saleId) async {
-    final now = DateTime.now();
-    await db.transaction(() async {
-      final row = await (db.select(
-        db.credits,
-      )..where((c) => c.saleId.equals(saleId))).getSingleOrNull();
-      // A second tap must not log a second payment.
-      if (row == null || row.status == CreditStatus.paid) return;
-      await (db.update(
-        db.credits,
-      )..where((c) => c.saleId.equals(saleId))).write(
-        CreditsCompanion(
-          status: const Value(CreditStatus.paid),
-          paidAt: Value(now),
-          updatedAt: Value(now),
-          synced: const Value(false),
-        ),
-      );
-      await _appendOutbox('credit', saleId, 'update', {
-        'sale_id': saleId,
-        'status': 'paid',
-        'paid_at': wireTime(now),
-        'updated_at': wireTime(now),
+  Future<void> editPayment(CreditPayment payment, int amount) =>
+      db.transaction(() async {
+        final credit = await _creditOf(payment.saleId);
+        final current = credit.payments
+            .where((p) => p.id == payment.id)
+            .firstOrNull;
+        if (current == null) throw StateError('No payment ${payment.id}');
+        checkPayment(amount, mostForPayment(credit, current));
+        if (amount == current.amount) return;
+        final now = DateTime.now();
+        final markId = await _writeDownMark(credit, now);
+        final id = current.markedPaid ? markId! : current.id;
+        await _changePayment(
+          id,
+          credit.saleId,
+          now,
+          row: CreditPaymentsCompanion(amount: Value(amount)),
+          wire: {'amount': amount},
+        );
+        await _settle(credit.saleId, now);
+        await _logMoney(
+          MoneyEventKind.paymentEdited,
+          amount: amount,
+          title: paymentEditTitle(credit, current),
+          refId: id,
+          now: now,
+        );
       });
-      await _logMoney(
-        MoneyEventKind.creditPaid,
-        amount: row.amount,
-        title: row.customerName,
-        refId: saleId,
-        now: now,
-      );
+
+  @override
+  Future<void> deletePayment(CreditPayment payment) => db.transaction(() async {
+    final credit = (await _loadCredits(saleId: payment.saleId)).firstOrNull;
+    final current = credit?.payments
+        .where((p) => p.id == payment.id)
+        .firstOrNull;
+    if (credit == null || current == null) return;
+    final now = DateTime.now();
+    final markId = await _writeDownMark(credit, now);
+    final id = current.markedPaid ? markId! : current.id;
+    await _changePayment(
+      id,
+      credit.saleId,
+      now,
+      row: const CreditPaymentsCompanion(deleted: Value(true)),
+      wire: {'deleted': true},
+    );
+    await _settle(credit.saleId, now);
+    await _logMoney(
+      MoneyEventKind.paymentDeleted,
+      amount: current.amount,
+      title: credit.customerName,
+      refId: id,
+      now: now,
+    );
+  });
+
+  Future<void> _changePayment(
+    String id,
+    String saleId,
+    DateTime now, {
+    required CreditPaymentsCompanion row,
+    required Map<String, Object?> wire,
+  }) async {
+    await (db.update(db.creditPayments)..where((p) => p.id.equals(id))).write(
+      row.copyWith(updatedAt: Value(now), synced: const Value(false)),
+    );
+    await _appendOutbox('credit_payment', id, 'update', {
+      'id': id,
+      // Unchanged; what it depends on, and what the review sheet names it by.
+      'sale_id': saleId,
+      ...wire,
+      'updated_at': wireTime(now),
     });
   }
 
@@ -1258,7 +1545,13 @@ class DriftStore implements DataStore {
     // change re-runs the aggregation below.
     final tick = db.customSelect(
       'SELECT 1',
-      readsFrom: {db.sales, db.expenses, db.credits, db.products},
+      readsFrom: {
+        db.sales,
+        db.expenses,
+        db.credits,
+        db.creditPayments,
+        db.products,
+      },
     );
     return tick.watch().asyncMap((_) => _computeReport(period));
   }
@@ -1267,7 +1560,7 @@ class DriftStore implements DataStore {
   Stream<TodayHistory> watchTodayHistory() {
     final tick = db.customSelect(
       'SELECT 1',
-      readsFrom: {db.sales, db.products, db.credits},
+      readsFrom: {db.sales, db.products, db.credits, db.creditPayments},
     );
     return tick.watch().asyncMap((_) => _computeTodayHistory());
   }
@@ -1290,13 +1583,11 @@ class DriftStore implements DataStore {
             ))
             .get();
 
-    final paidRows = await (db.select(
-      db.credits,
-    )..where((c) => c.status.equalsValue(CreditStatus.paid))).get();
+    final credits = await _loadCredits();
 
     return buildTodayHistory(
       sales: saleRows.map((row) => _sale(row, names)).toList(),
-      paidCreditSaleIds: {for (final c in paidRows) c.saleId},
+      credits: credits,
       now: now,
     );
   }
@@ -1328,15 +1619,13 @@ class DriftStore implements DataStore {
     }
     final expenseRows = await expensesQuery.get();
 
-    final paidRows = await (db.select(
-      db.credits,
-    )..where((c) => c.status.equalsValue(CreditStatus.paid))).get();
+    final credits = await _loadCredits();
 
     return buildExportBundle(
       period: period,
       sales: saleRows.map((row) => _sale(row, names)).toList(),
       expenses: expenseRows.map(_expense).toList(),
-      paidCreditSaleIds: {for (final c in paidRows) c.saleId},
+      credits: credits,
       now: now,
     );
   }
@@ -1363,14 +1652,8 @@ class DriftStore implements DataStore {
     }
     final expenses = (await expensesQuery.get()).map(_expense).toList();
 
-    final paidRows = await (db.select(
-      db.credits,
-    )..where((c) => c.status.equalsValue(CreditStatus.paid))).get();
+    final credits = await _loadCredits();
 
-    return buildReport(
-      sales: sales,
-      expenses: expenses,
-      paidCreditSaleIds: {for (final c in paidRows) c.saleId},
-    );
+    return buildReport(sales: sales, expenses: expenses, credits: credits);
   }
 }

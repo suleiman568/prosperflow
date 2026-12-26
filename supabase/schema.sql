@@ -251,12 +251,38 @@ create table if not exists public.manager_settings (
 create table if not exists public.activity_log (
   id uuid primary key,
   trader_id uuid not null references auth.users (id) on delete cascade,
-  kind text not null,                -- creditPaid, expenseAdded, expenseDeleted
+  kind text not null,                -- creditPaid, expenseAdded, and so on
   amount integer not null,           -- whole naira
   title text not null,               -- the customer, or what the expense was
   phone text not null,               -- the shop phone it was recorded on
-  ref_id uuid not null,              -- the credit's sale, or the expense
+  ref_id uuid not null,              -- the payment, or the expense
   created_at timestamptz not null,   -- device clock
+  received_at timestamptz not null default now()
+);
+
+-- v13 addition: credits paid in parts. Run BEFORE shipping v13 clients: they
+-- pull credit_payments on every sync. An existing project can run
+-- credit-payments.sql alone instead.
+--
+-- paid_now is naira paid at the till on a credit sale; only the rest is owed.
+-- customer_phone is optional.
+alter table public.sales
+  add column if not exists paid_now integer check (paid_now >= 0);
+alter table public.credits
+  add column if not exists customer_phone text;
+
+-- One row per payment. What is left to pay is the credit's amount less these,
+-- worked out on the phone, so payments two phones took offline add together. A
+-- deletion is a flag, so it syncs like any other change.
+create table if not exists public.credit_payments (
+  id uuid primary key,
+  trader_id uuid not null references auth.users (id) on delete cascade,
+  sale_id uuid not null,             -- the credit it pays off
+  amount integer not null check (amount > 0), -- whole naira
+  phone text not null,               -- the shop phone it was recorded on
+  paid_at timestamptz not null,      -- device clock
+  updated_at timestamptz not null default now(),
+  deleted boolean not null default false,
   received_at timestamptz not null default now()
 );
 
@@ -293,7 +319,7 @@ begin
   foreach t in array array['products', 'sales', 'expenses', 'credits',
                            'stock_adjustments', 'receipts',
                            'business_profiles', 'manager_settings',
-                           'activity_log'] loop
+                           'activity_log', 'credit_payments'] loop
     -- credits are keyed on the sale they belong to; everything else on id.
     pk := case when t = 'credits' then 'sale_id' else 'id' end;
 
@@ -335,6 +361,9 @@ alter table public.receipts enable row level security;
 alter table public.business_profiles enable row level security;
 alter table public.manager_settings enable row level security;
 alter table public.activity_log enable row level security;
+alter table public.credit_payments enable row level security;
+revoke all on public.credit_payments from anon;
+grant select, insert, update on public.credit_payments to authenticated;
 
 drop policy if exists "traders manage own products" on public.products;
 create policy "traders manage own products" on public.products
@@ -388,4 +417,24 @@ create policy "traders read own activity" on public.activity_log
 drop policy if exists "traders add own activity" on public.activity_log;
 create policy "traders add own activity" on public.activity_log
   for insert to authenticated
+  with check (trader_id = (select auth.uid()));
+
+-- No delete policy: deleting a payment in the app sets its deleted flag.
+drop policy if exists "traders read own credit payments"
+  on public.credit_payments;
+create policy "traders read own credit payments" on public.credit_payments
+  for select to authenticated
+  using (trader_id = (select auth.uid()));
+
+drop policy if exists "traders add own credit payments"
+  on public.credit_payments;
+create policy "traders add own credit payments" on public.credit_payments
+  for insert to authenticated
+  with check (trader_id = (select auth.uid()));
+
+drop policy if exists "traders change own credit payments"
+  on public.credit_payments;
+create policy "traders change own credit payments" on public.credit_payments
+  for update to authenticated
+  using (trader_id = (select auth.uid()))
   with check (trader_id = (select auth.uid()));

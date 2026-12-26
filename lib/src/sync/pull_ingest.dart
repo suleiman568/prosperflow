@@ -55,6 +55,8 @@ class PullIngest {
             await _expense(row);
           case 'credit':
             await _credit(row);
+          case 'credit_payment':
+            await _creditPayment(row);
           case 'stock_adjustment':
             await _stockAdjustment(row);
           case 'receipt':
@@ -141,6 +143,7 @@ class PullIngest {
             // Absent from servers that predate receipts, and null on sales
             // made by phones still on an older build.
             receiptId: Value(row['receipt_id'] as String?),
+            paidNow: Value(row['paid_now'] as int?),
             deleted: Value((row['deleted'] as bool?) ?? false),
             updatedAt: Value(
               DateTime.tryParse((row['updated_at'] as String?) ?? ''),
@@ -245,6 +248,7 @@ class PullIngest {
           CreditsCompanion.insert(
             saleId: saleId,
             customerName: row['customer_name'] as String,
+            customerPhone: Value(row['customer_phone'] as String?),
             amount: row['amount'] as int,
             product: (row['product'] as String?) ?? '',
             status: CreditStatus.values.byName(
@@ -255,6 +259,25 @@ class PullIngest {
             ),
             paidAt: Value(paidAt == null ? null : DateTime.parse(paidAt)),
             updatedAt: DateTime.parse(row['updated_at'] as String),
+            synced: const Value(true),
+          ),
+        );
+  }
+
+  Future<void> _creditPayment(Map<String, dynamic> row) async {
+    final id = row['id'] as String;
+    if (await _hasUnpushed('credit_payments', 'id', id)) return;
+    await db
+        .into(db.creditPayments)
+        .insertOnConflictUpdate(
+          CreditPaymentsCompanion.insert(
+            id: id,
+            saleId: row['sale_id'] as String,
+            amount: row['amount'] as int,
+            phone: row['phone'] as String,
+            paidAt: DateTime.parse(row['paid_at'] as String),
+            updatedAt: DateTime.parse(row['updated_at'] as String),
+            deleted: Value((row['deleted'] as bool?) ?? false),
             synced: const Value(true),
           ),
         );
