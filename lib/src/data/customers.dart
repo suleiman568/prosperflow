@@ -86,8 +86,7 @@ List<CustomerAccount> suggestCustomers(
             names.any(
               (n) => n.startsWith(typedName) || n.contains(' $typedName'),
             )) ||
-        (typedDigits.length >= 3 &&
-            _digits(customer.phone ?? '').contains(typedDigits));
+        (typedDigits.length >= 3 && _phoneContains(customer.phone, phone));
   }
 
   bool chosen(CustomerAccount customer) =>
@@ -95,6 +94,18 @@ List<CustomerAccount> suggestCustomers(
 
   if (customers.any(chosen)) return const [];
   return customers.where(matches).take(limit).toList();
+}
+
+/// Whether [typed], a whole number or part of one, is in [phone], with or
+/// without the country code on either.
+bool _phoneContains(String? phone, String typed) {
+  final saved = normalPhone(phone);
+  if (saved == null) return false;
+  final digits = _digits(typed);
+  final local = digits.replaceFirst(RegExp('^(00)?(234|227)0?'), '');
+  return saved.contains(digits) ||
+      (local.length >= 3 && saved.contains(local)) ||
+      saved == normalPhone(typed);
 }
 
 String nameKey(String name) =>

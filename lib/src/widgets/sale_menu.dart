@@ -213,9 +213,13 @@ class _EditSaleSheetState extends State<_EditSaleSheet> {
         method: _method,
         customerName: onCredit ? customer : null,
         // These two only when changed here, so a correction from another phone
-        // that arrives while the sheet is open is kept.
+        // that arrives while the sheet is open is kept. A sale only now put on
+        // credit takes the number as shown: one saved from an earlier time on
+        // credit may be another customer's.
         customerPhone:
-            onCredit && _phone.text.trim() != (widget.customerPhone ?? '')
+            onCredit &&
+                (widget.sale.method != PaymentMethod.credit ||
+                    _phone.text.trim() != (widget.customerPhone ?? ''))
             ? _phone.text.trim()
             : null,
         paidNow: onCredit && paidNow != widget.sale.paidNow ? paidNow : null,

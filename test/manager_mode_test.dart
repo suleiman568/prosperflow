@@ -358,6 +358,63 @@ void main() {
       );
     });
 
+    testWidgets(
+      'a sale put back on credit does not take up the phone number of '
+      'whoever had it before',
+      (tester) async {
+        final store = await pump(tester, const ReportsScreen());
+        await store.recordSale(
+          productId: 'p1',
+          qty: 1,
+          method: PaymentMethod.credit,
+          fulfilment: Fulfilment.walkIn,
+          customerName: 'Musa',
+          customerPhone: '0803 412 7781',
+        );
+        final id = (await store.watchCredits().first)
+            .firstWhere((c) => c.customerName == 'Musa')
+            .saleId;
+        await store.updateSale(
+          saleId: id,
+          qty: 1,
+          unitPrice: 9200,
+          method: PaymentMethod.cash,
+        );
+        await tester.pumpAndSettle();
+        final product = find.text('Palm Oil (25L)').last;
+        await tester.scrollUntilVisible(
+          product,
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.ensureVisible(product);
+        await tester.pumpAndSettle();
+        await tester.tap(product);
+        await tester.pumpAndSettle();
+        final menu = find.byWidgetPredicate(
+          (w) => w is SaleMenu && w.saleId == id,
+        );
+        await tester.ensureVisible(menu);
+        await tester.tap(menu);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Edit sale'));
+        await tester.pumpAndSettle();
+        await typePin(tester, pin);
+        await tester.tap(find.text('Credit').last);
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('edit-sale-customer')),
+          'Aisha',
+        );
+        await tester.tap(find.text('Save Changes'));
+        await tester.pumpAndSettle();
+        final credit = (await store.watchCredits().first).firstWhere(
+          (c) => c.saleId == id,
+        );
+        expect((credit.customerName, credit.customerPhone), ('Aisha', null));
+      },
+    );
+
     testWidgets('editing from Reports corrects the sale', (tester) async {
       final store = await pump(tester, const ReportsScreen());
       await tester.scrollUntilVisible(
