@@ -215,6 +215,71 @@ void main() {
       }
     });
 
+    test('₦55,000 on credit, ₦10,000 paid now and ₦13,000 later: each counts '
+        'once, on its own day, at its real time', () async {
+      Future<(int, int)> cashAndCredit(ReportPeriod period) async {
+        final report = await store.watchReport(period).first;
+        int of(PaymentMethod method) =>
+            report.paymentBuckets.firstWhere((b) => b.method == method).amount;
+        return (of(PaymentMethod.cash), of(PaymentMethod.credit));
+      }
+
+      final started = DateTime.now();
+      void expectNow(Object? sent) {
+        expect(sent, endsWith('Z'));
+        final off = DateTime.parse(sent! as String).difference(started);
+        expect(off.inMinutes.abs(), 0);
+      }
+
+      await store.recordSale(
+        productId: (await store.watchProducts().first).single.id,
+        qty: 1,
+        unitPrice: 55000,
+        paidNow: 10000,
+        method: PaymentMethod.credit,
+        fulfilment: Fulfilment.walkIn,
+        customerName: 'Isah',
+      );
+      final sale = (await db.select(db.sales).get()).single.id;
+      expect((await engine.syncNow()).failed, isFalse);
+      expect(server.only('sale')['total'], 55000);
+      expect(server.only('sale')['paid_now'], 10000);
+      expect(server.only('credit')['amount'], 45000);
+      expectNow(server.only('sale')['sold_at']);
+      expect((await store.watchCredits().first).single.balance, 45000);
+      expect(await cashAndCredit(ReportPeriod.week), (10000, 45000));
+
+      // Eight days go by, so the sale is no longer in this week.
+      const back = 8 * 24 * 60 * 60;
+      await db.customStatement('UPDATE sales SET sold_at = sold_at - $back');
+      await db.customStatement('UPDATE credits SET sold_at = sold_at - $back');
+      await store.recordPayment([sale], 13000);
+
+      expect((await store.watchCredits().first).single.balance, 32000);
+      expect(await cashAndCredit(ReportPeriod.week), (13000, 0));
+      expect(await cashAndCredit(ReportPeriod.month), (23000, 32000));
+      expect((await store.watchTodayHistory().first).creditPaid, 13000);
+
+      expect((await engine.syncNow()).failed, isFalse);
+      expect(server.only('credit_payment')['amount'], 13000);
+      expectNow(server.only('credit_payment')['paid_at']);
+      expectNow(server.only('credit_payment')['updated_at']);
+
+      // Correcting it does not move its time.
+      final before = (await store.watchCredits().first).single.payments.single;
+      final sent = server.only('credit_payment')['paid_at'];
+      await store.editPayment(before, 12000);
+      expect((await engine.syncNow()).failed, isFalse);
+      final after = (await store.watchCredits().first).single.payments.single;
+      expect((after.amount, after.paidAt), (12000, before.paidAt));
+      expect(
+        DateTime.parse(
+          server.only('credit_payment')['paid_at'] as String,
+        ).difference(DateTime.parse(sent as String)).inSeconds,
+        0,
+      );
+    });
+
     test('a sale keeps its time after syncing and after every edit', () async {
       final sale = await sell();
       final soldAt = (await db.select(db.sales).get()).single.soldAt;
