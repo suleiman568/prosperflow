@@ -486,6 +486,21 @@ void main() {
     });
 
     test(
+      'a second mark, after the first was deleted, can be deleted too',
+      () async {
+        for (var i = 0; i < 2; i++) {
+          await markOnOldBuild();
+          await bothSync();
+          final credit = await creditOf(front.store, sale);
+          expect(credit.isPaid, isTrue);
+          await front.store.deletePayment(credit.payments.single);
+          await bothSync();
+          await expectBoth((c) => expect(c.balance, 50000));
+        }
+      },
+    );
+
+    test(
       'the mark corrected on both phones offline stays one payment',
       () async {
         await markOnOldBuild();
