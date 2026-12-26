@@ -357,8 +357,10 @@ abstract class DataStore {
     PaymentMethod method = PaymentMethod.cash,
   });
 
-  /// Corrects the amount of a payment and, when given, its [method]. The time and phone stay as they were;
-  /// the change is logged. Throws like [recordPayment].
+  /// Corrects the amount of a payment and, when given, its [method]. The time
+  /// and phone stay as they were; the change is logged. Whatever is the same as on [payment] is left as it
+  /// is now, in case it was corrected on another phone since. Throws like
+  /// [recordPayment].
   Future<void> editPayment(
     CreditPayment payment,
     int amount, {

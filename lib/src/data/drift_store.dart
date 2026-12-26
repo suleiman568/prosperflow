@@ -748,7 +748,7 @@ class DriftStore implements DataStore {
         'customer_name': customer,
         if (upFront != before.paidNow) 'paid_now': upFront,
         if (upFront > 0 &&
-            (upFront != before.paidNow || upFrontBy != before.paidNowMethod))
+            (before.paidNow == 0 || upFrontBy != before.paidNowMethod))
           'paid_now_method': upFrontBy.name,
         'updated_at': wireTime(now),
       });
@@ -1512,10 +1512,17 @@ class DriftStore implements DataStore {
         .where((p) => p.id == payment.id)
         .firstOrNull;
     if (current == null) throw StateError('No payment ${payment.id}');
-    checkPayment(amount, mostForPayment(credit, current));
-    final by = method ?? current.method;
+    // What was left as it was shown keeps any correction that came since.
+    final to = amount == payment.amount ? current.amount : amount;
+    final by = method == null || method == payment.method
+        ? current.method
+        : method;
+    // A method can be corrected on a credit two phones overpaid, too.
+    if (to != current.amount) {
+      checkPayment(to, mostForPayment(credit, current));
+    }
     checkPaidBy(by);
-    if (amount == current.amount && by == current.method) return;
+    if (to == current.amount && by == current.method) return;
     final now = DateTime.now();
     final markId = await _writeDownMark(credit, now);
     final id = current.markedPaid ? markId! : current.id;
@@ -1523,15 +1530,18 @@ class DriftStore implements DataStore {
       id,
       credit.saleId,
       now,
-      row: CreditPaymentsCompanion(amount: Value(amount), method: Value(by)),
-      // The amount goes along even when only the method changed: it is
-      // what the review sheet shows.
-      wire: {'amount': amount, if (by != current.method) 'method': by.name},
+      row: CreditPaymentsCompanion(amount: Value(to), method: Value(by)),
+      // Only what changed, so two phones correcting different things
+      // offline both get their way.
+      wire: {
+        if (to != current.amount) 'amount': to,
+        if (by != current.method) 'method': by.name,
+      },
     );
     await _settle(credit.saleId, now);
     await _logMoney(
       MoneyEventKind.paymentEdited,
-      amount: amount,
+      amount: to,
       title: paymentEditTitle(credit, current, by),
       refId: id,
       now: now,

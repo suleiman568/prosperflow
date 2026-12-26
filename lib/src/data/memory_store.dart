@@ -736,22 +736,29 @@ class MemoryStore implements DataStore {
         .where((p) => p.id == payment.id)
         .firstOrNull;
     if (current == null) throw StateError('No payment ${payment.id}');
-    checkPayment(amount, mostForPayment(credit, current));
-    final by = method ?? current.method;
+    // What was left as it was shown keeps any correction that came since.
+    final to = amount == payment.amount ? current.amount : amount;
+    final by = method == null || method == payment.method
+        ? current.method
+        : method;
+    // A method can be corrected on a credit two phones overpaid, too.
+    if (to != current.amount) {
+      checkPayment(to, mostForPayment(credit, current));
+    }
     checkPaidBy(by);
-    if (amount == current.amount && by == current.method) return;
+    if (to == current.amount && by == current.method) return;
     _writeDownMark(credit);
     _payments[_payments.indexWhere((p) => p.id == current.id)] = CreditPayment(
       id: current.id,
       saleId: current.saleId,
-      amount: amount,
+      amount: to,
       method: by,
       phone: current.phone,
       paidAt: current.paidAt,
     );
     _logMoney(
       MoneyEventKind.paymentEdited,
-      amount,
+      to,
       paymentEditTitle(credit, current, by),
       DateTime.now(),
     );

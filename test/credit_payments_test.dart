@@ -798,6 +798,54 @@ void main() {
       expect(credit.balance, 20000);
     });
 
+    test('one phone corrects the amount and the other the method: both '
+        'stay', () async {
+      final id = await sellOnCredit(front.store);
+      await front.store.recordPayment([id], 10000);
+      await bothSync();
+      Future<CreditPayment> on(Phone phone) async =>
+          (await creditOf(phone.store, id)).payments.single;
+      final seen = await on(back);
+      await front.store.editPayment(await on(front), 5000);
+      await back.store.editPayment(seen, 10000, method: PaymentMethod.pos);
+      await front.sync();
+      await back.sync();
+      await bothSync();
+      for (final phone in [front, back]) {
+        final payment = await on(phone);
+        expect((payment.amount, payment.method), (5000, PaymentMethod.pos));
+      }
+
+      // The same with the correction arriving while the sheet is open.
+      await back.store.editPayment(seen, 10000, method: PaymentMethod.transfer);
+      final payment = await on(back);
+      expect((payment.amount, payment.method), (5000, PaymentMethod.transfer));
+    });
+
+    test(
+      'how it was paid can be corrected on a credit they overpaid',
+      () async {
+        final id = await sellOnCredit(front.store);
+        await front.sync();
+        await back.sync();
+        await front.store.recordPayment([id], 50000);
+        await back.store.recordPayment([id], 50000);
+        await bothSync();
+        final credit = await creditOf(front.store, id);
+        expect(credit.overpaid, 50000);
+        final payment = credit.payments.first;
+        await front.store.editPayment(
+          payment,
+          payment.amount,
+          method: PaymentMethod.pos,
+        );
+        expect(
+          (await creditOf(front.store, id)).payments.map((p) => p.method),
+          unorderedEquals([PaymentMethod.cash, PaymentMethod.pos]),
+        );
+      },
+    );
+
     test('a payment waits for its sale', () async {
       final late = await sellOnCredit(front.store);
       await front.store.recordPayment([late], 5000);

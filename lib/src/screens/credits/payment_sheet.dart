@@ -92,13 +92,8 @@ Future<void> showEditPayment(
       !context.mounted) {
     return;
   }
-  final (amount, method) = saved;
   AppHaptics.success();
-  showAppToast(
-    context,
-    '✅ Payment changed to ${formatNaira(amount)}, '
-    '${paymentMethodLabel(method)}',
-  );
+  showAppToast(context, '✅ Payment changed');
 }
 
 Future<(int, PaymentMethod)?> _showSheet(
@@ -180,7 +175,7 @@ class _PaymentSheetState extends State<_PaymentSheet> {
       setState(() => _error = 'Type how much was paid');
       return;
     }
-    if (amount > widget.most) return; // already said under the field
+    if (_tooMuch(amount)) return; // already said under the field
     final method = _method;
     final navigator = Navigator.of(context);
     setState(() {
@@ -206,6 +201,10 @@ class _PaymentSheetState extends State<_PaymentSheet> {
     }
   }
 
+  /// An amount left as it was is fine even on a credit two phones overpaid:
+  /// only how it was paid is being corrected.
+  bool _tooMuch(int amount) => amount > widget.most && amount != widget.initial;
+
   void _fail(String message) {
     if (!mounted) return;
     setState(() {
@@ -219,7 +218,7 @@ class _PaymentSheetState extends State<_PaymentSheet> {
     final most = widget.most;
     final amount = parseAmount(_amount.text) ?? 0;
     final left = most - amount;
-    final error = left < 0
+    final error = _tooMuch(amount)
         ? 'Too much. Only ${formatNaira(most)} is owed'
         : _error;
     return DiscardGuard(
@@ -327,7 +326,7 @@ class _PaymentSheetState extends State<_PaymentSheet> {
             if (error != null) ...[
               const SizedBox(height: AppShape.gapSm),
               SheetError(error),
-            ] else if (amount > 0) ...[
+            ] else if (amount > 0 && left >= 0) ...[
               const SizedBox(height: AppShape.gapSm),
               Semantics(
                 liveRegion: true,
