@@ -189,7 +189,9 @@ class _EditSaleSheetState extends State<_EditSaleSheet> {
         unitPrice: price,
         method: _method,
         customerName: onCredit ? customer : null,
-        paidNow: onCredit ? paidNow : null,
+        // Only when changed here, so a correction from another phone that
+        // arrives while the sheet is open is kept.
+        paidNow: onCredit && paidNow != widget.sale.paidNow ? paidNow : null,
       );
       navigator.pop(true);
     } on NotEnoughStock catch (e) {

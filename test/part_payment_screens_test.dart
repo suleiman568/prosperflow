@@ -111,6 +111,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('Only ₦35,000 is left now'), findsOneWidget);
       expect((await store.watchCredits().first).single.balance, 35000);
+
+      await tester.enterText(_amount, '35000');
+      await tester.tap(find.text('Save payment'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Fully paid'), findsOneWidget);
     });
 
     testWidgets('a double tap records one payment', (tester) async {

@@ -15,6 +15,7 @@ import '../../widgets/primary_button.dart';
 /// Takes a payment, in full or in part, on [credit]. Works offline and needs
 /// no PIN: whoever is in the shop has to be able to take the money.
 Future<void> showRecordPayment(BuildContext context, Credit credit) async {
+  final store = AppScope.of(context);
   final paid = await showModalBottomSheet<int>(
     context: context,
     isScrollControlled: true,
@@ -26,9 +27,13 @@ Future<void> showRecordPayment(BuildContext context, Credit credit) async {
     ),
     builder: (_) => _RecordPaymentSheet(credit: credit),
   );
-  if (paid == null || !context.mounted) return;
+  if (paid == null) return;
+  // Read again: another phone's payment may have arrived meanwhile.
+  final left = (await store.watchOwedCredits().first)
+      .where((c) => c.saleId == credit.saleId)
+      .fold(0, (sum, c) => sum + c.balance);
+  if (!context.mounted) return;
   AppHaptics.success();
-  final left = credit.balance - paid;
   showAppToast(
     context,
     '✅ ${formatNaira(paid)} received from ${credit.customerName}. '
