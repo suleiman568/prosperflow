@@ -163,7 +163,7 @@ void main() {
         method: PaymentMethod.credit,
         customerName: 'Isah',
       );
-      await store.markCreditPaid(sale);
+      await store.payInFull(sale);
       await store.deleteSale(sale);
       await store.addStock(product, 24);
       await store.reduceStock(

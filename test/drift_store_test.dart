@@ -7,6 +7,8 @@ import 'package:prosperflow/src/data/db/app_database.dart';
 import 'package:prosperflow/src/data/drift_store.dart';
 import 'package:prosperflow/src/data/models.dart';
 
+import 'helpers.dart';
+
 import 'seed_data.dart';
 
 void main() {
@@ -163,7 +165,7 @@ void main() {
     final creditBefore = bucket(PaymentMethod.credit);
     final cashBefore = bucket(PaymentMethod.cash);
 
-    await store.markCreditPaid(credit.saleId);
+    await store.payInFull(credit.saleId);
 
     expect(
       await store.watchOwedCredits().first,

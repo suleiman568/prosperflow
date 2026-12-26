@@ -85,7 +85,7 @@ void main() {
   ) async {
     usePhoneSurface(tester, height: 1700);
     final store = fixtureStore();
-    await store.markCreditPaid('c1'); // ₦18,400 collected
+    await store.payInFull('c1'); // ₦18,400 collected
     await pumpWithStore(tester, const ReportsScreen(), store: store);
     await tester.pump();
 

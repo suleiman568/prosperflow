@@ -6,25 +6,24 @@ import '../../data/app_scope.dart';
 import '../../data/models.dart';
 import '../../theme/tokens.dart';
 import '../../utils/dates.dart';
-import '../../utils/haptics.dart';
 import '../../utils/naira.dart';
 import '../../widgets/app_card.dart';
 import '../../widgets/money_text.dart';
 import '../../widgets/app_tab_bar.dart';
 import '../../widgets/pressable.dart';
 import '../../widgets/header_back_button.dart';
-import '../../widgets/app_toast.dart';
 import '../../widgets/error_state.dart';
 import '../../widgets/screen_title.dart';
 import '../../widgets/skeleton.dart';
 import '../../widgets/restoring_state.dart';
 import '../../widgets/sync_widgets.dart';
+import 'record_payment_sheet.dart';
 
 /// Screen 7 — Outstanding Credits.
 ///
 /// Orange total banner; per-customer cards (name, product × qty, sale date,
-/// orange amount, green "Mark as Paid" button that removes the card); empty
-/// state "All credits collected!" once nothing is owed.
+/// what is left to pay, and "Record payment"); empty state "All credits
+/// collected!" once nothing is owed.
 class CreditsScreen extends StatefulWidget {
   const CreditsScreen({super.key, this.clock = DateTime.now});
 
@@ -70,16 +69,6 @@ class _CreditsScreenState extends State<CreditsScreen> {
 
   void _retry() {
     if (mounted) setState(() => _retryTick++);
-  }
-
-  Future<void> _markPaid(Credit credit) async {
-    await AppScope.of(context).markCreditPaid(credit.saleId);
-    if (!mounted) return;
-    AppHaptics.success();
-    showAppToast(
-      context,
-      '✅ ${formatNaira(credit.balance)} collected from ${credit.customerName}',
-    );
   }
 
   @override
@@ -165,7 +154,8 @@ class _CreditsScreenState extends State<CreditsScreen> {
                           const SizedBox(height: AppShape.cardGap),
                           _CreditCard(
                             credit: credit,
-                            onMarkPaid: () => _markPaid(credit),
+                            onRecordPayment: () =>
+                                showRecordPayment(context, credit),
                             clock: widget.clock,
                           ),
                         ],
@@ -302,16 +292,17 @@ class _SkeletonCreditCard extends StatelessWidget {
 class _CreditCard extends StatelessWidget {
   const _CreditCard({
     required this.credit,
-    required this.onMarkPaid,
+    required this.onRecordPayment,
     required this.clock,
   });
 
   final Credit credit;
-  final VoidCallback onMarkPaid;
+  final VoidCallback onRecordPayment;
   final DateTime Function() clock;
 
   @override
   Widget build(BuildContext context) {
+    final paid = credit.paidNow + credit.paid;
     return Container(
       decoration: BoxDecoration(
         color: AppColors.surface,
@@ -327,32 +318,57 @@ class _CreditCard extends StatelessWidget {
             Expanded(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(12, 14, 16, 14),
-                child: Row(
+                child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Text(
                             credit.customerName,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
                             style: AppText.style(
                               FontWeight.w700,
                               14,
                               AppColors.textPrimary,
                             ),
                           ),
-                          const SizedBox(height: 3),
-                          Text(credit.product, style: AppText.caption),
-                          const SizedBox(height: 2),
-                          Text(
-                            'Sold: ${formatDayMonthYear(credit.soldAt)}',
-                            style: AppText.caption,
+                        ),
+                        const SizedBox(width: AppShape.gapMd),
+                        Text(
+                          formatNaira(credit.balance),
+                          style: AppText.style(
+                            FontWeight.w800,
+                            16,
+                            AppColors.credit,
                           ),
-                          const SizedBox(height: 2),
-                          // Debt age at a glance — turns red once a credit has
-                          // been outstanding long enough to chase (30+ days).
-                          Text(
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Text(credit.product, style: AppText.caption),
+                    if (paid > 0) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        '${formatNaira(paid)} paid of '
+                        '${formatNaira(credit.amount + credit.paidNow)}',
+                        style: AppText.caption,
+                      ),
+                    ],
+                    const SizedBox(height: 2),
+                    Text(
+                      'Sold: ${formatDayMonthYear(credit.soldAt)}',
+                      style: AppText.caption,
+                    ),
+                    const SizedBox(height: AppShape.gapSm),
+                    Row(
+                      children: [
+                        // Debt age at a glance — turns red once a credit has
+                        // been outstanding long enough to chase (30+ days).
+                        Expanded(
+                          child: Text(
                             owedLabel(credit.soldAt, now: clock()),
                             style: AppText.style(
                               FontWeight.w700,
@@ -362,53 +378,29 @@ class _CreditCard extends StatelessWidget {
                                   : AppColors.credit,
                             ),
                           ),
-                        ],
-                      ),
-                    ),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Text(
-                          formatNaira(credit.balance),
-                          style: AppText.style(
-                            FontWeight.w800,
-                            14,
-                            AppColors.credit,
-                          ),
                         ),
-                        const SizedBox(height: 6),
+                        const SizedBox(width: AppShape.gapSm),
                         Pressable(
-                          onTap: onMarkPaid,
-                          semanticLabel: 'Mark as paid',
+                          onTap: onRecordPayment,
+                          semanticLabel:
+                              'Record payment from ${credit.customerName}',
                           child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 6,
-                            ),
+                            height: 44,
+                            alignment: Alignment.center,
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
                             decoration: BoxDecoration(
-                              color: AppColors.positive,
+                              color: AppColors.positiveTint,
                               borderRadius: BorderRadius.circular(
                                 AppShape.controlRadius,
                               ),
                             ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(
-                                  Icons.check,
-                                  size: 12,
-                                  color: Colors.white,
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  'Mark as Paid',
-                                  style: AppText.style(
-                                    FontWeight.w700,
-                                    11,
-                                    Colors.white,
-                                  ),
-                                ),
-                              ],
+                            child: Text(
+                              'Record payment',
+                              style: AppText.style(
+                                FontWeight.w700,
+                                13,
+                                AppColors.positive,
+                              ),
                             ),
                           ),
                         ),

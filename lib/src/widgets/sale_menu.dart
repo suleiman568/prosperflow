@@ -9,6 +9,7 @@ import '../utils/haptics.dart';
 import '../utils/naira.dart';
 import '../utils/qty.dart';
 import 'app_toast.dart';
+import 'balance_owed.dart';
 import 'choice_pill.dart';
 import 'deletable_card.dart';
 import 'discard_dialog.dart';
@@ -122,6 +123,9 @@ class _EditSaleSheetState extends State<_EditSaleSheet> {
   late final _customer = TextEditingController(
     text: widget.sale.customerName ?? '',
   );
+  late final _paidNow = TextEditingController(
+    text: widget.sale.paidNow > 0 ? groupDigits('${widget.sale.paidNow}') : '',
+  );
   late PaymentMethod _method = widget.sale.method;
   bool _saving = false;
   String? _error;
@@ -131,6 +135,7 @@ class _EditSaleSheetState extends State<_EditSaleSheet> {
     _qty.dispose();
     _price.dispose();
     _customer.dispose();
+    _paidNow.dispose();
     super.dispose();
   }
 
@@ -138,7 +143,8 @@ class _EditSaleSheetState extends State<_EditSaleSheet> {
       parseQty(_qty.text) != widget.sale.qty ||
       parseAmount(_price.text) != widget.sale.unitPrice ||
       _method != widget.sale.method ||
-      _customer.text.trim() != (widget.sale.customerName ?? '');
+      _customer.text.trim() != (widget.sale.customerName ?? '') ||
+      (parseAmount(_paidNow.text) ?? 0) != widget.sale.paidNow;
 
   Future<void> _submit() async {
     if (_saving) return;
@@ -155,6 +161,13 @@ class _EditSaleSheetState extends State<_EditSaleSheet> {
     }
     if (_method == PaymentMethod.credit && customer.isEmpty) {
       setState(() => _error = "Type the customer's name for a credit sale");
+      return;
+    }
+    final onCredit = _method == PaymentMethod.credit;
+    final paidNow = onCredit ? parseAmount(_paidNow.text) ?? 0 : 0;
+    final paidNowError = paidNowProblem(paidNow, (qty * price).round());
+    if (paidNowError != null) {
+      setState(() => _error = paidNowError);
       return;
     }
     final store = AppScope.of(context);
@@ -175,11 +188,19 @@ class _EditSaleSheetState extends State<_EditSaleSheet> {
         qty: qty,
         unitPrice: price,
         method: _method,
-        customerName: _method == PaymentMethod.credit ? customer : null,
+        customerName: onCredit ? customer : null,
+        // Only when changed here, so a correction from another phone that
+        // arrives while the sheet is open is kept.
+        paidNow: onCredit && paidNow != widget.sale.paidNow ? paidNow : null,
       );
       navigator.pop(true);
     } on NotEnoughStock catch (e) {
       _fail('Only ${formatQty(e.available)} available for this sale');
+    } on LessThanPaid catch (e) {
+      _fail(
+        'The customer already paid ${formatNaira(e.paid)} on this sale. '
+        "It can't be less than that",
+      );
     } catch (_) {
       _fail("Couldn't save the sale. Please try again.");
     }
@@ -285,7 +306,19 @@ class _EditSaleSheetState extends State<_EditSaleSheet> {
                     key: const Key('edit-sale-customer'),
                     hint: 'Chioma Ojo',
                     controller: _customer,
+                    textInputAction: TextInputAction.next,
+                  ),
+                ),
+                const SizedBox(height: AppShape.cardGap),
+                _Field(
+                  label: 'PAID WHEN SOLD (₦), IF ANY',
+                  child: FilledInput(
+                    key: const Key('edit-sale-paid-now'),
+                    hint: '0',
+                    controller: _paidNow,
+                    groupThousands: true,
                     textInputAction: TextInputAction.done,
+                    onChanged: (_) => setState(() {}),
                   ),
                 ),
               ],

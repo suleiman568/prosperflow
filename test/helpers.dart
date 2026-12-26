@@ -18,6 +18,31 @@ const undoV13 = '''
   ALTER TABLE sales DROP COLUMN paid_now;
 ''';
 
+extension PayInFull on DataStore {
+  /// Collects everything still owed on a credit.
+  Future<void> payInFull(String saleId) async {
+    final credit = (await watchCredits().first).firstWhere(
+      (c) => c.saleId == saleId,
+    );
+    await recordPayment(saleId, credit.balance);
+  }
+}
+
+/// Records a payment through the sheet, from the first credit on screen: all
+/// of it, or [amount].
+Future<void> recordPaymentOnFirst(WidgetTester tester, {String? amount}) async {
+  await tester.tap(find.text('Record payment').first);
+  await tester.pumpAndSettle();
+  if (amount == null) {
+    await tester.tap(find.text('All of it'));
+  } else {
+    await tester.enterText(find.byKey(const Key('payment-amount')), amount);
+  }
+  await tester.pump();
+  await tester.tap(find.text('Save payment'));
+  await tester.pumpAndSettle();
+}
+
 const palm = Product(
   id: 'p1',
   name: 'Palm Oil (25L)',

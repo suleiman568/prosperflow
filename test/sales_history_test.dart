@@ -385,7 +385,7 @@ void main() {
       final credit = (await store.watchOwedCredits().first).firstWhere(
         (c) => c.customerName == 'Ngozi',
       );
-      await store.markCreditPaid(credit.saleId);
+      await store.payInFull(credit.saleId);
 
       await pumpWithStore(tester, const ReportsScreen(), store: store);
       await tester.pump();

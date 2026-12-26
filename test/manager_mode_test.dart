@@ -5,6 +5,8 @@ import 'package:prosperflow/src/data/memory_store.dart';
 import 'package:prosperflow/src/data/models.dart';
 import 'package:prosperflow/src/manager/manager_lock.dart';
 import 'package:prosperflow/src/manager/manager_pin.dart';
+import 'package:prosperflow/src/widgets/filled_input.dart';
+import 'package:prosperflow/src/widgets/sale_menu.dart';
 import 'package:prosperflow/src/screens/credits/credits_screen.dart';
 import 'package:prosperflow/src/screens/expenses/expenses_screen.dart';
 import 'package:prosperflow/src/screens/manager/manager_screen.dart';
@@ -264,13 +266,12 @@ void main() {
     );
   });
 
-  testWidgets('marking a credit paid needs no PIN and shows in the history', (
+  testWidgets('recording a payment needs no PIN and shows in the history', (
     tester,
   ) async {
     final store = await pump(tester, const CreditsScreen());
     await store.savePhoneName('Front counter');
-    await tester.tap(find.textContaining('Mark as Paid').first);
-    await tester.pumpAndSettle();
+    await recordPaymentOnFirst(tester);
     expect(pinDialog, findsNothing);
 
     await pumpWithStore(
@@ -306,6 +307,56 @@ void main() {
       await tester.tap(find.text(item));
       await tester.pumpAndSettle();
     }
+
+    testWidgets('a credit sale can have what was paid when sold corrected, but '
+        'not come to less than was paid', (tester) async {
+      final store = await pump(tester, const ReportsScreen());
+      await store.recordSale(
+        productId: 'p1',
+        qty: 1,
+        method: PaymentMethod.credit,
+        fulfilment: Fulfilment.walkIn,
+        paidNow: 2000,
+        customerName: 'Musa',
+      );
+      Future<Credit> credit() async => (await store.watchCredits().first)
+          .firstWhere((c) => c.customerName == 'Musa');
+      await store.recordPayment((await credit()).saleId, 3000);
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Palm Oil (25L)').last,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Palm Oil (25L)').last);
+      await tester.pumpAndSettle();
+      final id = (await credit()).saleId;
+      final menu = find.byWidgetPredicate(
+        (w) => w is SaleMenu && w.saleId == id,
+      );
+      await tester.ensureVisible(menu);
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit sale'));
+      await tester.pumpAndSettle();
+      await typePin(tester, pin);
+      final paidNow = find.byKey(const Key('edit-sale-paid-now'));
+      expect(tester.widget<FilledInput>(paidNow).controller!.text, '2,000');
+
+      await tester.enterText(paidNow, '1000');
+      await tester.enterText(find.byKey(const Key('edit-sale-price')), '3500');
+      await tester.tap(find.text('Save Changes'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('already paid ₦4,000'), findsOneWidget);
+
+      await tester.enterText(find.byKey(const Key('edit-sale-price')), '9000');
+      await tester.tap(find.text('Save Changes'));
+      await tester.pumpAndSettle();
+      expect(
+        ((await credit()).paidNow, (await credit()).balance),
+        (1000, 5000),
+      );
+    });
 
     testWidgets('editing from Reports corrects the sale', (tester) async {
       final store = await pump(tester, const ReportsScreen());

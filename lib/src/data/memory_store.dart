@@ -662,13 +662,6 @@ class MemoryStore implements DataStore {
     _notify();
   }
 
-  @override
-  Future<void> markCreditPaid(String saleId) async {
-    final credit = _liveCredit(saleId);
-    if (credit == null || credit.isPaid) return;
-    await recordPayment(saleId, credit.balance);
-  }
-
   void _addPayment(String saleId, int amount, DateTime paidAt) => _payments.add(
     CreditPayment(
       id: _uuid.v4(),
