@@ -293,7 +293,13 @@ void main() {
       tester,
     ) async {
       final store = await open(tester);
-      for (final (field, typed) in [(name, 'rab'), (phone, '4127')]) {
+      for (final (field, typed) in [
+        (name, 'rab'),
+        (phone, '4127'),
+        (phone, '0803'),
+        (phone, '+234 803 4'),
+        (phone, '2348034127781'),
+      ]) {
         await tester.enterText(field, typed);
         await tester.pump();
         expect(find.text('Owes ₦4,500'), findsOneWidget, reason: typed);
