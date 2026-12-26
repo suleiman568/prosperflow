@@ -90,6 +90,9 @@ class Sales extends Table {
   /// and on credits with nothing paid up front.
   IntColumn get paidNow => integer().nullable()();
 
+  /// How [paidNow] was paid (v14). Null when nothing was.
+  TextColumn get paidNowMethod => textEnum<PaymentMethod>().nullable()();
+
   /// A deleted sale (v11) stays as a row, so the deletion syncs like any other
   /// change and stock history can still say it happened. Every total, report
   /// and stock count leaves it out.
@@ -193,6 +196,10 @@ class CreditPayments extends Table {
   /// The credit it pays off.
   TextColumn get saleId => text()();
   IntColumn get amount => integer()();
+
+  /// Cash, transfer or POS (v14).
+  TextColumn get method =>
+      textEnum<PaymentMethod>().withDefault(const Constant('cash'))();
 
   /// The name of the shop phone it was recorded on, at the time.
   TextColumn get phone => text()();
@@ -360,7 +367,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
   @override
-  int get schemaVersion => 13;
+  int get schemaVersion => 14;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -459,6 +466,7 @@ class AppDatabase extends _$AppDatabase {
             newColumns: [
               sales.receiptId,
               sales.paidNow,
+              sales.paidNowMethod,
               sales.deleted,
               sales.updatedAt,
             ],
@@ -508,6 +516,20 @@ class AppDatabase extends _$AppDatabase {
           "DELETE FROM meta WHERE key LIKE 'cursor:%:sale' "
           "OR key LIKE 'cursor:%:credit'",
         );
+      }
+      if (from < 14) {
+        // v14: how money from credit customers was paid. Anything taken before
+        // counts as cash.
+        if (from >= 8) await m.addColumn(sales, sales.paidNowMethod);
+        // From below v13 the table was just created with today's definition,
+        // and sales are already fetched again.
+        if (from == 13) {
+          await m.addColumn(creditPayments, creditPayments.method);
+          await customStatement(
+            "DELETE FROM meta WHERE key LIKE 'cursor:%:sale' "
+            "OR key LIKE 'cursor:%:credit_payment'",
+          );
+        }
       }
     },
   );

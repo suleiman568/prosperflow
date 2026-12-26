@@ -146,10 +146,10 @@ Future<Uint8List> buildReportPdf(
           cellStyle: const pw.TextStyle(fontSize: 9),
           cellAlignments: {1: pw.Alignment.centerRight},
         ),
-        if (bundle.report.creditCash > 0) ...[
+        if (bundle.report.fromCredit.isNotEmpty) ...[
           pw.SizedBox(height: 4),
           pw.Text(
-            'Cash includes ${formatNaira(bundle.report.creditCash)} from '
+            'Includes ${describeByMethod(bundle.report.fromCredit).join(', ')} from '
             'credit customers. Credit is what is still owed on these sales.',
             style: const pw.TextStyle(fontSize: 8),
           ),
@@ -215,7 +215,7 @@ Future<Uint8List> buildReportPdf(
           ),
           pw.SizedBox(height: 4),
           pw.TableHelper.fromTextArray(
-            headers: ['Date', 'Customer', 'For', 'Phone', 'Amount'],
+            headers: ['Date', 'Customer', 'For', 'Phone', 'Method', 'Amount'],
             data: [
               for (final (:credit, :payment) in bundle.creditPayments)
                 [
@@ -223,6 +223,7 @@ Future<Uint8List> buildReportPdf(
                   credit.customerName,
                   credit.product,
                   payment.phone,
+                  payment.method.name,
                   formatNaira(payment.amount),
                 ],
             ],
@@ -231,7 +232,7 @@ Future<Uint8List> buildReportPdf(
               fontWeight: pw.FontWeight.bold,
             ),
             cellStyle: const pw.TextStyle(fontSize: 8),
-            cellAlignments: {4: pw.Alignment.centerRight},
+            cellAlignments: {5: pw.Alignment.centerRight},
           ),
         ],
         pw.SizedBox(height: 14),

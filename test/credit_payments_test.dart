@@ -24,6 +24,7 @@ Future<String> sellOnCredit(
   DataStore store, {
   int total = 50000,
   int paidNow = 0,
+  PaymentMethod paidNowMethod = PaymentMethod.cash,
   String customer = 'Musa',
   String? phone,
 }) async {
@@ -44,6 +45,7 @@ Future<String> sellOnCredit(
     fulfilment: Fulfilment.walkIn,
     unitPrice: total,
     paidNow: paidNow,
+    paidNowMethod: paidNowMethod,
     customerName: customer,
     customerPhone: phone,
   );
@@ -263,9 +265,11 @@ void main() {
             (20000, 10000, 20000),
           );
           final report = await store.watchReport(ReportPeriod.all).first;
-          expect((report.salesTotal, report.creditCash), (50000, 30000));
+          expect(report.salesTotal, 50000);
+          expect(report.fromCredit, {PaymentMethod.cash: 30000});
           final today = await store.watchTodayHistory().first;
-          expect((today.creditPayments, today.creditPaid), (1, 10000));
+          expect(today.creditPayments, 1);
+          expect(today.creditPaid, {PaymentMethod.cash: 10000});
           expect(today.groups.single.entries.single.owed, 20000);
           expect(
             {for (final b in report.paymentBuckets) b.method: b.amount},
@@ -278,6 +282,75 @@ void main() {
           );
         },
       );
+
+      test('money lands where it was paid: cash, transfer or POS', () async {
+        final sale = await sellOnCredit(
+          store,
+          paidNow: 5000,
+          paidNowMethod: PaymentMethod.transfer,
+        );
+        await store.recordPayment([sale], 10000);
+        await store.recordPayment([sale], 8000, method: PaymentMethod.pos);
+        await store.recordPayment([sale], 7000, method: PaymentMethod.transfer);
+        Future<Map<PaymentMethod, int>> buckets() async => {
+          for (final b
+              in (await store.watchReport(ReportPeriod.all).first)
+                  .paymentBuckets)
+            b.method: b.amount,
+        };
+        expect(await buckets(), {
+          PaymentMethod.cash: 10000,
+          PaymentMethod.transfer: 12000,
+          PaymentMethod.pos: 8000,
+          PaymentMethod.credit: 20000,
+        });
+        expect((await store.watchTodayHistory().first).creditPaid, {
+          PaymentMethod.cash: 10000,
+          PaymentMethod.pos: 8000,
+          PaymentMethod.transfer: 7000,
+        });
+        final receipt = (await store.receiptForSale(sale))!;
+        expect(receipt.paidNowMethod, PaymentMethod.transfer);
+        final csv = buildReportCsv(await store.exportBundle(ReportPeriod.all));
+        expect(csv, contains('"From credit customers, Transfer (₦)",12000'));
+        expect(csv, contains(',5000,transfer,20000'));
+
+        // Picked wrong: only the method changes, and the log says so.
+        final wrong = (await creditOf(
+          store,
+          sale,
+        )).payments.firstWhere((p) => p.amount == 10000);
+        await store.editPayment(wrong, 10000, method: PaymentMethod.pos);
+        expect(
+          (await store.watchMoneyHistory(limit: 9).first).map((e) => e.title),
+          contains('Musa (was ₦10,000 Cash, now POS)'),
+        );
+        await store.updateSale(
+          saleId: sale,
+          qty: 1,
+          unitPrice: 50000,
+          method: PaymentMethod.credit,
+          paidNowMethod: PaymentMethod.cash,
+        );
+        expect(await buckets(), {
+          PaymentMethod.cash: 5000,
+          PaymentMethod.transfer: 7000,
+          PaymentMethod.pos: 18000,
+          PaymentMethod.credit: 20000,
+        });
+
+        for (final refused in [
+          () => store.recordPayment([sale], 1, method: PaymentMethod.credit),
+          () => store.editPayment(wrong, 1, method: PaymentMethod.credit),
+          () => sellOnCredit(
+            store,
+            paidNow: 1,
+            paidNowMethod: PaymentMethod.credit,
+          ),
+        ]) {
+          await expectLater(refused(), throwsArgumentError);
+        }
+      });
 
       test('payments can be corrected and deleted, and the log keeps every '
           'step', () async {
@@ -476,13 +549,14 @@ void main() {
       now: now,
     );
     expect(today.isEmpty, isFalse);
-    expect((today.revenue, today.creditPaid), (0, 1000));
+    expect(today.revenue, 0);
+    expect(today.creditPaid, {PaymentMethod.cash: 1000});
 
     final csv = buildReportCsv(bundle(ReportPeriod.week));
-    expect(csv, contains('Cash from credit customers (₦),42000'));
+    expect(csv, contains('"From credit customers, Cash (₦)",42000'));
     expect(
       csv,
-      contains('2026-12-23,15:00,Musa,Mangyada 25ltr × 1,20000,Counter'),
+      contains('2026-12-23,15:00,Musa,Mangyada 25ltr × 1,20000,cash,Counter'),
     );
     expect(csv.split('CREDIT PAYMENTS').last, isNot(contains(',10000,')));
   });
@@ -687,6 +761,43 @@ void main() {
       );
     });
 
+    test('how it was paid reaches the other phone, and so does a '
+        'correction', () async {
+      final id = await sellOnCredit(
+        front.store,
+        paidNow: 20000,
+        paidNowMethod: PaymentMethod.pos,
+      );
+      await front.store.recordPayment(
+        [id],
+        10000,
+        method: PaymentMethod.transfer,
+      );
+      await bothSync();
+      var credit = await creditOf(back.store, id);
+      expect(credit.paidNowMethod, PaymentMethod.pos);
+      expect(credit.payments.single.method, PaymentMethod.transfer);
+
+      await back.store.editPayment(
+        credit.payments.single,
+        10000,
+        method: PaymentMethod.cash,
+      );
+      await back.store.updateSale(
+        saleId: id,
+        qty: 1,
+        unitPrice: 50000,
+        method: PaymentMethod.credit,
+        paidNowMethod: PaymentMethod.transfer,
+      );
+      await back.sync();
+      await front.sync();
+      credit = await creditOf(front.store, id);
+      expect(credit.paidNowMethod, PaymentMethod.transfer);
+      expect(credit.payments.single.method, PaymentMethod.cash);
+      expect(credit.balance, 20000);
+    });
+
     test('a payment waits for its sale', () async {
       final late = await sellOnCredit(front.store);
       await front.store.recordPayment([late], 5000);
@@ -757,5 +868,30 @@ void main() {
       server.tables['credit_payment']!.values.single,
       containsPair('amount', 23000),
     );
+  });
+
+  test('v13 → v14: payments already taken count as cash', () async {
+    final dir = await Directory.systemTemp.createTemp('prosperflow_v14');
+    final file = File('${dir.path}/app.db');
+    addTearDown(() => dir.delete(recursive: true));
+    final setup = AppDatabase(NativeDatabase(file));
+    final old = DriftStore(setup);
+    await old.bindToTrader('trader-a');
+    final sale = await sellOnCredit(old, paidNow: 20000);
+    await old.recordPayment([sale], 10000);
+    await setup.close();
+    sqlite.sqlite3.open(file.path)
+      ..execute('''
+        ALTER TABLE credit_payments DROP COLUMN method;
+        ALTER TABLE sales DROP COLUMN paid_now_method;
+        PRAGMA user_version = 13;
+      ''')
+      ..dispose();
+
+    final phone = Phone(SharedServer(), file: NativeDatabase(file));
+    final credit = await creditOf(phone.store, sale);
+    expect((credit.paidNow, credit.balance), (20000, 20000));
+    expect(credit.paidNowMethod, PaymentMethod.cash);
+    expect(credit.payments.single.method, PaymentMethod.cash);
   });
 }

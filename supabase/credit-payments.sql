@@ -2,7 +2,7 @@
 -- log of payments and expenses (activity_log). A new project runs schema.sql
 -- instead, which includes all of this.
 --
--- Adds two empty columns and one table. No existing row is changed. Safe to
+-- Adds three empty columns and one table. No existing row is changed. Safe to
 -- run twice. All or nothing: if any line fails, none of it is applied.
 
 begin;
@@ -10,6 +10,11 @@ begin;
 -- Naira paid at the till on a credit sale. Only the rest is owed.
 alter table public.sales
   add column if not exists paid_now integer check (paid_now >= 0);
+
+-- How that was paid.
+alter table public.sales
+  add column if not exists paid_now_method text
+  check (paid_now_method in ('cash', 'transfer', 'pos'));
 
 -- The customer's phone number, if given.
 alter table public.credits
@@ -22,6 +27,8 @@ create table if not exists public.credit_payments (
   trader_id uuid not null references auth.users (id) on delete cascade,
   sale_id uuid not null,             -- the credit it pays off
   amount integer not null check (amount > 0), -- whole naira
+  method text not null default 'cash'
+    check (method in ('cash', 'transfer', 'pos')),
   phone text not null,               -- the shop phone it was recorded on
   paid_at timestamptz not null,      -- device clock
   updated_at timestamptz not null default now(),

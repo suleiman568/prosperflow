@@ -87,6 +87,7 @@ class MemoryStore implements DataStore {
       soldAt: sale.soldAt,
       receiptId: sale.receiptId,
       paidNow: sale.paidNow,
+      paidNowMethod: sale.paidNowMethod,
     );
   }
 
@@ -238,6 +239,7 @@ class MemoryStore implements DataStore {
     required Fulfilment fulfilment,
     int? unitPrice,
     int paidNow = 0,
+    PaymentMethod paidNowMethod = PaymentMethod.cash,
     String? customerName,
     String? customerPhone,
     String? location,
@@ -250,6 +252,7 @@ class MemoryStore implements DataStore {
     final total = (qty * price).round();
     final onCredit = method == PaymentMethod.credit;
     final owed = onCredit ? creditAmount(total: total, paidNow: paidNow) : 0;
+    if (onCredit && paidNow > 0) checkPaidBy(paidNowMethod);
     final saleId = _uuid.v4();
     final receiptId = _uuid.v4();
     _receipts[receiptId] = formatReceiptNumber('MEM0', ++_receiptSeq);
@@ -271,6 +274,7 @@ class MemoryStore implements DataStore {
         soldAt: now,
         receiptId: receiptId,
         paidNow: onCredit ? paidNow : 0,
+        paidNowMethod: paidNowMethod,
       ),
     );
     _moveStock(productId, -qty);
@@ -361,6 +365,7 @@ class MemoryStore implements DataStore {
     required int unitPrice,
     required PaymentMethod method,
     int? paidNow,
+    PaymentMethod? paidNowMethod,
     String? customerName,
     String? customerPhone,
   }) async {
@@ -373,6 +378,8 @@ class MemoryStore implements DataStore {
     final customer = customerName ?? before.customerName;
     final onCredit = method == PaymentMethod.credit;
     final upFront = onCredit ? paidNow ?? before.paidNow : 0;
+    final upFrontBy = paidNowMethod ?? before.paidNowMethod;
+    checkPaidBy(upFrontBy);
     if (onCredit) {
       final amount = creditAmount(total: total, paidNow: upFront);
       final stored = _credits.where((c) => c.saleId == saleId).firstOrNull;
@@ -408,6 +415,7 @@ class MemoryStore implements DataStore {
       soldAt: before.soldAt,
       receiptId: before.receiptId,
       paidNow: upFront,
+      paidNowMethod: upFront > 0 ? upFrontBy : PaymentMethod.cash,
     );
     _saleChanges[saleId] = DateTime.now();
     _moveStock(before.productId, before.qty - qty);
@@ -642,6 +650,7 @@ class MemoryStore implements DataStore {
               final sale => sale.total - sale.paidNow,
             },
             paidNow: sales[credit.saleId]?.paidNow,
+            paidNowMethod: sales[credit.saleId]?.paidNowMethod,
             recorded: _paymentsOn(credit.saleId),
           ),
     ]..sort((a, b) => b.soldAt.compareTo(a.soldAt));
@@ -661,28 +670,32 @@ class MemoryStore implements DataStore {
       _watch(() => _liveCredits().where((c) => !c.isPaid).toList());
 
   @override
-  Future<void> recordPayment(List<String> saleIds, int amount) async {
+  Future<void> recordPayment(
+    List<String> saleIds,
+    int amount, {
+    PaymentMethod method = PaymentMethod.cash,
+  }) async {
+    checkPaidBy(method);
     final debts = oldestFirst([
       for (final id in saleIds.toSet()) _creditOf(id),
     ]);
     checkPayment(amount, debts.fold(0, (sum, c) => sum + c.balance));
     final now = DateTime.now();
     for (final (credit, share) in spreadPayment(debts, amount)) {
-      _addPayment(credit.saleId, share, now);
+      _payments.add(
+        CreditPayment(
+          id: _uuid.v4(),
+          saleId: credit.saleId,
+          amount: share,
+          method: method,
+          phone: _phoneName,
+          paidAt: now,
+        ),
+      );
       _logMoney(MoneyEventKind.creditPaid, share, credit.customerName, now);
     }
     _notify();
   }
-
-  void _addPayment(String saleId, int amount, DateTime paidAt) => _payments.add(
-    CreditPayment(
-      id: _uuid.v4(),
-      saleId: saleId,
-      amount: amount,
-      phone: _phoneName,
-      paidAt: paidAt,
-    ),
-  );
 
   /// Turns a "Mark as Paid" that came with the starting data into a payment of
   /// its own. The rule is DriftStore's.
@@ -695,6 +708,7 @@ class MemoryStore implements DataStore {
           id: mark.id,
           saleId: mark.saleId,
           amount: mark.amount,
+          method: mark.method,
           phone: mark.phone,
           paidAt: mark.paidAt,
         ),
@@ -712,26 +726,33 @@ class MemoryStore implements DataStore {
   }
 
   @override
-  Future<void> editPayment(CreditPayment payment, int amount) async {
+  Future<void> editPayment(
+    CreditPayment payment,
+    int amount, {
+    PaymentMethod? method,
+  }) async {
     final credit = _creditOf(payment.saleId);
     final current = credit.payments
         .where((p) => p.id == payment.id)
         .firstOrNull;
     if (current == null) throw StateError('No payment ${payment.id}');
     checkPayment(amount, mostForPayment(credit, current));
-    if (amount == current.amount) return;
+    final by = method ?? current.method;
+    checkPaidBy(by);
+    if (amount == current.amount && by == current.method) return;
     _writeDownMark(credit);
     _payments[_payments.indexWhere((p) => p.id == current.id)] = CreditPayment(
       id: current.id,
       saleId: current.saleId,
       amount: amount,
+      method: by,
       phone: current.phone,
       paidAt: current.paidAt,
     );
     _logMoney(
       MoneyEventKind.paymentEdited,
       amount,
-      paymentEditTitle(credit, current),
+      paymentEditTitle(credit, current, by),
       DateTime.now(),
     );
     _notify();

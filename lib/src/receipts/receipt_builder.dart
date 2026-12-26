@@ -35,6 +35,7 @@ Receipt receiptFromSales({
     method: first.method,
     customerName: first.customerName,
     amountPaid: ordered.fold(0, (sum, sale) => sum + _paidOn(sale)),
+    paidNowMethod: first.paidNowMethod,
     paidLater: paidLater,
     lines: [for (final sale in ordered) lineOf(sale)],
   );
@@ -52,6 +53,7 @@ Receipt legacyReceipt(Sale sale, {int paidLater = 0}) => Receipt(
   method: sale.method,
   customerName: sale.customerName,
   amountPaid: _paidOn(sale),
+  paidNowMethod: sale.paidNowMethod,
   paidLater: paidLater,
   lines: [lineOf(sale)],
 );

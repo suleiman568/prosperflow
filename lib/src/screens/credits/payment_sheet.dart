@@ -12,6 +12,7 @@ import '../../widgets/choice_pill.dart';
 import '../../widgets/discard_dialog.dart';
 import '../../widgets/filled_input.dart';
 import '../../widgets/money_text.dart';
+import '../../widgets/paid_by.dart';
 import '../../widgets/primary_button.dart';
 
 /// Takes a payment, in full or in part, on [debts] of one customer: the
@@ -37,13 +38,14 @@ Future<void> showRecordPayment(
       figure: owed,
       most: owed,
       saveLabel: 'Save payment',
-      onSave: (_, amount) async {
-        await store.recordPayment(ids.toList(), amount);
+      onSave: (_, amount, method) async {
+        await store.recordPayment(ids.toList(), amount, method: method);
         return true;
       },
     ),
   );
   if (paid == null) return;
+  final (amount, method) = paid;
   // Read again: another phone's payment may have arrived meanwhile.
   final left = (await store.watchOwedCredits().first)
       .where((c) => ids.contains(c.saleId))
@@ -52,19 +54,20 @@ Future<void> showRecordPayment(
   AppHaptics.success();
   showAppToast(
     context,
-    '✅ ${formatNaira(paid)} received from $customer. '
+    '✅ ${formatNaira(amount)} received from $customer'
+    '${method == PaymentMethod.cash ? '' : ' by ${paymentMethodLabel(method)}'}. '
     '${left > 0 ? '${formatNaira(left)} left' : 'Fully paid'}',
   );
 }
 
-/// Corrects the amount of [payment] on [credit], after the manager PIN.
+/// Corrects the amount or method of [payment] on [credit], after the manager PIN.
 Future<void> showEditPayment(
   BuildContext context,
   Credit credit,
   CreditPayment payment,
 ) async {
   if (!await requireManager(context) || !context.mounted) return;
-  final amount = await _showSheet(
+  final saved = await _showSheet(
     context,
     _PaymentSheet(
       title: 'Change payment',
@@ -74,34 +77,47 @@ Future<void> showEditPayment(
       figure: payment.amount,
       most: mostForPayment(credit, payment),
       initial: payment.amount,
+      initialMethod: payment.method,
       saveLabel: 'Save change',
-      onSave: (sheet, amount) async {
+      onSave: (sheet, amount, method) async {
         // Asks again only if the sheet was left open past the auto-lock.
         if (!await requireManager(sheet) || !sheet.mounted) return false;
-        await AppScope.of(sheet).editPayment(payment, amount);
+        await AppScope.of(sheet).editPayment(payment, amount, method: method);
         return true;
       },
     ),
   );
-  if (amount == null || amount == payment.amount || !context.mounted) return;
+  if (saved == null ||
+      saved == (payment.amount, payment.method) ||
+      !context.mounted) {
+    return;
+  }
+  final (amount, method) = saved;
   AppHaptics.success();
-  showAppToast(context, '✅ Payment changed to ${formatNaira(amount)}');
+  showAppToast(
+    context,
+    '✅ Payment changed to ${formatNaira(amount)}, '
+    '${paymentMethodLabel(method)}',
+  );
 }
 
-Future<int?> _showSheet(BuildContext context, _PaymentSheet sheet) =>
-    showModalBottomSheet<int>(
-      context: context,
-      isScrollControlled: true,
-      // enableDrag off so a drag-dismiss can't bypass the DiscardGuard.
-      enableDrag: false,
-      backgroundColor: AppColors.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
-      builder: (_) => sheet,
-    );
+Future<(int, PaymentMethod)?> _showSheet(
+  BuildContext context,
+  _PaymentSheet sheet,
+) => showModalBottomSheet<(int, PaymentMethod)>(
+  context: context,
+  isScrollControlled: true,
+  // enableDrag off so a drag-dismiss can't bypass the DiscardGuard.
+  enableDrag: false,
+  backgroundColor: AppColors.surface,
+  shape: const RoundedRectangleBorder(
+    borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+  ),
+  builder: (_) => sheet,
+);
 
-/// One amount, with what it would leave to pay. Closes with the amount saved.
+/// One amount and how it was paid, with what it would leave to pay. Closes with
+/// what was saved.
 class _PaymentSheet extends StatefulWidget {
   const _PaymentSheet({
     required this.title,
@@ -111,6 +127,7 @@ class _PaymentSheet extends StatefulWidget {
     required this.figure,
     required this.most,
     this.initial,
+    this.initialMethod = PaymentMethod.cash,
     required this.saveLabel,
     required this.onSave,
   });
@@ -127,10 +144,16 @@ class _PaymentSheet extends StatefulWidget {
   final int most;
 
   final int? initial;
+  final PaymentMethod initialMethod;
   final String saveLabel;
 
-  /// Saves the amount; false when the manager PIN was not given.
-  final Future<bool> Function(BuildContext sheet, int amount) onSave;
+  /// Saves it; false when the manager PIN was not given.
+  final Future<bool> Function(
+    BuildContext sheet,
+    int amount,
+    PaymentMethod method,
+  )
+  onSave;
 
   @override
   State<_PaymentSheet> createState() => _PaymentSheetState();
@@ -140,6 +163,7 @@ class _PaymentSheetState extends State<_PaymentSheet> {
   late final _amount = TextEditingController(
     text: widget.initial == null ? '' : groupDigits('${widget.initial}'),
   );
+  late PaymentMethod _method = widget.initialMethod;
   bool _saving = false;
   String? _error;
 
@@ -157,14 +181,15 @@ class _PaymentSheetState extends State<_PaymentSheet> {
       return;
     }
     if (amount > widget.most) return; // already said under the field
+    final method = _method;
     final navigator = Navigator.of(context);
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
-      if (await widget.onSave(context, amount)) {
-        navigator.pop(amount);
+      if (await widget.onSave(context, amount, method)) {
+        navigator.pop((amount, method));
       } else if (mounted) {
         setState(() => _saving = false);
       }
@@ -198,7 +223,9 @@ class _PaymentSheetState extends State<_PaymentSheet> {
         ? 'Too much. Only ${formatNaira(most)} is owed'
         : _error;
     return DiscardGuard(
-      isDirty: () => parseAmount(_amount.text) != widget.initial,
+      isDirty: () =>
+          parseAmount(_amount.text) != widget.initial ||
+          _method != widget.initialMethod,
       busy: () => _saving,
       child: Padding(
         padding: EdgeInsets.only(
@@ -291,7 +318,12 @@ class _PaymentSheetState extends State<_PaymentSheet> {
               ),
             ),
             // From here on outside the scroll view, so the keyboard can't push
-            // what's wrong, or Save, off a small screen.
+            // how it was paid, what's wrong, or Save, off a small screen.
+            const SizedBox(height: AppShape.gapSm),
+            PaidBy(
+              method: _method,
+              onChanged: (method) => setState(() => _method = method),
+            ),
             if (error != null) ...[
               const SizedBox(height: AppShape.gapSm),
               SheetError(error),

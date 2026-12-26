@@ -28,7 +28,12 @@ String buildReportCsv(ExportBundle bundle) {
     ['Sales count', bundle.report.salesCount],
     ['Expenses total (₦)', bundle.report.expensesTotal],
     ['Expenses count', bundle.report.expensesCount],
-    ['Cash from credit customers (₦)', bundle.report.creditCash],
+    for (final method in PaymentMethod.values)
+      if (method != PaymentMethod.credit)
+        [
+          'From credit customers, ${paymentMethodLabel(method)} (₦)',
+          bundle.report.fromCredit[method] ?? 0,
+        ],
     [
       'Still owed on these sales (₦)',
       bundle.sales.fold<int>(0, (sum, s) => sum + bundle.owedOn(s)),
@@ -71,6 +76,7 @@ String buildReportCsv(ExportBundle bundle) {
       'fulfilment',
       'location',
       'paid_when_sold',
+      'paid_when_sold_by',
       'still_owed',
     ],
     for (final sale in bundle.sales)
@@ -94,11 +100,12 @@ String buildReportCsv(ExportBundle bundle) {
         sale.fulfilment.name,
         sale.location ?? '',
         if (sale.method == PaymentMethod.credit) sale.paidNow else '',
+        if (sale.paidNow > 0) sale.paidNowMethod.name else '',
         if (sale.method == PaymentMethod.credit) bundle.owedOn(sale) else '',
       ],
     [],
     ['CREDIT PAYMENTS'],
-    ['date', 'time', 'customer', 'product', 'amount', 'shop_phone'],
+    ['date', 'time', 'customer', 'product', 'amount', 'method', 'shop_phone'],
     for (final (:credit, :payment) in bundle.creditPayments)
       [
         formatIsoDate(payment.paidAt),
@@ -106,6 +113,7 @@ String buildReportCsv(ExportBundle bundle) {
         credit.customerName,
         credit.product,
         payment.amount,
+        payment.method.name,
         payment.phone,
       ],
     [],
