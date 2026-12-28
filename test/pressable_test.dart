@@ -113,7 +113,7 @@ void main() {
       findsOneWidget,
     );
 
-    // Record Sale steppers + tap-to-change + price field.
+    // Record Sale product picker + tap-to-change + price field.
     await pumpWithStore(
       tester,
       const RecordSaleScreen(),
@@ -123,7 +123,7 @@ void main() {
     expect(find.byType(Pressable), findsWidgets);
     expect(
       find.ancestor(
-        of: find.byIcon(Icons.remove),
+        of: find.byIcon(Icons.arrow_drop_down),
         matching: find.byType(Pressable),
       ),
       findsOneWidget,

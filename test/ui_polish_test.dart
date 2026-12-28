@@ -107,26 +107,15 @@ void main() {
   });
 
   group('Touch targets (batch item 3)', () {
-    testWidgets('qty steppers, three-dot menu, and back arrow are ≥ 44dp', (
+    testWidgets('qty box, three-dot menu, and back arrow are ≥ 44dp', (
       tester,
     ) async {
       usePhoneSurface(tester);
       await pumpWithStore(tester, const RecordSaleScreen());
       await tester.pump();
 
-      // Stepper hit areas (the GestureDetector around each button).
-      for (final icon in [Icons.remove, Icons.add]) {
-        final size = tester.getSize(
-          find
-              .ancestor(
-                of: find.byIcon(icon).first,
-                matching: find.byType(GestureDetector),
-              )
-              .first,
-        );
-        expect(size.width, greaterThanOrEqualTo(44), reason: '$icon width');
-        expect(size.height, greaterThanOrEqualTo(44), reason: '$icon height');
-      }
+      final qty = tester.getSize(find.byType(TextField).first);
+      expect(qty.height, greaterThanOrEqualTo(44));
 
       // Header back arrow.
       final back = tester.getSize(

@@ -288,8 +288,9 @@ class _EditSaleSheetState extends State<_EditSaleSheet> {
                       label: 'QTY',
                       child: FilledInput(
                         key: const Key('edit-sale-qty'),
-                        hint: '1',
+                        hint: '', // a grey 1 would look typed
                         controller: _qty,
+                        onTap: _qty.selectAll,
                         keyboardType: const TextInputType.numberWithOptions(
                           decimal: true,
                         ),

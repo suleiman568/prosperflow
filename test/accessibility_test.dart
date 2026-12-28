@@ -40,7 +40,7 @@ void main() {
       handle.dispose();
     });
 
-    testWidgets('Record Sale steppers and pickers are labelled', (
+    testWidgets('Record Sale quantity and pickers are labelled', (
       tester,
     ) async {
       final handle = tester.ensureSemantics();
@@ -52,8 +52,6 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.bySemanticsLabel('Decrease quantity'), findsOneWidget);
-      expect(find.bySemanticsLabel('Increase quantity'), findsOneWidget);
       expect(find.bySemanticsLabel('Adjust price'), findsOneWidget);
       expect(find.bySemanticsLabel('Quantity'), findsOneWidget);
       expect(find.bySemanticsLabel(RegExp('Change product')), findsOneWidget);
@@ -88,38 +86,6 @@ void main() {
         find.bySemanticsLabel('Record payment from Chioma Ojo'),
         findsWidgets,
       );
-      handle.dispose();
-    });
-
-    testWidgets('steppers carry button role and enabled state', (tester) async {
-      final handle = tester.ensureSemantics();
-      usePhoneSurface(tester);
-      await pumpWithStore(
-        tester,
-        const RecordSaleScreen(),
-        store: fixtureStore(),
-      );
-      await tester.pump();
-
-      // qty starts at 1: both are enabled ("Decrease" steps to a half). At
-      // 0.5 "Decrease" is disabled, and both still expose a button role to
-      // the screen reader.
-      Semantics labelled(String label) => tester
-          .widgetList<Semantics>(find.byType(Semantics))
-          .firstWhere((s) => s.properties.label == label);
-
-      final increase = labelled('Increase quantity');
-      expect(increase.properties.button, isTrue);
-      expect(increase.properties.enabled, isTrue);
-      final decrease = labelled('Decrease quantity');
-      expect(decrease.properties.button, isTrue);
-      expect(decrease.properties.enabled, isTrue);
-
-      await tester.tap(find.bySemanticsLabel('Decrease quantity'));
-      await tester.pump();
-      final atHalf = labelled('Decrease quantity');
-      expect(atHalf.properties.button, isTrue);
-      expect(atHalf.properties.enabled, isFalse);
       handle.dispose();
     });
   });

@@ -19,28 +19,78 @@ String typedQty(WidgetTester tester) =>
     tester.widget<TextField>(find.byType(TextField).first).controller!.text;
 
 void main() {
-  testWidgets('total recomputes live from the qty stepper', (tester) async {
+  testWidgets('tapping the qty box selects it, so typing replaces the 1', (
+    tester,
+  ) async {
     usePhoneSurface(tester);
     await pumpWithStore(tester, const RecordSaleScreen());
     await tester.pump();
 
-    // Palm Oil (25L) at ₦9,200, qty 1.
-    expect(find.text('₦9,200'), findsNWidgets(2)); // price/unit + total
+    final box = find.byType(TextField).first;
+    for (final corner in [tester.getTopLeft(box), tester.getBottomRight(box)]) {
+      // Anywhere in the box, not only on the digit.
+      await tester.tapAt(Offset.lerp(corner, tester.getCenter(box), 0.2)!);
+      await tester.pump(const Duration(seconds: 1));
+      final qty = tester.widget<TextField>(box).controller!;
+      expect(qty.selection.textInside(qty.text), '1');
+      expect(tester.testTextInput.isVisible, isTrue);
+    }
+  });
 
-    await tester.tap(find.byIcon(Icons.add));
+  testWidgets('a half typed one key at a time reaches the total', (
+    tester,
+  ) async {
+    usePhoneSurface(tester);
+    await pumpWithStore(tester, const RecordSaleScreen());
     await tester.pump();
-    expect(find.text('₦18,400'), findsOneWidget);
 
-    // Stepping down from 1 lands on a half bottle, and stops there.
-    await tester.tap(find.byIcon(Icons.remove));
+    for (final (keys, shown) in [
+      ('0.5', ['0', '0.', '0.5']),
+      ('0,5', ['0', '0,', '0,5']),
+      ('.5', ['.', '.5']),
+    ]) {
+      await tester.tap(find.byType(TextField).first);
+      await tester.pump(const Duration(seconds: 1));
+      // As a phone keyboard does: each key lands at the cursor, over whatever
+      // is selected.
+      for (final (index, key) in keys.split('').indexed) {
+        final qty = tester
+            .widget<TextField>(find.byType(TextField).first)
+            .controller!;
+        final at = qty.selection;
+        tester.testTextInput.updateEditingValue(
+          TextEditingValue(
+            text: qty.text.replaceRange(at.start, at.end, key),
+            selection: TextSelection.collapsed(offset: at.start + 1),
+          ),
+        );
+        await tester.pump();
+        expect(typedQty(tester), shown[index]);
+      }
+      expect(find.text('₦4,600'), findsOneWidget);
+    }
+  });
+
+  testWidgets('an empty qty says so, looks empty and is not saved', (
+    tester,
+  ) async {
+    usePhoneSurface(tester);
+    await pumpWithStore(tester, const RecordSaleScreen());
     await tester.pump();
-    await tester.tap(find.byIcon(Icons.remove));
+    expect(find.byIcon(Icons.add), findsNothing);
+    expect(find.byIcon(Icons.remove), findsNothing);
+    expect(find.text('⚠ Type how many, like 1 or 0.5'), findsNothing);
+
+    await tester.enterText(find.byType(TextField).first, '');
     await tester.pump();
-    expect(typedQty(tester), '0.5');
-    expect(find.text('₦4,600'), findsOneWidget);
-    await tester.tap(find.byIcon(Icons.remove));
+    // No grey example number that could be taken for a typed one.
+    expect(find.text('0.5'), findsNothing);
+    expect(find.text('⚠ Type how many, like 1 or 0.5'), findsOneWidget);
+
+    await tester.tap(find.byType(PrimaryButton));
     await tester.pump();
-    expect(typedQty(tester), '0.5');
+    expect(find.text('⚠ Enter a quantity, like 1 or 0.5'), findsOneWidget);
+    expect(find.byType(RecordSaleScreen), findsOneWidget);
   });
 
   testWidgets('qty can be typed, including halves', (tester) async {
@@ -265,7 +315,7 @@ void main() {
     );
     await tester.pump();
 
-    await tester.tap(find.byIcon(Icons.add)); // qty 2
+    await tester.enterText(find.byType(TextField).first, '2'); // qty 2
     await tester.pump();
     await tester.tap(find.byType(PrimaryButton));
     await tester.pumpAndSettle();

@@ -1,10 +1,8 @@
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:prosperflow/src/screens/credits/credits_screen.dart';
 import 'package:prosperflow/src/screens/products/products_screen.dart';
-import 'package:prosperflow/src/screens/record_sale/record_sale_screen.dart';
 import 'package:prosperflow/src/utils/haptics.dart';
 
 import 'helpers.dart';
@@ -47,18 +45,6 @@ void main() {
       'HapticFeedbackType.selectionClick',
       'HapticFeedbackType.heavyImpact',
     ]);
-  });
-
-  testWidgets('quantity steppers give selection feedback', (tester) async {
-    usePhoneSurface(tester);
-    await pumpWithStore(tester, const RecordSaleScreen());
-    await tester.pump();
-    final log = _captureHaptics(tester);
-
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
-
-    expect(log, contains('HapticFeedbackType.selectionClick'));
   });
 
   testWidgets('collecting a credit gives success feedback', (tester) async {
