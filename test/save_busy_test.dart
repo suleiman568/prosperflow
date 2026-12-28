@@ -133,7 +133,7 @@ void main() {
       store.gate = Completer<void>();
       await _pumpRecordSale(tester, store);
 
-      await tester.tap(find.text('2')); // qty 2
+      await tester.enterText(find.byType(TextField).first, '2'); // qty 2
       await tester.pump();
 
       // Kick off the save; it hangs at the gated store write.

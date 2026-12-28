@@ -107,26 +107,15 @@ void main() {
   });
 
   group('Touch targets (batch item 3)', () {
-    testWidgets('quick quantities, three-dot menu, and back arrow are ≥ 44dp', (
+    testWidgets('qty box, three-dot menu, and back arrow are ≥ 44dp', (
       tester,
     ) async {
       usePhoneSurface(tester);
       await pumpWithStore(tester, const RecordSaleScreen());
       await tester.pump();
 
-      // Quick quantity hit areas (the GestureDetector around each button).
-      for (final label in ['½', '2', '3']) {
-        final size = tester.getSize(
-          find
-              .ancestor(
-                of: find.text(label),
-                matching: find.byType(GestureDetector),
-              )
-              .first,
-        );
-        expect(size.width, greaterThanOrEqualTo(44), reason: '$label width');
-        expect(size.height, greaterThanOrEqualTo(44), reason: '$label height');
-      }
+      final qty = tester.getSize(find.byType(TextField).first);
+      expect(qty.height, greaterThanOrEqualTo(44));
 
       // Header back arrow.
       final back = tester.getSize(

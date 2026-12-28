@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:prosperflow/src/data/memory_store.dart';
-import 'package:prosperflow/src/data/models.dart';
 import 'package:prosperflow/src/screens/credits/credits_screen.dart';
 import 'package:prosperflow/src/screens/dashboard/dashboard_screen.dart';
 import 'package:prosperflow/src/screens/expenses/expenses_screen.dart';
@@ -42,7 +40,7 @@ void main() {
       handle.dispose();
     });
 
-    testWidgets('Record Sale quantities and pickers are labelled', (
+    testWidgets('Record Sale quantity and pickers are labelled', (
       tester,
     ) async {
       final handle = tester.ensureSemantics();
@@ -54,12 +52,6 @@ void main() {
       );
       await tester.pump();
 
-      for (final amount in ['0.5', '1', '2', '3']) {
-        expect(
-          find.bySemanticsLabel('Set quantity to $amount'),
-          findsOneWidget,
-        );
-      }
       expect(find.bySemanticsLabel('Adjust price'), findsOneWidget);
       expect(find.bySemanticsLabel('Quantity'), findsOneWidget);
       expect(find.bySemanticsLabel(RegExp('Change product')), findsOneWidget);
@@ -94,58 +86,6 @@ void main() {
         find.bySemanticsLabel('Record payment from Chioma Ojo'),
         findsWidgets,
       );
-      handle.dispose();
-    });
-
-    testWidgets('quick quantities carry button, selected and enabled state', (
-      tester,
-    ) async {
-      final handle = tester.ensureSemantics();
-      usePhoneSurface(tester);
-      await pumpWithStore(
-        tester,
-        const RecordSaleScreen(),
-        store: MemoryStore(
-          products: const [
-            Product(
-              id: 'p1',
-              name: 'Mangyada 75cl',
-              unit: 'bottles',
-              stock: 1.5,
-              buyPrice: 1500,
-              sellPrice: 1600,
-            ),
-          ],
-        ),
-      );
-      await tester.pump();
-
-      Semantics labelled(String label) => tester
-          .widgetList<Semantics>(find.byType(Semantics))
-          .firstWhere((s) => s.properties.label == label);
-      final half = labelled('Set quantity to 0.5');
-      expect(half.properties.button, isTrue);
-      expect(half.properties.enabled, isTrue);
-      // 1.5 left, so 2 can't be sold.
-      expect(labelled('Set quantity to 2').properties.enabled, isFalse);
-
-      bool selected(String amount) => tester
-          .widget<Semantics>(
-            find
-                .ancestor(
-                  of: find.text(amount),
-                  matching: find.byWidgetPredicate(
-                    (w) => w is Semantics && w.properties.selected != null,
-                  ),
-                )
-                .first,
-          )
-          .properties
-          .selected!;
-      expect(selected('½'), isFalse);
-      await tester.tap(find.text('½'));
-      await tester.pump();
-      expect(selected('½'), isTrue);
       handle.dispose();
     });
   });
