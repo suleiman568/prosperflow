@@ -371,18 +371,22 @@ class AppDatabase extends _$AppDatabase {
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
-    onUpgrade: (m, from, to) async {
+    // All or nothing. Without the transaction each step is kept as it runs but
+    // the version is only written at the end, so an upgrade cut short (the
+    // app closed, the storage full) starts again from the first step on a
+    // database that already has it, fails, and keeps the trader out for good.
+    onUpgrade: (m, from, to) => transaction(() async {
       if (from < 2) {
         // v2: expenses become soft-deletable, like products.
-        await m.addColumn(expenses, expenses.deleted);
+        await _addColumnIfMissing(m, expenses, expenses.deleted);
       }
       if (from < 3) {
         // v3: sales snapshot the buy price for profit reporting.
-        await m.addColumn(sales, sales.unitCost);
+        await _addColumnIfMissing(m, sales, sales.unitCost);
       }
       if (from < 4) {
         // v4: discounted sales keep the normal price for display.
-        await m.addColumn(sales, sales.listPrice);
+        await _addColumnIfMissing(m, sales, sales.listPrice);
       }
       if (from < 5) {
         // v5: local bookkeeping, starting with the owning trader. Existing
@@ -444,12 +448,13 @@ class AppDatabase extends _$AppDatabase {
         // v7: outbox rows can be set aside. Every row already queued is
         // simply pending, which is what the defaults say, so behaviour on
         // upgrade is unchanged until something is actually refused.
-        await m.addColumn(outbox, outbox.status);
-        await m.addColumn(outbox, outbox.attempts);
-        await m.addColumn(outbox, outbox.lastErrorCode);
-        await m.addColumn(outbox, outbox.lastError);
-        await m.addColumn(outbox, outbox.lastAttemptAt);
-        await m.addColumn(outbox, outbox.blockedBySeq);
+        await _addColumnIfMissing(m, outbox, outbox.status);
+        await _addColumnIfMissing(m, outbox, outbox.attempts);
+        await _addColumnIfMissing(m, outbox, outbox.lastErrorCode);
+        await _addColumnIfMissing(m, outbox, outbox.lastError);
+        await _addColumnIfMissing(m, outbox, outbox.lastAttemptAt);
+        await _addColumnIfMissing(m, outbox, outbox.blockedBySeq);
+        await customStatement('DROP INDEX IF EXISTS outbox_status_seq');
         await m.createIndex(outboxStatusSeq);
       }
       if (from < 8) {
@@ -482,7 +487,7 @@ class AppDatabase extends _$AppDatabase {
         await m.createTable(receipts);
         // From below v8, the v8 rebuild above already created sales from
         // today's definition, receipt_id included.
-        if (from >= 8) await m.addColumn(sales, sales.receiptId);
+        if (from >= 8) await _addColumnIfMissing(m, sales, sales.receiptId);
       }
       if (from < 10) {
         // v10: the business profile printed on receipts.
@@ -493,8 +498,8 @@ class AppDatabase extends _$AppDatabase {
         await m.createTable(managerSettings);
         // From below v8 the rebuild above already added these two.
         if (from >= 8) {
-          await m.addColumn(sales, sales.deleted);
-          await m.addColumn(sales, sales.updatedAt);
+          await _addColumnIfMissing(m, sales, sales.deleted);
+          await _addColumnIfMissing(m, sales, sales.updatedAt);
         }
         // From below v6 the table was just created with today's definition.
         if (from >= 6) await m.alterTable(TableMigration(stockAdjustments));
@@ -506,9 +511,9 @@ class AppDatabase extends _$AppDatabase {
       if (from < 13) {
         // v13: credits paid in parts.
         await m.createTable(creditPayments);
-        await m.addColumn(credits, credits.customerPhone);
+        await _addColumnIfMissing(m, credits, credits.customerPhone);
         // From below v8 the rebuild above already added it.
-        if (from >= 8) await m.addColumn(sales, sales.paidNow);
+        if (from >= 8) await _addColumnIfMissing(m, sales, sales.paidNow);
         // Fetch sales and credits from the beginning once. The old build threw
         // away the columns above when it pulled a row from a phone already on
         // this one, and its cursors have moved past those rows.
@@ -520,17 +525,40 @@ class AppDatabase extends _$AppDatabase {
       if (from < 14) {
         // v14: how money from credit customers was paid. Anything taken before
         // counts as cash.
-        if (from >= 8) await m.addColumn(sales, sales.paidNowMethod);
-        // From below v13 the table was just created with today's definition,
+        if (from >= 8) await _addColumnIfMissing(m, sales, sales.paidNowMethod);
+        // From below v13 the table was usually just created with this column,
         // and sales are already fetched again.
+        await _addColumnIfMissing(m, creditPayments, creditPayments.method);
         if (from == 13) {
-          await m.addColumn(creditPayments, creditPayments.method);
           await customStatement(
             "DELETE FROM meta WHERE key LIKE 'cursor:%:sale' "
             "OR key LIKE 'cursor:%:credit_payment'",
           );
         }
       }
-    },
+      // Drift writes this too, but only after the transaction. Written here,
+      // the version can never disagree with the tables.
+      await customStatement('PRAGMA user_version = $to');
+    }),
   );
+
+  /// Adds [column] unless the table already has it.
+  ///
+  /// It can: builds before this one could stop half way through an upgrade,
+  /// and putting an older build back over a newer one lowers the version but
+  /// leaves the columns. What the column holds is kept.
+  Future<void> _addColumnIfMissing(
+    Migrator m,
+    TableInfo<Table, dynamic> table,
+    GeneratedColumn<Object> column,
+  ) async {
+    final present = await customSelect(
+      'SELECT 1 FROM pragma_table_info(?) WHERE name = ?',
+      variables: [
+        Variable<String>(table.actualTableName),
+        Variable<String>(column.name),
+      ],
+    ).get();
+    if (present.isEmpty) await m.addColumn(table, column);
+  }
 }
