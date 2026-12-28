@@ -37,6 +37,40 @@ void main() {
     }
   });
 
+  testWidgets('a half typed one key at a time reaches the total', (
+    tester,
+  ) async {
+    usePhoneSurface(tester);
+    await pumpWithStore(tester, const RecordSaleScreen());
+    await tester.pump();
+
+    for (final (keys, shown) in [
+      ('0.5', ['0', '0.', '0.5']),
+      ('0,5', ['0', '0,', '0,5']),
+      ('.5', ['.', '.5']),
+    ]) {
+      await tester.tap(find.byType(TextField).first);
+      await tester.pump(const Duration(seconds: 1));
+      // As a phone keyboard does: each key lands at the cursor, over whatever
+      // is selected.
+      for (final (index, key) in keys.split('').indexed) {
+        final qty = tester
+            .widget<TextField>(find.byType(TextField).first)
+            .controller!;
+        final at = qty.selection;
+        tester.testTextInput.updateEditingValue(
+          TextEditingValue(
+            text: qty.text.replaceRange(at.start, at.end, key),
+            selection: TextSelection.collapsed(offset: at.start + 1),
+          ),
+        );
+        await tester.pump();
+        expect(typedQty(tester), shown[index]);
+      }
+      expect(find.text('₦4,600'), findsOneWidget);
+    }
+  });
+
   testWidgets('an empty qty says so, looks empty and is not saved', (
     tester,
   ) async {
