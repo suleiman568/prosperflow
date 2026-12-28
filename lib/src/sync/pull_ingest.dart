@@ -25,8 +25,9 @@ class PullIngest {
 
   /// Applies one page of [entity] rows.
   ///
-  /// A pulled product row lands with a placeholder stock, since the value is
-  /// derived and the wire carries none. [settleStock] replaces it, and it
+  /// A product new to this device lands with a placeholder stock, since the
+  /// value is derived and the wire carries none; one already here keeps the
+  /// stock it has. [settleStock] works out the real value, and it
   /// works off the events rather than off anything reported from here — which
   /// is why this needs to report nothing.
   ///
@@ -77,8 +78,8 @@ class PullIngest {
   /// Deliberately takes no list of what changed. Settling only what a pull
   /// reported touching means the repair is lost if the pull dies before
   /// reaching it, while the cursors it already advanced are durable — so a
-  /// product whose row was rewritten in that pull keeps the placeholder zero
-  /// its upsert left, and nothing re-pulls it to put it right.
+  /// product that was new in that pull keeps the placeholder zero its insert
+  /// left, and nothing re-pulls it to put it right.
   Future<void> settleStock() => store.reconcileStock();
 
   /// A local row still waiting to be pushed is the trader's most recent
@@ -97,24 +98,29 @@ class PullIngest {
   Future<void> _product(Map<String, dynamic> row) async {
     final id = row['id'] as String;
     if (await _hasUnpushed('products', 'id', id)) return;
+    final product = ProductsCompanion.insert(
+      id: id,
+      name: row['name'] as String,
+      unit: row['unit'] as String,
+      // Derived locally and absent from the wire. Only a product new to this
+      // device lands at zero, until settleStock works it out.
+      stock: 0,
+      buyPrice: row['buy_price'] as int,
+      sellPrice: row['sell_price'] as int,
+      lowStockThreshold: Value((row['low_stock_threshold'] as int?) ?? 10),
+      updatedAt: DateTime.parse(row['updated_at'] as String),
+      deleted: Value((row['deleted'] as bool?) ?? false),
+      synced: const Value(true),
+    );
+    // A product already here keeps its stock. The two-minute rewind pulls the
+    // latest edited product again on every sync, and writing zero over it
+    // made Record Sale refuse to sell it until the rest of the pull was done.
     await db
         .into(db.products)
-        .insertOnConflictUpdate(
-          ProductsCompanion.insert(
-            id: id,
-            name: row['name'] as String,
-            unit: row['unit'] as String,
-            // Derived locally and absent from the wire; settleStock replaces
-            // this placeholder before anything reads it.
-            stock: 0,
-            buyPrice: row['buy_price'] as int,
-            sellPrice: row['sell_price'] as int,
-            lowStockThreshold: Value(
-              (row['low_stock_threshold'] as int?) ?? 10,
-            ),
-            updatedAt: DateTime.parse(row['updated_at'] as String),
-            deleted: Value((row['deleted'] as bool?) ?? false),
-            synced: const Value(true),
+        .insert(
+          product,
+          onConflict: DoUpdate(
+            (_) => product.copyWith(stock: const Value.absent()),
           ),
         );
   }

@@ -479,6 +479,72 @@ void main() {
       );
     });
 
+    test('a product pulled again never reads zero during the sync', () async {
+      // Every pull rewinds two minutes, so the most recently edited product is
+      // fetched again on every sync. Its stock must hold while the rest of the
+      // pull is still on the network: Record Sale reads it and refuses a sale
+      // it thinks there is no stock for.
+      final device = Device(server);
+      addTearDown(device.dispose);
+      await device.store.addProduct(
+        name: 'cway pearce',
+        unit: 'bottles',
+        stock: 50,
+        buyPrice: 5000,
+        sellPrice: 5200,
+      );
+      await device.sync();
+
+      final seen = <String, double>{};
+      device.backend.onFetch = () async {
+        seen[device.backend.pulls.last] =
+            (await device.products()).single.stock;
+      };
+      device.backend.pulls.clear();
+      await device.sync();
+
+      expect(seen.keys, containsAll(['product', 'stock_adjustment', 'sale']));
+      expect(seen.values.toSet(), {50.0}, reason: '$seen');
+    });
+
+    test('a pulled edit changes the product but not its stock', () async {
+      final device = Device(server);
+      addTearDown(device.dispose);
+      await device.store.addProduct(
+        name: 'cway pearce',
+        unit: 'bottles',
+        stock: 49,
+        buyPrice: 5000,
+        sellPrice: 5200,
+      );
+      final id = (await device.products()).single.id;
+      await device.sync();
+
+      // Applied without settling, which is what a phone switched off in the
+      // middle of a sync is left with until it is next online.
+      await PullIngest(device.db, device.store).apply('product', [
+        {
+          'id': id,
+          'name': 'Cway Pearce 50cl',
+          'unit': 'packs',
+          'buy_price': 5100,
+          'sell_price': 5400,
+          'low_stock_threshold': 4,
+          'updated_at': DateTime.utc(2027).toIso8601String(),
+          'deleted': false,
+        },
+      ], trader: device.trader);
+
+      final row = await device.db.select(device.db.products).getSingle();
+      expect(row.stock, 49);
+      expect(row.name, 'Cway Pearce 50cl');
+      expect(row.unit, 'packs');
+      expect(row.buyPrice, 5100);
+      expect(row.sellPrice, 5400);
+      expect(row.lowStockThreshold, 4);
+      expect(row.synced, isTrue);
+    });
+
     test('an edit with no stock event still settles the cache', () async {
       final first = Device(server);
       addTearDown(first.dispose);
