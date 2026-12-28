@@ -605,4 +605,168 @@ void main() {
     expect(half.qty, 0.5);
     expect(half.total, 800);
   });
+
+  group('an upgrade that stopped half way', () {
+    /// A phone on v12 with a sale, a debt and unsent changes. Built by taking
+    /// today's schema back to what v12 had.
+    Future<File> v12Phone() async {
+      final dir = await Directory.systemTemp.createTemp('prosperflow_v12');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/app.db');
+
+      final db = AppDatabase(NativeDatabase(file));
+      final store = DriftStore(db);
+      await store.bindToTrader('trader-1');
+      await store.addProduct(
+        name: 'Palm Oil (25L)',
+        unit: 'bottles',
+        stock: 10,
+        buyPrice: 6800,
+        sellPrice: 9200,
+      );
+      final product = await db.select(db.products).getSingle();
+      await store.recordSale(
+        productId: product.id,
+        qty: 2,
+        method: PaymentMethod.credit,
+        fulfilment: Fulfilment.walkIn,
+        customerName: 'Musa',
+      );
+      await db.close();
+
+      final raw = sqlite.sqlite3.open(file.path);
+      raw.execute('''
+        DROP TABLE credit_payments;
+        ALTER TABLE credits DROP COLUMN customer_phone;
+        ALTER TABLE sales DROP COLUMN paid_now;
+        ALTER TABLE sales DROP COLUMN paid_now_method;
+        INSERT INTO meta (key, value) VALUES ('cursor:trader-1:sale', 'x');
+        PRAGMA user_version = 12;
+      ''');
+      raw.dispose();
+      return file;
+    }
+
+    int versionOf(File file) {
+      final raw = sqlite.sqlite3.open(file.path);
+      final version = raw.select('PRAGMA user_version').first.values.first;
+      raw.dispose();
+      return version! as int;
+    }
+
+    /// Opens [file] the way startup does and checks nothing was lost.
+    Future<void> expectOpens(File file) async {
+      final db = AppDatabase(NativeDatabase(file));
+      addTearDown(db.close);
+      await DriftStore(db).bindToTrader('trader-1');
+
+      final sale = await db.select(db.sales).getSingle();
+      expect(sale.total, 18400);
+      expect(sale.synced, isFalse);
+      final credit = await db.select(db.credits).getSingle();
+      expect(credit.amount, 18400);
+      expect(credit.customerName, 'Musa');
+      final queued = await db.select(db.outbox).get();
+      expect(queued.map((o) => o.entity), containsAll(['sale', 'credit']));
+      expect(await db.select(db.creditPayments).get(), isEmpty);
+      final cursors = await (db.select(
+        db.meta,
+      )..where((m) => m.key.like('cursor:%'))).get();
+      expect(cursors, isEmpty);
+      expect(versionOf(file), 14);
+    }
+
+    // What the 27 Dec build ran from v12, in its order, each step kept as soon
+    // as it finished.
+    const steps = [
+      'CREATE TABLE credit_payments (id TEXT NOT NULL, '
+          'sale_id TEXT NOT NULL, amount INTEGER NOT NULL, '
+          "method TEXT NOT NULL DEFAULT 'cash', phone TEXT NOT NULL, "
+          'paid_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, '
+          'deleted INTEGER NOT NULL DEFAULT 0, '
+          'synced INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (id))',
+      'ALTER TABLE credits ADD COLUMN customer_phone TEXT NULL',
+      'ALTER TABLE sales ADD COLUMN paid_now INTEGER NULL',
+      "DELETE FROM meta WHERE key LIKE 'cursor:%'",
+      'ALTER TABLE sales ADD COLUMN paid_now_method TEXT NULL',
+    ];
+
+    for (var done = 0; done <= steps.length; done++) {
+      test('opens after $done of ${steps.length} steps', () async {
+        final file = await v12Phone();
+        final raw = sqlite.sqlite3.open(file.path);
+        steps.take(done).forEach(raw.execute);
+        raw.dispose();
+
+        await expectOpens(file);
+      });
+    }
+
+    test('opens after an older build was put back over it, and keeps what '
+        'the newer one had saved', () async {
+      final file = await v12Phone();
+      final upgraded = AppDatabase(NativeDatabase(file));
+      await upgraded.customStatement("UPDATE sales SET paid_now = 5000");
+      await upgraded.close();
+      // An older build finds nothing to upgrade and writes its own version.
+      final raw = sqlite.sqlite3.open(file.path);
+      raw.execute('PRAGMA user_version = 12');
+      raw.dispose();
+
+      await expectOpens(file);
+      final db = AppDatabase(NativeDatabase(file));
+      addTearDown(db.close);
+      expect((await db.select(db.sales).getSingle()).paidNow, 5000);
+    });
+
+    test('a v13 payments table left behind gains its method', () async {
+      final file = await v12Phone();
+      final raw = sqlite.sqlite3.open(file.path);
+      raw.execute(
+        steps.first.replaceFirst("method TEXT NOT NULL DEFAULT 'cash', ", ''),
+      );
+      raw.dispose();
+
+      await expectOpens(file);
+    });
+
+    test('a step that fails undoes the ones before it', () async {
+      final file = await v12Phone();
+      final raw = sqlite.sqlite3.open(file.path);
+      // Stops v13 at its last step, after its table and columns.
+      raw.execute('''
+        CREATE TRIGGER stop BEFORE DELETE ON meta
+        BEGIN SELECT RAISE(ABORT, 'storage full'); END;
+      ''');
+      raw.dispose();
+
+      final db = AppDatabase(NativeDatabase(file));
+      await expectLater(
+        DriftStore(db).bindToTrader('trader-1'),
+        throwsA(anything),
+      );
+      await db.close();
+
+      final after = sqlite.sqlite3.open(file.path);
+      expect(
+        after.select(
+          "SELECT 1 FROM sqlite_master WHERE name = "
+          "'credit_payments'",
+        ),
+        isEmpty,
+      );
+      expect(
+        after.select(
+          "SELECT 1 FROM pragma_table_info('credits') "
+          "WHERE name = 'customer_phone'",
+        ),
+        isEmpty,
+      );
+      after.execute('DROP TRIGGER stop');
+      after.dispose();
+      expect(versionOf(file), 12);
+
+      await expectOpens(file);
+    });
+  });
 }
