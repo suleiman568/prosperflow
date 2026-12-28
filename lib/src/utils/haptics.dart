@@ -8,7 +8,7 @@ abstract final class AppHaptics {
   /// credit collected. A firm, satisfying confirmation.
   static void success() => HapticFeedback.mediumImpact();
 
-  /// A discrete value change under the finger — the quantity steppers.
+  /// A discrete value change under the finger — the quick quantity buttons.
   static void selection() => HapticFeedback.selectionClick();
 
   /// A destructive action taken — an item deleted. A heavier bump so it

@@ -2,6 +2,8 @@
 /// and a half (1.5). Stored and synced as doubles, rounded to two places.
 library;
 
+import 'package:flutter/widgets.dart';
+
 /// Rounds [qty] to the two decimal places the server column keeps, so 0.1 +
 /// 0.2 never reaches the books as 0.30000000000000004.
 double roundQty(num qty) => (qty * 100).round() / 100;
@@ -32,4 +34,11 @@ double? parseQty(String text) {
 num qtyJson(num qty) {
   final rounded = roundQty(qty);
   return rounded == rounded.roundToDouble() ? rounded.toInt() : rounded;
+}
+
+extension SelectAll on TextEditingController {
+  /// Selects everything typed so far, so the next key replaces it.
+  void selectAll() {
+    selection = TextSelection(baseOffset: 0, extentOffset: text.length);
+  }
 }

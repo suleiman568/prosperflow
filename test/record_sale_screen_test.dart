@@ -19,28 +19,95 @@ String typedQty(WidgetTester tester) =>
     tester.widget<TextField>(find.byType(TextField).first).controller!.text;
 
 void main() {
-  testWidgets('total recomputes live from the qty stepper', (tester) async {
+  testWidgets('total recomputes live from the quick quantities', (
+    tester,
+  ) async {
     usePhoneSurface(tester);
     await pumpWithStore(tester, const RecordSaleScreen());
     await tester.pump();
 
     // Palm Oil (25L) at ₦9,200, qty 1.
     expect(find.text('₦9,200'), findsNWidgets(2)); // price/unit + total
+    expect(find.byIcon(Icons.add), findsNothing);
+    expect(find.byIcon(Icons.remove), findsNothing);
 
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
-    expect(find.text('₦18,400'), findsOneWidget);
+    for (final (label, typed, total) in [
+      ('2', '2', '₦18,400'),
+      ('3', '3', '₦27,600'),
+      ('½', '0.5', '₦4,600'),
+    ]) {
+      await tester.tap(find.text(label));
+      await tester.pump();
+      expect(typedQty(tester), typed);
+      expect(find.text(total), findsOneWidget);
+    }
+  });
 
-    // Stepping down from 1 lands on a half bottle, and stops there.
-    await tester.tap(find.byIcon(Icons.remove));
+  testWidgets('tapping the qty box selects it, so typing replaces the 1', (
+    tester,
+  ) async {
+    usePhoneSurface(tester);
+    await pumpWithStore(tester, const RecordSaleScreen());
     await tester.pump();
-    await tester.tap(find.byIcon(Icons.remove));
+
+    final box = find.byType(TextField).first;
+    for (final corner in [tester.getTopLeft(box), tester.getBottomRight(box)]) {
+      // Anywhere in the box, not only on the digit.
+      await tester.tapAt(Offset.lerp(corner, tester.getCenter(box), 0.2)!);
+      await tester.pump(const Duration(seconds: 1));
+      final qty = tester.widget<TextField>(box).controller!;
+      expect(qty.selection.textInside(qty.text), '1');
+      expect(tester.testTextInput.isVisible, isTrue);
+    }
+
+    // A quick quantity puts the keyboard away.
+    await tester.tap(find.text('2'));
     await tester.pump();
-    expect(typedQty(tester), '0.5');
-    expect(find.text('₦4,600'), findsOneWidget);
-    await tester.tap(find.byIcon(Icons.remove));
+    expect(tester.testTextInput.isVisible, isFalse);
+  });
+
+  testWidgets('a quick quantity above the stock left cannot be picked', (
+    tester,
+  ) async {
+    usePhoneSurface(tester);
+    await pumpWithStore(
+      tester,
+      const RecordSaleScreen(),
+      store: MemoryStore(
+        products: const [
+          Product(
+            id: 'p1',
+            name: 'Mangyada 75cl',
+            unit: 'bottles',
+            stock: 1.5,
+            buyPrice: 1500,
+            sellPrice: 1600,
+          ),
+        ],
+      ),
+    );
     await tester.pump();
-    expect(typedQty(tester), '0.5');
+
+    await tester.tap(find.text('2'));
+    await tester.pump();
+    expect(typedQty(tester), '1');
+
+    await tester.enterText(find.byType(TextField).first, '1.5');
+    await tester.pump();
+    expect(find.text('₦2,400'), findsOneWidget);
+    expect(find.textContaining('⚠ Only'), findsNothing);
+  });
+
+  testWidgets('an empty qty is not saved', (tester) async {
+    usePhoneSurface(tester);
+    await pumpWithStore(tester, const RecordSaleScreen());
+    await tester.pump();
+    await tester.enterText(find.byType(TextField).first, '');
+    await tester.pump();
+    await tester.tap(find.byType(PrimaryButton));
+    await tester.pump();
+    expect(find.text('⚠ Enter a quantity, like 1 or 0.5'), findsOneWidget);
+    expect(find.byType(RecordSaleScreen), findsOneWidget);
   });
 
   testWidgets('qty can be typed, including halves', (tester) async {
@@ -265,7 +332,7 @@ void main() {
     );
     await tester.pump();
 
-    await tester.tap(find.byIcon(Icons.add)); // qty 2
+    await tester.tap(find.text('2')); // qty 2
     await tester.pump();
     await tester.tap(find.byType(PrimaryButton));
     await tester.pumpAndSettle();

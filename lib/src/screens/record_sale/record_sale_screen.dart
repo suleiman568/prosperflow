@@ -26,7 +26,7 @@ import '../../widgets/sync_widgets.dart';
 
 /// Screen 3 — Record Sale.
 ///
-/// Product picker showing live stock count; typed qty with ± steppers that
+/// Product picker showing live stock count; typed qty with quick ½ 1 2 3 buttons that
 /// accepts halves (0.5 bottle) up to the stock on hand
 /// + unit price; green-gradient Total card that recomputes live; 2×2 payment
 /// pills; credit asks for the customer, their number and what they pay now;
@@ -72,7 +72,7 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
     super.dispose();
   }
 
-  /// Sets the quantity from a stepper or a product change, keeping the
+  /// Sets the quantity from a quick button or a product change, keeping the
   /// typed field in step.
   void _setQty(double qty) {
     _qty = roundQty(qty);
@@ -356,93 +356,58 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
         ),
         const SizedBox(height: AppShape.cardGap),
         Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          // The two boxes stay level when only one label wraps.
+          crossAxisAlignment: CrossAxisAlignment.end,
           children: [
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const _FieldLabel('QTY'),
-                  Container(
-                    // 3px vertical: keeps the row ~50px tall now that the
-                    // steppers carry a 44px hit area.
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppColors.inputBg,
-                      borderRadius: BorderRadius.circular(
-                        AppShape.controlRadius,
+                  const _FieldLabel('QTY — TAP TO TYPE'),
+                  // Its own node, so a screen reader names the field rather
+                  // than reading the QTY and PRICE labels.
+                  Semantics(
+                    container: true,
+                    label: 'Quantity',
+                    child: TextField(
+                      controller: _qtyController,
+                      textAlign: TextAlign.center,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
                       ),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        _StepperButton(
-                          icon: Icons.remove,
-                          label: 'Decrease quantity',
-                          // Steps by whole units, and from 1 down to a half.
-                          onTap: qty != null && qty > 0.5
-                              ? () {
-                                  AppHaptics.selection();
-                                  setState(
-                                    () => _setQty(qty > 1 ? qty - 1 : 0.5),
-                                  );
-                                }
-                              : null,
-                        ),
-                        Expanded(
-                          // Its own node, so a screen reader names the field
-                          // rather than reading the QTY and PRICE labels.
-                          child: Semantics(
-                            container: true,
-                            label: 'Quantity',
-                            child: TextField(
-                              controller: _qtyController,
-                              textAlign: TextAlign.center,
-                              keyboardType:
-                                  const TextInputType.numberWithOptions(
-                                    decimal: true,
-                                  ),
-                              inputFormatters: [
-                                FilteringTextInputFormatter.allow(
-                                  RegExp(r'^\d{0,6}([.,]\d{0,2})?'),
-                                ),
-                              ],
-                              onChanged: (text) =>
-                                  setState(() => _qty = parseQty(text)),
-                              style: AppText.style(
-                                FontWeight.w700,
-                                16,
-                                overStock
-                                    ? AppColors.negative
-                                    : AppColors.textPrimary,
-                              ),
-                              decoration: const InputDecoration.collapsed(
-                                hintText: '0.5',
-                              ),
-                            ),
-                          ),
-                        ),
-                        _StepperButton(
-                          icon: Icons.add,
-                          label: 'Increase quantity',
-                          onTap: (qty ?? 0) < product.stock
-                              ? () {
-                                  AppHaptics.selection();
-                                  final next = (qty ?? 0) + 1;
-                                  setState(
-                                    () => _setQty(
-                                      next > product.stock
-                                          ? product.stock
-                                          : next,
-                                    ),
-                                  );
-                                }
-                              : null,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.allow(
+                          RegExp(r'^\d{0,6}([.,]\d{0,2})?'),
                         ),
                       ],
+                      // What's typed replaces the old number. Without this,
+                      // typing 0.5 after the 1 already there sells 10.5.
+                      onTap: _qtyController.selectAll,
+                      onChanged: (text) =>
+                          setState(() => _qty = parseQty(text)),
+                      style: AppText.style(
+                        FontWeight.w700,
+                        16,
+                        overStock ? AppColors.negative : AppColors.textPrimary,
+                      ),
+                      cursorColor: AppColors.textPrimary,
+                      decoration: InputDecoration(
+                        hintText: '0.5',
+                        hintStyle: AppText.inputHint,
+                        filled: true,
+                        fillColor: AppColors.inputBg,
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 14,
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(
+                            AppShape.controlRadius,
+                          ),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
                     ),
                   ),
                 ],
@@ -509,6 +474,28 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
                 ],
               ),
             ),
+          ],
+        ),
+        const SizedBox(height: AppShape.gapSm),
+        Row(
+          children: [
+            for (final (index, (label, amount)) in _quickQtys.indexed) ...[
+              if (index > 0) const SizedBox(width: AppShape.gapSm),
+              Expanded(
+                child: _QuickQtyButton(
+                  label: label,
+                  amount: amount,
+                  selected: qty == amount,
+                  onTap: amount <= product.stock
+                      ? () {
+                          AppHaptics.selection();
+                          FocusScope.of(context).unfocus();
+                          setState(() => _setQty(amount));
+                        }
+                      : null,
+                ),
+              ),
+            ],
           ],
         ),
         if (overStock) ...[
@@ -694,34 +681,46 @@ class _FieldLabel extends StatelessWidget {
   }
 }
 
-class _StepperButton extends StatelessWidget {
-  const _StepperButton({required this.icon, required this.label, this.onTap});
+/// The quantities sold most often, one tap each.
+const _quickQtys = [('½', 0.5), ('1', 1.0), ('2', 2.0), ('3', 3.0)];
 
-  final IconData icon;
+class _QuickQtyButton extends StatelessWidget {
+  const _QuickQtyButton({
+    required this.label,
+    required this.amount,
+    required this.selected,
+    this.onTap,
+  });
+
   final String label;
+  final double amount;
+  final bool selected;
+
+  /// Null when there isn't enough stock.
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    // 44×44 hit area (touch guideline); the visible button stays 34×34.
-    return Pressable(
-      onTap: onTap,
-      semanticLabel: label,
-      child: SizedBox(
-        width: 44,
-        height: 44,
-        child: Center(
-          child: Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(
-              icon,
-              size: 18,
-              color: onTap == null
+    return Semantics(
+      selected: selected,
+      child: Pressable(
+        onTap: onTap,
+        semanticLabel: 'Set quantity to ${formatQty(amount)}',
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 44),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: selected ? AppColors.textPrimary : AppColors.inputBg,
+            borderRadius: BorderRadius.circular(AppShape.controlRadius),
+          ),
+          child: Text(
+            label,
+            style: AppText.style(
+              FontWeight.w700,
+              16,
+              selected
+                  ? AppColors.appBg
+                  : onTap == null
                   ? AppColors.placeholder
                   : AppColors.textPrimary,
             ),

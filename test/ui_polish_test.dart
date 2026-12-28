@@ -107,25 +107,25 @@ void main() {
   });
 
   group('Touch targets (batch item 3)', () {
-    testWidgets('qty steppers, three-dot menu, and back arrow are ≥ 44dp', (
+    testWidgets('quick quantities, three-dot menu, and back arrow are ≥ 44dp', (
       tester,
     ) async {
       usePhoneSurface(tester);
       await pumpWithStore(tester, const RecordSaleScreen());
       await tester.pump();
 
-      // Stepper hit areas (the GestureDetector around each button).
-      for (final icon in [Icons.remove, Icons.add]) {
+      // Quick quantity hit areas (the GestureDetector around each button).
+      for (final label in ['½', '2', '3']) {
         final size = tester.getSize(
           find
               .ancestor(
-                of: find.byIcon(icon).first,
+                of: find.text(label),
                 matching: find.byType(GestureDetector),
               )
               .first,
         );
-        expect(size.width, greaterThanOrEqualTo(44), reason: '$icon width');
-        expect(size.height, greaterThanOrEqualTo(44), reason: '$icon height');
+        expect(size.width, greaterThanOrEqualTo(44), reason: '$label width');
+        expect(size.height, greaterThanOrEqualTo(44), reason: '$label height');
       }
 
       // Header back arrow.

@@ -290,6 +290,7 @@ class _EditSaleSheetState extends State<_EditSaleSheet> {
                         key: const Key('edit-sale-qty'),
                         hint: '1',
                         controller: _qty,
+                        onTap: _qty.selectAll,
                         keyboardType: const TextInputType.numberWithOptions(
                           decimal: true,
                         ),

@@ -430,6 +430,19 @@ void main() {
       await openSaleMenu(tester, 'Edit sale');
       await typePin(tester, pin);
 
+      // Tapping the box selects it, so what's typed replaces the old number.
+      await tester.tap(find.byKey(const Key('edit-sale-qty')));
+      await tester.pump();
+      final qty = tester
+          .widget<TextField>(
+            find.descendant(
+              of: find.byKey(const Key('edit-sale-qty')),
+              matching: find.byType(TextField),
+            ),
+          )
+          .controller!;
+      expect(qty.selection.textInside(qty.text), qty.text);
+
       await tester.enterText(find.byKey(const Key('edit-sale-qty')), '1.5');
       await tester.tap(find.text('Credit').last);
       await tester.pumpAndSettle();

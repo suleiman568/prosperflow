@@ -17,6 +17,7 @@ class FilledInput extends StatelessWidget {
     this.keyboardType,
     this.textInputAction,
     this.onChanged,
+    this.onTap,
     this.suffixIcon,
     this.autofocus = false,
     this.inputFormatters,
@@ -26,6 +27,7 @@ class FilledInput extends StatelessWidget {
   final TextEditingController? controller;
   final bool obscureText;
   final ValueChanged<String>? onChanged;
+  final VoidCallback? onTap;
 
   /// Integer-only fields (prices, stock, amounts) — numeric keyboard and
   /// digit filtering, per the "amounts are integers" rule.
@@ -56,6 +58,7 @@ class FilledInput extends StatelessWidget {
       obscureText: obscureText,
       autofocus: autofocus,
       onChanged: onChanged,
+      onTap: onTap,
       keyboardType: (digitsOnly || groupThousands)
           ? TextInputType.number
           : keyboardType,

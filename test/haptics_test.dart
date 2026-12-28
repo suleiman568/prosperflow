@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -49,13 +48,13 @@ void main() {
     ]);
   });
 
-  testWidgets('quantity steppers give selection feedback', (tester) async {
+  testWidgets('quick quantity buttons give selection feedback', (tester) async {
     usePhoneSurface(tester);
     await pumpWithStore(tester, const RecordSaleScreen());
     await tester.pump();
     final log = _captureHaptics(tester);
 
-    await tester.tap(find.byIcon(Icons.add));
+    await tester.tap(find.text('2'));
     await tester.pump();
 
     expect(log, contains('HapticFeedbackType.selectionClick'));

@@ -113,7 +113,7 @@ void main() {
       findsOneWidget,
     );
 
-    // Record Sale steppers + tap-to-change + price field.
+    // Record Sale quick quantities + tap-to-change + price field.
     await pumpWithStore(
       tester,
       const RecordSaleScreen(),
@@ -122,10 +122,7 @@ void main() {
     await tester.pump();
     expect(find.byType(Pressable), findsWidgets);
     expect(
-      find.ancestor(
-        of: find.byIcon(Icons.remove),
-        matching: find.byType(Pressable),
-      ),
+      find.ancestor(of: find.text('½'), matching: find.byType(Pressable)),
       findsOneWidget,
     );
   });
