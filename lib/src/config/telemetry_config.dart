@@ -16,6 +16,4 @@ class TelemetryConfig {
   const TelemetryConfig._();
 
   static const String dsn = String.fromEnvironment('SENTRY_DSN');
-
-  static bool get enabled => dsn.isNotEmpty;
 }

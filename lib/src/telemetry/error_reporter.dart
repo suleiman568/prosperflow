@@ -10,6 +10,9 @@
 /// otherwise hear about, because handling it well is exactly what makes it
 /// invisible.
 abstract class ErrorReporter {
+  /// Whether reports leave this phone at all. False in a build with no DSN.
+  bool get isOn;
+
   /// Something escaped: an uncaught Flutter error, or an error that reached
   /// the zone with nothing to catch it.
   Future<void> reportCrash(Object error, StackTrace stackTrace);
@@ -40,6 +43,9 @@ abstract class ErrorReporter {
 /// configured.
 class NoopErrorReporter implements ErrorReporter {
   const NoopErrorReporter();
+
+  @override
+  bool get isOn => false;
 
   @override
   Future<void> reportCrash(Object error, StackTrace stackTrace) async {}

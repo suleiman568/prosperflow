@@ -110,6 +110,9 @@ class _RecordingBackend implements SyncBackend {
 }
 
 class _RecordingReporter implements ErrorReporter {
+  @override
+  bool get isOn => true;
+
   final issues = <String>[];
 
   @override

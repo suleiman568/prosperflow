@@ -15,6 +15,7 @@ import 'package:prosperflow/src/screens/reports/reports_screen.dart';
 import 'package:prosperflow/src/screens/stock_history/stock_history_screen.dart';
 
 import 'helpers.dart';
+import 'telemetry_test.dart' show RecordingErrorReporter;
 
 /// A phone that has not reached the server since manager mode was installed.
 class _UncheckedStore extends MemoryStore {
@@ -545,6 +546,38 @@ void main() {
     });
   });
 
+  group('Crash reports', () {
+    testWidgets('a test report needs the PIN', (tester) async {
+      usePhoneSurface(tester);
+      final reporter = RecordingErrorReporter();
+      final store = fixtureStore();
+      await store.saveManagerPinHash(pinHash);
+      await pumpWithStore(
+        tester,
+        const ManagerScreen(),
+        store: store,
+        reporter: reporter,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Crash reports are on'), findsOneWidget);
+
+      await tester.tap(find.text('Send test report'));
+      await tester.pumpAndSettle();
+      expect(pinDialog, findsOneWidget);
+      expect(reporter.issues, isEmpty);
+
+      await typePin(tester, pin);
+      expect(reporter.issues.single.kind, 'test_report');
+      expect(find.textContaining('Test report on its way'), findsOneWidget);
+    });
+
+    testWidgets('a build without the key says they are off', (tester) async {
+      await pump(tester, const ManagerScreen());
+      expect(find.text('Crash reports are off'), findsOneWidget);
+      expect(find.text('Send test report'), findsNothing);
+    });
+  });
+
   testWidgets('fits a small phone with large text', (tester) async {
     tester.view.physicalSize = const Size(320, 640);
     tester.view.devicePixelRatio = 1;
@@ -559,9 +592,18 @@ void main() {
       reason: StockReduction.correction,
     );
     for (final screen in const [ManagerScreen(), StockHistoryScreen()]) {
-      await pumpWithStore(tester, screen, store: store);
+      await pumpWithStore(
+        tester,
+        screen,
+        store: store,
+        reporter: RecordingErrorReporter(),
+      );
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+      if (screen is ManagerScreen) {
+        await tester.scrollUntilVisible(find.text('Send test report'), 200);
+        expect(tester.takeException(), isNull);
+      }
     }
     await tester.tap(find.byTooltip('Edit or delete sale').first);
     await tester.pumpAndSettle();

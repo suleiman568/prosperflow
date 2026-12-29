@@ -97,6 +97,9 @@ class _FailingPullBackend extends _ScriptedBackend {
 }
 
 class _Reporter implements ErrorReporter {
+  @override
+  bool get isOn => true;
+
   final issues = <(String, Map<String, String>)>[];
 
   @override

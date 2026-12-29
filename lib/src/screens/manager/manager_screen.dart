@@ -135,6 +135,8 @@ class _ManagerScreenState extends State<ManagerScreen> {
                       ),
                       const SizedBox(height: AppShape.cardGap),
                       const _PhoneName(),
+                      const SizedBox(height: AppShape.cardGap),
+                      const _CrashReports(),
                       const SizedBox(height: 22),
                       if (!isOn)
                         PrimaryButton(
@@ -228,6 +230,75 @@ class _PhoneNameState extends State<_PhoneName> {
             style: TextButton.styleFrom(minimumSize: const Size(64, 44)),
             child: Text('Rename', style: AppText.listTitle),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Says whether this build reports crashes, and lets the owner prove it.
+///
+/// A build made without the Sentry key looks the same as one with it, and an
+/// empty Sentry page looks the same as an app that never crashes.
+class _CrashReports extends StatefulWidget {
+  const _CrashReports();
+
+  @override
+  State<_CrashReports> createState() => _CrashReportsState();
+}
+
+class _CrashReportsState extends State<_CrashReports> {
+  bool _sending = false;
+
+  Future<void> _sendTest() async {
+    if (_sending) return;
+    final reporter = AppScope.reporterOf(context);
+    if (!await requireManager(context) || !mounted || _sending) return;
+    setState(() => _sending = true);
+    try {
+      await reporter.reportIssue('test_report');
+      // Handed over, not delivered: offline, it waits on the phone.
+      if (mounted) {
+        showAppToast(context, 'Test report on its way. Check Sentry soon');
+      }
+    } catch (_) {
+      if (mounted) {
+        showAppToast(context, "⚠ Couldn't send the test. Please try again.");
+      }
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isOn = AppScope.reporterOf(context).isOn;
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            isOn ? 'Crash reports are on' : 'Crash reports are off',
+            style: AppText.cardTitle,
+          ),
+          const SizedBox(height: AppShape.gapXs),
+          Text(
+            isOn
+                ? 'If the app has a problem, ProsperFlow is told what broke. '
+                      "Customers' names and amounts are left out."
+                : 'This version of the app does not send any.',
+            style: AppText.dialogBody,
+          ),
+          if (isOn)
+            TextButton(
+              onPressed: _sending ? null : _sendTest,
+              style: TextButton.styleFrom(
+                minimumSize: const Size(64, 44),
+                padding: EdgeInsets.zero,
+                alignment: Alignment.centerLeft,
+              ),
+              child: Text('Send test report', style: AppText.listTitle),
+            ),
         ],
       ),
     );

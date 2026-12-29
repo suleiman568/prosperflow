@@ -11,6 +11,9 @@ import 'package:prosperflow/src/telemetry/telemetry.dart';
 /// Records instead of sending, so the tests can assert that a failure was
 /// reported without a network or a real Sentry.
 class RecordingErrorReporter implements ErrorReporter {
+  @override
+  bool get isOn => true;
+
   final crashes = <(Object, StackTrace)>[];
   final issues = <({String kind, Object? error, Map<String, String> tags})>[];
   String? trader;
