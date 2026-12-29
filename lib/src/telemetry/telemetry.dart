@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
 import '../config/telemetry_config.dart';
+import 'daily_limit_reporter.dart';
 import 'error_reporter.dart';
 import 'sentry_error_reporter.dart';
 
@@ -56,12 +57,26 @@ Future<void> runGuarded(
 /// Returns [NoopErrorReporter] when no DSN was supplied, which covers debug
 /// runs, the web preview and any checkout without the build flag — the app
 /// behaves identically, it simply tells nobody.
-Future<ErrorReporter> startReporting() async {
-  if (!TelemetryConfig.enabled || kIsWeb) return const NoopErrorReporter();
+///
+/// Never throws and never waits long. This runs before the first screen, so a
+/// mistyped DSN or a stuck SDK would otherwise keep a trader out of their own
+/// shop records for the sake of a crash report.
+Future<ErrorReporter> startReporting({
+  String dsn = TelemetryConfig.dsn,
+  Future<void> Function(String dsn) start = _startSentry,
+  Duration giveUpAfter = const Duration(seconds: 5),
+}) async {
+  if (dsn.isEmpty || kIsWeb) return const NoopErrorReporter();
 
-  await SentryFlutter.init(
-    (options) =>
-        SentryErrorReporter.configure(options, dsn: TelemetryConfig.dsn),
-  );
-  return const SentryErrorReporter();
+  try {
+    await start(dsn).timeout(giveUpAfter);
+  } catch (error) {
+    debugPrint('Crash reports could not start: ${error.runtimeType}');
+    return const NoopErrorReporter();
+  }
+  return DailyLimitReporter(const SentryErrorReporter());
 }
+
+Future<void> _startSentry(String dsn) => SentryFlutter.init(
+  (options) => SentryErrorReporter.configure(options, dsn: dsn),
+);

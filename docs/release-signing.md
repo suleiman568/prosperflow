@@ -91,9 +91,32 @@ works.
 
 ## 4. Build
 
-```powershell
-flutter build apk --release
+First raise the number after the `+` in the `version:` line of `pubspec.yaml`,
+if the last build you installed has the same number. A crash report shows this
+number, and it is how you tell which version crashed. Android refuses to
+install a lower number over a higher one.
+
+The build needs your Sentry key (the DSN), or crash reports are silently off.
+Keep it in a file **outside** the project folder. Do this once: in Notepad,
+save this as `prosperflow-sentry.json` in `C:\Users\<you>`, with *Save as type:
+All files*:
+
+```json
+{"SENTRY_DSN": "PASTE_YOUR_DSN_HERE"}
 ```
+
+Then, for every build:
+
+```powershell
+Test-Path "$HOME\prosperflow-sentry.json"
+flutter build apk --release --dart-define-from-file="$HOME\prosperflow-sentry.json"
+```
+
+The first line must say `True`. If it says `False`, fix the file first.
+
+After installing, open **Manager PIN** in the app. It must say **Crash reports
+are on**. Tap **Send test report** with the internet on, then look for
+`test_report` in Sentry.
 
 The APK is in `build\app\outputs\flutter-apk\app-release.apk`.
 

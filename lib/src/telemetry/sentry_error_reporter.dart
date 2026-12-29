@@ -1,6 +1,7 @@
 import 'package:sentry_flutter/sentry_flutter.dart';
 
 import 'error_reporter.dart';
+import 'safe_error_text.dart';
 
 /// Sends reports to Sentry, configured tightly on purpose.
 ///
@@ -34,7 +35,10 @@ class SentryErrorReporter implements ErrorReporter {
     // and it is somebody's business.
     options.enableUserInteractionBreadcrumbs = false;
     options.enableAutoNativeBreadcrumbs = false;
-    options.maxBreadcrumbs = 20;
+    options.enablePrintBreadcrumbs = false;
+    // Refused outright, not only emptied in [_scrub]: a crash in native code
+    // is sent by the native SDK, which never runs [_scrub].
+    options.beforeBreadcrumb = (_, _) => null;
 
     // Not measuring performance, and not tracking sessions: both are steady
     // background traffic, and these phones are on data the trader pays for by
@@ -46,25 +50,63 @@ class SentryErrorReporter implements ErrorReporter {
     options.beforeSend = _scrub;
   }
 
-  /// The last gate: drops the request, empties the breadcrumb trail, and
-  /// reduces the user down to an opaque id, whatever put them there.
+  /// The parts of the phone's description a report keeps: model, Android
+  /// version, app version. Flutter adds others, and its own error details can
+  /// quote the text of the widget being built, which may be a customer's name.
+  static const _keptContexts = {
+    SentryDevice.type,
+    SentryOperatingSystem.type,
+    SentryApp.type,
+    SentryRuntime.listType,
+  };
+
+  static final _slug = RegExp(r'^[a-z_]+$');
+
+  /// The last gate: replaces error text with [safeErrorText], and drops
+  /// everything else that could carry the ledger, whatever put it there.
   ///
   /// Belt and braces over the options above, because a future version could
   /// add a source of context that is on by default, and this runs on every
-  /// event regardless of where its contents came from.
+  /// event from Dart regardless of where its contents came from.
   static SentryEvent? _scrub(SentryEvent event, Hint hint) {
-    // Nothing populates `request` today — that needs the HTTP or
-    // failed-request integrations, which this app does not add — but it is
-    // cleared rather than trusted to stay empty. On the version this was
-    // first written against it could not be: fields were final, and copyWith
-    // read a null argument as "leave it alone".
     event.request = null;
     event.breadcrumbs = const [];
     // Sentry would otherwise carry email, username and ip address here.
     final user = event.user;
     event.user = user == null ? null : SentryUser(id: user.id);
+
+    for (final exception in event.exceptions ?? const <SentryException>[]) {
+      exception.value = safeErrorText(exception.throwable);
+      exception.mechanism
+        ?..description = null
+        ..data = null;
+    }
+
+    // Ours are short slugs such as `sync_failed`. Anything else is a sentence
+    // somebody else wrote, and could quote anything.
+    final message = event.message;
+    if (message != null) {
+      event.message = _slug.hasMatch(message.formatted)
+          ? SentryMessage(message.formatted)
+          : null;
+    }
+
+    event.contexts.removeWhere((key, _) => !_keptContexts.contains(key));
+    // People name their phones after themselves.
+    event.contexts.device?.name = null;
+    event.serverName = null;
+    event.transaction = null;
+    // ignore: deprecated_member_use
+    event.extra = null;
+
+    hint.attachments.clear();
+    hint.screenshot = null;
+    hint.viewHierarchy = null;
     return event;
   }
+
+  @override
+  bool get isOn => true;
 
   @override
   Future<void> reportCrash(Object error, StackTrace stackTrace) =>
