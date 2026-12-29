@@ -94,7 +94,14 @@ works.
 First raise the number after the `+` in the `version:` line of `pubspec.yaml`,
 if the last build you installed has the same number. A crash report shows this
 number, and it is how you tell which version crashed. Android refuses to
-install a lower number over a higher one.
+install a lower number over a higher one, so an old APK can't be put back over
+a new one. See *If a new build won't open* below for the way back.
+
+Write down the number and the code it was built from:
+
+```powershell
+git log -1 --format=%h
+```
 
 The build needs your Sentry key (the DSN), or crash reports are silently off.
 Keep it in a file **outside** the project folder. Do this once: in Notepad,
@@ -119,6 +126,35 @@ are on**. Tap **Send test report** with the internet on, then look for
 `test_report` in Sentry.
 
 The APK is in `build\app\outputs\flutter-apk\app-release.apk`.
+
+### If a new build won't open
+
+**Don't uninstall, and don't clear the app's data.** Either one deletes every
+sale that hasn't been backed up. Instead, build the last version that worked
+again, with a higher number, and install it over the broken one. The data
+stays on the phone.
+
+Say the broken build is number 2 and the last good code is `2dd6968`:
+
+```powershell
+git switch --detach 2dd6968
+flutter pub get
+flutter build apk --release --build-number=3
+git switch main
+```
+
+- `--build-number` must be higher than the broken build's. It is used instead
+  of the number in `pubspec.yaml`.
+- Add `--dart-define-from-file=...` only if that code has build number 2 or
+  higher in its own `pubspec.yaml`. Older code can put customers' names in
+  crash reports.
+- The next build after this one needs a higher number again, here 4.
+
+**Check first if the broken build changed the phone's database** (the
+`schemaVersion` number in `lib/src/data/db/app_database.dart` went up). Older
+code is not tested on a newer database, so try it on a spare phone or get it
+checked before using it on one with unsynced sales. Any release that raises
+that number needs its way back tested before it goes on a real phone.
 
 ## 5. Switching phones from the old debug-signed build (one time)
 
