@@ -98,28 +98,48 @@ void main() {
   group('starting crash reports never keeps the app from opening', () {
     const dsn = 'https://key@example.test/1';
 
+    late int stops;
+    setUp(() => stops = 0);
+    Future<void> stop() async => stops++;
+
     test('when it fails', () async {
       final reporter = await startReporting(
         dsn: dsn,
         start: (_) async => throw ArgumentError('bad dsn'),
+        stop: stop,
       );
       expect(reporter, isA<NoopErrorReporter>());
       expect(reporter.isOn, isFalse);
+      await pumpEventQueue();
+      expect(stops, 1);
     });
 
-    test('when it never finishes', () async {
+    test('when it is slow, and it is stopped once it does start', () async {
+      final slow = Completer<void>();
       final reporter = await startReporting(
         dsn: dsn,
-        start: (_) => Completer<void>().future,
+        start: (_) => slow.future,
+        stop: stop,
         giveUpAfter: const Duration(milliseconds: 10),
       );
       expect(reporter, isA<NoopErrorReporter>());
+      expect(stops, 0);
+
+      slow.complete();
+      await pumpEventQueue();
+      expect(stops, 1);
     });
 
     test('and with a key that works, reports are on and limited', () async {
-      final reporter = await startReporting(dsn: dsn, start: (_) async {});
+      final reporter = await startReporting(
+        dsn: dsn,
+        start: (_) async {},
+        stop: stop,
+      );
       expect(reporter, isA<DailyLimitReporter>());
       expect(reporter.isOn, isTrue);
+      await pumpEventQueue();
+      expect(stops, 0);
     });
   });
 }
