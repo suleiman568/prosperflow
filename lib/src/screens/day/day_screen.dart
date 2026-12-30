@@ -96,7 +96,7 @@ class _DayScreenState extends State<DayScreen> {
       );
       await shareExportFile(
         bytes,
-        'day-report-${formatIsoDate(report.history.day)}.pdf',
+        dayReportFileName(report),
         'application/pdf',
       );
     } catch (error, stack) {

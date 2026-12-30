@@ -414,6 +414,21 @@ void main() {
     });
   });
 
+  test('the file is named after the shop and the day', () {
+    String named(String? shop) => dayReportFileName(
+      _report(business: shop == null ? null : BusinessProfile(name: shop)),
+    );
+    expect(named('Sule Drinks'), 'Sule-Drinks-day-report-2026-12-29.pdf');
+    expect(
+      named("  Sule's Oil / Mai & Sons 🍲. "),
+      'Sules-Oil-Mai-Sons-day-report-2026-12-29.pdf',
+    );
+    expect(named('Ɗan Ƙasa'), 'Ɗan-Ƙasa-day-report-2026-12-29.pdf');
+    expect(named('../..'), 'day-report-2026-12-29.pdf');
+    expect(named(null), 'day-report-2026-12-29.pdf');
+    expect(named('A' * 300).length, lessThan(70));
+  });
+
   group('the data', () {
     late AppDatabase db;
     late DriftStore store;
