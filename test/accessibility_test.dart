@@ -52,6 +52,12 @@ void main() {
       );
       await tester.pump();
 
+      for (final amount in ['0.5', '1', '2', '3']) {
+        expect(
+          find.bySemanticsLabel('Set quantity to $amount'),
+          findsOneWidget,
+        );
+      }
       expect(find.bySemanticsLabel('Adjust price'), findsOneWidget);
       expect(find.bySemanticsLabel('Quantity'), findsOneWidget);
       expect(find.bySemanticsLabel(RegExp('Change product')), findsOneWidget);
