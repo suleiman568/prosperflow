@@ -15,6 +15,22 @@ import 'pdf_fonts.dart';
 const _grey = PdfColor.fromInt(0xFF555555);
 const _rule = PdfColor.fromInt(0xFFD5D5D5);
 
+/// "Sule-Drinks-day-report-2026-12-29.pdf". The shop comes first, so that an
+/// owner of two can tell their reports apart in a chat that cuts names short.
+String dayReportFileName(DayReport report) {
+  // Letters and digits of any script; the rest can't be trusted in a file name.
+  final words = (report.business?.name ?? '')
+      .replaceAll(RegExp(r"['’]"), '')
+      .split(RegExp(r'[^\p{L}\p{M}\p{N}]+', unicode: true))
+      .where((word) => word.isNotEmpty);
+  final shop = String.fromCharCodes(words.join('-').runes.take(40));
+  return [
+    if (shop.isNotEmpty) shop,
+    'day-report',
+    '${formatIsoDate(report.history.day)}.pdf',
+  ].join('-');
+}
+
 /// Builds the day report: the day page's money at the top, what is behind it,
 /// and a box at the end for counting the drawer and signing by hand.
 ///
