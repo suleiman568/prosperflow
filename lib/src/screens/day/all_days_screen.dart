@@ -4,6 +4,7 @@ import '../../data/app_scope.dart';
 import '../../data/data_store.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/app_card.dart';
+import '../../widgets/day_rollover.dart';
 import '../../widgets/day_row.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/error_state.dart';
@@ -41,7 +42,9 @@ class _AllDaysScreenState extends State<AllDaysScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => DayRollover(builder: _build);
+
+  Widget _build(BuildContext context, DateTime today) {
     return Scaffold(
       backgroundColor: AppColors.appBg,
       body: SafeArea(
@@ -99,6 +102,7 @@ class _AllDaysScreenState extends State<AllDaysScreen> {
                           padding: const EdgeInsets.fromLTRB(14, 2, 8, 2),
                           child: DayRow(
                             day: days[index],
+                            today: today,
                             totals: totals[days[index]],
                           ),
                         ),

@@ -10,6 +10,7 @@ import '../../utils/dates.dart';
 import '../../utils/plural.dart';
 import '../../widgets/app_card.dart';
 import '../../widgets/confirm_dialog.dart';
+import '../../widgets/day_rollover.dart';
 import '../../widgets/day_row.dart';
 import '../../widgets/money_text.dart';
 import '../../widgets/skeleton.dart';
@@ -29,7 +30,9 @@ import '../manager/manager_screen.dart';
 /// 2×2 Quick Actions; Outstanding Credits banner (only when credits exist,
 /// taps through to Credits). All numbers stream live from the local store.
 class DashboardScreen extends StatelessWidget {
-  const DashboardScreen({super.key});
+  const DashboardScreen({super.key, this.clock = DateTime.now});
+
+  final DateTime Function() clock;
 
   static const route = '/dashboard';
 
@@ -38,7 +41,10 @@ class DashboardScreen extends StatelessWidget {
   static const _lowStockShown = 3;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      DayRollover(clock: clock, builder: _build);
+
+  Widget _build(BuildContext context, DateTime today) {
     final store = AppScope.of(context);
     final sync = AppScope.syncOf(context);
 
@@ -68,10 +74,7 @@ class DashboardScreen extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 2),
-                    Text(
-                      formatFullDate(DateTime.now()),
-                      style: AppText.dialogBody,
-                    ),
+                    Text(formatFullDate(today), style: AppText.dialogBody),
                     const SizedBox(height: AppShape.cardGap),
                     Row(
                       children: [
@@ -214,7 +217,7 @@ class DashboardScreen extends StatelessWidget {
                         },
                       ),
                     ),
-                    const _DailyHistoryCard(),
+                    _DailyHistoryCard(today: today),
                     const SizedBox(height: AppShape.cardGap),
                     StreamBuilder<SyncState>(
                       stream: sync.watchState(),
@@ -359,7 +362,9 @@ class DashboardScreen extends StatelessWidget {
 /// The three days before today, each opening its own page. Today is not here:
 /// its sales are at the top of Home.
 class _DailyHistoryCard extends StatefulWidget {
-  const _DailyHistoryCard();
+  const _DailyHistoryCard({required this.today});
+
+  final DateTime today;
 
   @override
   State<_DailyHistoryCard> createState() => _DailyHistoryCardState();
@@ -385,7 +390,7 @@ class _DailyHistoryCardState extends State<_DailyHistoryCard> {
         stream: _totals,
         builder: (context, snapshot) {
           final totals = snapshot.data;
-          final today = startOfToday(DateTime.now());
+          final today = widget.today;
           // Nothing to look back on yet, or it hasn't all arrived.
           if (totals == null ||
               syncState.restoring ||
@@ -424,7 +429,7 @@ class _DailyHistoryCardState extends State<_DailyHistoryCard> {
                   ),
                   for (final day in days) ...[
                     const Divider(height: 1, color: AppColors.divider),
-                    DayRow(day: day, totals: totals[day]),
+                    DayRow(day: day, today: today, totals: totals[day]),
                   ],
                 ],
               ),

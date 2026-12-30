@@ -18,6 +18,7 @@ import 'package:prosperflow/src/screens/receipt/receipt_screen.dart';
 import 'package:prosperflow/src/screens/stock_history/stock_history_screen.dart';
 import 'package:prosperflow/src/utils/dates.dart';
 import 'package:prosperflow/src/widgets/day_row.dart';
+import 'package:prosperflow/src/widgets/money_text.dart';
 
 import 'helpers.dart';
 
@@ -438,10 +439,65 @@ void main() {
         tester.widgetList<DayRow>(find.byType(DayRow)).map((row) => row.day),
         [daysAgo(0), daysAgo(3), daysAgo(5), daysAgo(6)],
       );
-      await tester.tap(find.text(formatFullDate(daysAgo(5))));
+      await tester.tap(find.byType(DayRow).at(2));
       await tester.pumpAndSettle();
       expect(find.byType(DayScreen), findsOneWidget);
       expect(find.text('Sold on credit'), findsOneWidget);
+    });
+
+    testWidgets('Home moves to the new day at midnight while left open', (
+      tester,
+    ) async {
+      usePhoneSurface(tester, height: 2400);
+      // Its only sales are from today, so there is no past day to show yet.
+      final store = MemoryStore(
+        products: fixtureProducts,
+        sales: [_sale('s', today.add(const Duration(hours: 9)))],
+      );
+      var now = today.add(const Duration(hours: 23, minutes: 59));
+      await pumpWithStore(
+        tester,
+        DashboardScreen(clock: () => now),
+        store: store,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Daily history'), findsNothing);
+
+      now = startOfNextDay(today).add(const Duration(seconds: 1));
+      await tester.pump(const Duration(minutes: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('Yesterday'), findsOneWidget);
+      expect(find.text(formatFullDate(now)), findsOneWidget);
+
+      // Asleep past the next midnight: coming back to the app catches up.
+      now = now.add(const Duration(days: 1));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(find.text(formatFullDate(now)), findsOneWidget);
+    });
+
+    testWidgets('a very large day does not squeeze out its date', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final day = daysAgo(1);
+      final totals = buildDayTotals(
+        sales: [(soldAt: day, total: 9876543210, profit: 1234567890)],
+        credits: const [],
+      );
+      await pumpWithStore(
+        tester,
+        Scaffold(
+          body: DayRow(day: day, today: today, totals: totals[day]),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final money = tester.getSize(find.byType(MoneyText).first).width;
+      expect(money, lessThan(320 / 2));
     });
 
     testWidgets('Home has no daily history before there is any', (

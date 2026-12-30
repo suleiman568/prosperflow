@@ -8,6 +8,7 @@ import '../../utils/dates.dart';
 import '../../utils/naira.dart';
 import '../../utils/plural.dart';
 import '../../widgets/app_card.dart';
+import '../../widgets/day_rollover.dart';
 import '../../widgets/day_sales.dart';
 import '../../widgets/error_state.dart';
 import '../../widgets/header_back_button.dart';
@@ -76,7 +77,9 @@ class _DayScreenState extends State<DayScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => DayRollover(builder: _build);
+
+  Widget _build(BuildContext context, DateTime today) {
     return Scaffold(
       backgroundColor: AppColors.appBg,
       body: SafeArea(
@@ -102,7 +105,7 @@ class _DayScreenState extends State<DayScreen> {
               onPrevious: _day.isAfter(_firstDay)
                   ? () => _show(startOfPreviousDay(_day))
                   : null,
-              onNext: _day.isBefore(startOfToday(DateTime.now()))
+              onNext: _day.isBefore(today)
                   ? () => _show(startOfNextDay(_day))
                   : null,
               onPick: _pick,
