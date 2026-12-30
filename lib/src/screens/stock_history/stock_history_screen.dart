@@ -285,6 +285,11 @@ class _EventCard extends StatelessWidget {
     final kind = _kind(event);
     final saleId = event.saleId;
     final edited = event.editedAt;
+    final total = event.saleTotal;
+    final sale = [
+      if (total != null) formatNaira(total),
+      ?event.customerName,
+    ].join(' · ');
     final details = [
       if (showProduct) kind,
       formatTime(event.at),
@@ -318,6 +323,17 @@ class _EventCard extends StatelessWidget {
                   style: AppText.listTitle,
                 ),
                 const SizedBox(height: 2),
+                if (sale.isNotEmpty) ...[
+                  Text(
+                    sale,
+                    style: AppText.style(
+                      FontWeight.w700,
+                      12,
+                      AppColors.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                ],
                 Text(details, style: AppText.caption),
               ],
             ),
@@ -331,7 +347,16 @@ class _EventCard extends StatelessWidget {
               event.delta < 0 ? AppColors.textPrimary : AppColors.positive,
             ),
           ),
-          if (saleId != null) SaleMenu(saleId: saleId),
+          if (saleId != null) ...[
+            const SizedBox(width: 6),
+            const Icon(
+              Icons.receipt_long_outlined,
+              size: 18,
+              color: AppColors.textSecondary,
+              semanticLabel: 'Open receipt',
+            ),
+            SaleMenu(saleId: saleId),
+          ],
         ],
       ),
     );

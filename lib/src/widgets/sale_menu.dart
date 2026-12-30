@@ -4,6 +4,7 @@ import '../data/app_scope.dart';
 import '../data/data_store.dart';
 import '../data/models.dart';
 import '../manager/manager_dialogs.dart';
+import '../screens/receipt/receipt_screen.dart';
 import '../theme/tokens.dart';
 import '../utils/dates.dart';
 import '../utils/haptics.dart';
@@ -20,7 +21,8 @@ import 'large_qty_dialog.dart';
 import 'paid_by.dart';
 import 'primary_button.dart';
 
-/// Edit and Delete for one recorded sale. Both need the manager PIN.
+/// View receipt, Edit and Delete for one recorded sale. Edit and Delete need
+/// the manager PIN; the receipt is open to staff.
 class SaleMenu extends StatelessWidget {
   const SaleMenu({super.key, required this.saleId});
 
@@ -30,6 +32,9 @@ class SaleMenu extends StatelessWidget {
       (await store.watchCredits().first)
           .where((c) => c.saleId == saleId)
           .firstOrNull;
+
+  void _viewReceipt(BuildContext context) =>
+      Navigator.of(context).push(ReceiptScreen.routeFor(saleId: saleId));
 
   Future<void> _edit(BuildContext context) async {
     if (!await requireManager(context) || !context.mounted) return;
@@ -93,14 +98,21 @@ class SaleMenu extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return PopupMenuButton<String>(
-      tooltip: 'Edit or delete sale',
+      tooltip: 'Receipt, edit or delete',
       color: AppColors.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppShape.controlRadius),
       ),
-      onSelected: (value) =>
-          value == 'edit' ? _edit(context) : _delete(context),
+      onSelected: (value) => switch (value) {
+        'receipt' => _viewReceipt(context),
+        'edit' => _edit(context),
+        _ => _delete(context),
+      },
       itemBuilder: (_) => [
+        PopupMenuItem(
+          value: 'receipt',
+          child: Text('View receipt', style: AppText.listTitle),
+        ),
         PopupMenuItem(
           value: 'edit',
           child: Text('Edit sale', style: AppText.listTitle),
