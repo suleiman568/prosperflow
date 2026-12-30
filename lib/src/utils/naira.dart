@@ -4,6 +4,13 @@ String formatNaira(int amount) =>
     '${amount < 0 ? '-' : ''}₦'
     '${groupDigits(amount.abs().toString())}';
 
+/// "+₦4,800" / "-₦300" / "—" (no recorded cost).
+String profitText(int? profit) {
+  if (profit == null) return '—';
+  final sign = profit < 0 ? '-' : '+';
+  return '$sign${formatNaira(profit.abs())}';
+}
+
 /// "1339000" → "1,339,000". Groups a bare digit string in threes, so typed
 /// amounts read at a glance and an order-of-magnitude slip is obvious.
 /// Input must already be digits-only; non-digits are dropped.

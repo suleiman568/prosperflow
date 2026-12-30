@@ -956,15 +956,7 @@ class DriftStore implements DataStore {
     };
     return latestEvents([
       for (final a in await adjustments.get())
-        stockEventOfAdjustment(
-          id: a.id,
-          productId: a.productId,
-          productName: names[a.productId] ?? 'Unknown product',
-          unit: products[a.productId]?.unit ?? '',
-          delta: a.delta,
-          reason: a.reason,
-          at: a.createdAt,
-        ),
+        _adjustmentEvent(a, products[a.productId]),
       for (final row in sales.values)
         ...stockEventsOfSale(
           _sale(row, names),
@@ -974,6 +966,17 @@ class DriftStore implements DataStore {
         ),
     ], limit);
   }
+
+  StockEvent _adjustmentEvent(StockAdjustmentRow a, ProductRow? product) =>
+      stockEventOfAdjustment(
+        id: a.id,
+        productId: a.productId,
+        productName: product?.name ?? 'Unknown product',
+        unit: product?.unit ?? '',
+        delta: a.delta,
+        reason: a.reason,
+        at: a.createdAt,
+      );
 
   // ------------------------------------------------------------- manager
 
@@ -1123,15 +1126,20 @@ class DriftStore implements DataStore {
   // ------------------------------------------------------ business profile
 
   @override
-  Stream<BusinessProfile?> watchBusinessProfile() {
-    // Only this trader's row: the table is wiped when another trader binds,
-    // and the row's id is the trader's id.
-    return db.select(db.businessProfiles).watch().map((rows) {
-      final row = rows.firstOrNull;
-      if (row == null) return null;
-      return BusinessProfile(name: row.name, phone: row.phone, logo: row.logo);
-    });
-  }
+  Stream<BusinessProfile?> watchBusinessProfile() =>
+      db.select(db.businessProfiles).watch().map(_profile);
+
+  /// Only this trader's row: the table is wiped when another trader binds,
+  /// and the row's id is the trader's id.
+  static BusinessProfile? _profile(List<BusinessProfileRow> rows) =>
+      switch (rows.firstOrNull) {
+        null => null,
+        final row => BusinessProfile(
+          name: row.name,
+          phone: row.phone,
+          logo: row.logo,
+        ),
+      };
 
   @override
   Future<void> saveBusinessProfile({
@@ -1666,35 +1674,70 @@ class DriftStore implements DataStore {
       .asyncMap((_) => _computeDay(day));
 
   Future<DayHistory> _computeDay(DateTime day) async {
-    final start = startOfToday(day);
-    final end = startOfNextDay(day);
-
     final productRows = await db.select(db.products).get();
     final names = {for (final p in productRows) p.id: p.name};
-    final sales =
-        await (db.select(db.sales)..where(
-              (s) =>
-                  s.soldAt.isBiggerOrEqualValue(start) &
-                  s.soldAt.isSmallerThanValue(end) &
-                  s.deleted.equals(false),
-            ))
-            .get();
-    final expenses =
-        await (db.select(db.expenses)..where(
-              (e) =>
-                  e.spentOn.isBiggerOrEqualValue(start) &
-                  e.spentOn.isSmallerThanValue(end) &
-                  e.deleted.equals(false),
-            ))
-            .get();
-
     return buildDayHistory(
       day: day,
-      sales: [for (final row in sales) _sale(row, names)],
-      expenses: [for (final row in expenses) _expense(row)],
+      sales: await _salesOfDay(day, names),
+      expenses: await _expensesOfDay(day),
       credits: await _loadCredits(),
     );
   }
+
+  Future<List<Sale>> _salesOfDay(
+    DateTime day,
+    Map<String, String> names,
+  ) async {
+    final query = db.select(db.sales)
+      ..where((s) => _onDay(s.soldAt, day) & s.deleted.equals(false));
+    return [for (final row in await query.get()) _sale(row, names)];
+  }
+
+  Future<List<Expense>> _expensesOfDay(DateTime day) async {
+    final query = db.select(db.expenses)
+      ..where((e) => _onDay(e.spentOn, day) & e.deleted.equals(false));
+    return [for (final row in await query.get()) _expense(row)];
+  }
+
+  Expression<bool> _onDay(Expression<DateTime> at, DateTime day) =>
+      at.isBiggerOrEqualValue(startOfToday(day)) &
+      at.isSmallerThanValue(startOfNextDay(day));
+
+  @override
+  Future<DayReport> dayReport(DateTime day) => db.transaction(() async {
+    final products = {
+      for (final p in await db.select(db.products).get()) p.id: p,
+    };
+    final names = products.map((id, p) => MapEntry(id, p.name));
+    final adjustments = db.select(db.stockAdjustments)
+      ..where((a) => _onDay(a.createdAt, day));
+    final deleted = db.select(db.sales)
+      ..where(
+        (s) =>
+            s.deleted.equals(true) &
+            (_onDay(s.soldAt, day) | _onDay(s.updatedAt, day)),
+      );
+    // Every change stays in the outbox until the server has it, those it
+    // refused included.
+    final waiting = await (db.select(db.outbox)..limit(1)).get();
+    return buildDayReport(
+      day: day,
+      now: DateTime.now(),
+      business: _profile(await db.select(db.businessProfiles).get()),
+      backedUp: waiting.isEmpty,
+      sales: await _salesOfDay(day, names),
+      expenses: await _expensesOfDay(day),
+      credits: await _loadCredits(),
+      stockChanges: [
+        for (final a in await adjustments.get())
+          _adjustmentEvent(a, products[a.productId]),
+      ],
+      deletedSales: [
+        for (final row in await deleted.get())
+          (sale: _sale(row, names), deletedAt: row.updatedAt),
+      ],
+    );
+  });
 
   @override
   Stream<Map<DateTime, DayTotals>> watchDayTotals() => db

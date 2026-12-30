@@ -29,13 +29,6 @@ String _methodLabel(SaleHistoryEntry entry) {
   };
 }
 
-/// "+₦4,800" / "-₦300" / "—" (no recorded cost).
-String profitText(int? profit) {
-  if (profit == null) return '—';
-  final sign = profit < 0 ? '-' : '+';
-  return '$sign${formatNaira(profit.abs())}';
-}
-
 /// Green for profit, red for a loss, muted for unknown ("—").
 Color profitColor(int? profit) {
   if (profit == null) return AppColors.textSecondary;

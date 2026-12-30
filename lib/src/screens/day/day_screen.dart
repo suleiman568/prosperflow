@@ -3,16 +3,21 @@ import 'package:flutter/material.dart';
 import '../../data/app_scope.dart';
 import '../../data/data_store.dart';
 import '../../data/models.dart';
+import '../../export/day_report_pdf.dart';
+import '../../export/pdf_fonts.dart';
+import '../../export/share_export.dart';
 import '../../theme/tokens.dart';
 import '../../utils/dates.dart';
 import '../../utils/naira.dart';
 import '../../utils/plural.dart';
 import '../../widgets/app_card.dart';
+import '../../widgets/app_toast.dart';
 import '../../widgets/day_rollover.dart';
 import '../../widgets/day_sales.dart';
 import '../../widgets/error_state.dart';
 import '../../widgets/header_back_button.dart';
 import '../../widgets/money_text.dart';
+import '../../widgets/primary_button.dart';
 import '../../widgets/restoring_state.dart';
 import '../../widgets/screen_title.dart';
 import '../../widgets/sync_widgets.dart';
@@ -49,6 +54,10 @@ class _DayScreenState extends State<DayScreen> {
   DataStore? _store;
   Stream<DayHistory>? _history;
 
+  /// True while a report is being made and shared, so a second tap can't
+  /// start another.
+  bool _sharing = false;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -74,6 +83,29 @@ class _DayScreenState extends State<DayScreen> {
     );
     if (picked == null || !mounted) return;
     _show(lagosMoment(picked.year, picked.month, picked.day));
+  }
+
+  Future<void> _share() async {
+    if (_sharing) return;
+    setState(() => _sharing = true);
+    try {
+      final report = await _store!.dayReport(_day);
+      final bytes = await buildDayReportPdf(
+        report,
+        fonts: await loadPdfFonts(),
+      );
+      await shareExportFile(
+        bytes,
+        'day-report-${formatIsoDate(report.history.day)}.pdf',
+        'application/pdf',
+      );
+    } catch (error, stack) {
+      debugPrint('Day report failed: $error\n$stack');
+      if (!mounted) return;
+      showAppToast(context, '⚠ Could not make the report. Please try again');
+    } finally {
+      if (mounted) setState(() => _sharing = false);
+    }
   }
 
   @override
@@ -127,7 +159,21 @@ class _DayScreenState extends State<DayScreen> {
                       }
                       final history = snapshot.data;
                       if (history == null) return const SizedBox.shrink();
-                      return _DayBody(history: history);
+                      return Column(
+                        children: [
+                          Expanded(child: _DayBody(history: history)),
+                          Container(
+                            color: AppColors.surface,
+                            padding: const EdgeInsets.fromLTRB(20, 10, 20, 10),
+                            child: PrimaryButton(
+                              label: 'Share day report',
+                              icon: Icons.ios_share_rounded,
+                              busy: _sharing,
+                              onPressed: _share,
+                            ),
+                          ),
+                        ],
+                      );
                     },
                   );
                 },

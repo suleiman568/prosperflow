@@ -41,6 +41,52 @@ class DayHistory {
   bool get isEmpty => sales.isEmpty && report.expensesCount == 0;
 }
 
+/// A sale that was deleted, and when. [deletedAt] is null only on a sale
+/// deleted before the app kept that time.
+typedef DeletedSale = ({Sale sale, DateTime? deletedAt});
+
+/// A sale on credit, who owes it, and what is left to pay now.
+typedef CreditSale = ({Sale sale, String customer, int owed});
+
+/// Everything the day report PDF prints, read in one go so that its figures
+/// and its lists are from the same moment.
+class DayReport {
+  const DayReport({
+    required this.history,
+    required this.createdAt,
+    required this.business,
+    required this.backedUp,
+    required this.expenses,
+    required this.creditSales,
+    required this.creditPayments,
+    required this.stockChanges,
+    required this.deletedSales,
+  });
+
+  /// The day page's own figures.
+  final DayHistory history;
+  final DateTime createdAt;
+
+  /// Null until the business has been set up.
+  final BusinessProfile? business;
+
+  /// Whether nothing on this phone is still waiting to reach the server, or
+  /// was refused by it. Says nothing about the trader's other phones.
+  final bool backedUp;
+
+  // The lists are oldest first, as the day went.
+
+  final List<Expense> expenses;
+  final List<CreditSale> creditSales;
+  final List<CreditPaymentEntry> creditPayments;
+
+  /// Stock added or taken out by hand. Sales are not in it.
+  final List<StockEvent> stockChanges;
+
+  /// Sales made or deleted that day. None of them is in [history].
+  final List<DeletedSale> deletedSales;
+}
+
 /// A day's totals for a heading or a list row.
 class DayTotals {
   int _sales = 0;
@@ -95,9 +141,8 @@ class ExportBundle {
   final List<CreditPaymentEntry> creditPayments;
 
   /// Still owed on [sale] now; zero unless it was on credit.
-  int owedOn(Sale sale) => sale.method == PaymentMethod.credit
-      ? credits[sale.id]?.balance ?? sale.total - sale.paidNow
-      : 0;
+  int owedOn(Sale sale) =>
+      sale.method == PaymentMethod.credit ? _owedOn(sale, credits[sale.id]) : 0;
 
   /// The same aggregates the Reports screen shows for [period].
   final ReportData report;
@@ -441,6 +486,10 @@ abstract class DataStore {
   /// Everything the day page shows for the day in Lagos that [day] falls on.
   Stream<DayHistory> watchDay(DateTime day);
 
+  /// One-shot snapshot of the day page and the lists behind it, for the day
+  /// report PDF. Read-only.
+  Future<DayReport> dayReport(DateTime day);
+
   /// Totals of every day that had a sale or a credit payment, by the moment
   /// the day starts in Lagos (see [startOfToday]).
   Stream<Map<DateTime, DayTotals>> watchDayTotals();
@@ -698,6 +747,66 @@ DayHistory buildDayHistory({
   );
 }
 
+/// Shared day report assembly. The arguments may span any range, like those of
+/// [buildDayHistory], which works out every total.
+DayReport buildDayReport({
+  required DateTime day,
+  required DateTime now,
+  required BusinessProfile? business,
+  required bool backedUp,
+  required List<Sale> sales,
+  required List<Expense> expenses,
+  required List<Credit> credits,
+  required List<StockEvent> stockChanges,
+  required List<DeletedSale> deletedSales,
+}) {
+  final start = startOfToday(day);
+  final end = startOfNextDay(day);
+  bool within(DateTime? at) =>
+      at != null && !at.isBefore(start) && at.isBefore(end);
+  final credit = {for (final c in credits) c.saleId: c};
+  return DayReport(
+    history: buildDayHistory(
+      day: day,
+      sales: sales,
+      expenses: expenses,
+      credits: credits,
+    ),
+    createdAt: now,
+    business: business,
+    backedUp: backedUp,
+    expenses: expenses.where((e) => within(e.spentOn)).toList()
+      ..sort((a, b) => a.spentOn.compareTo(b.spentOn)),
+    creditSales: [
+      for (final sale in sales)
+        if (sale.method == PaymentMethod.credit && within(sale.soldAt))
+          (
+            sale: sale,
+            customer:
+                credit[sale.id]?.customerName ?? sale.customerName ?? 'No name',
+            owed: _owedOn(sale, credit[sale.id]),
+          ),
+    ]..sort((a, b) => a.sale.soldAt.compareTo(b.sale.soldAt)),
+    creditPayments: creditPaymentsAfter(
+      credits,
+      _justBefore(start),
+      before: end,
+    ).reversed.toList(),
+    stockChanges: stockChanges.where((e) => within(e.at)).toList()
+      ..sort((a, b) => a.at.compareTo(b.at)),
+    deletedSales:
+        deletedSales
+            .where((d) => within(d.sale.soldAt) || within(d.deletedAt))
+            .toList()
+          ..sort((a, b) => a.sale.soldAt.compareTo(b.sale.soldAt)),
+  );
+}
+
+/// What is left to pay on [sale], a credit sale. Its [credit] can be missing
+/// for a moment, while another phone's records arrive.
+int _owedOn(Sale sale, Credit? credit) =>
+    credit?.balance ?? sale.total - sale.paidNow;
+
 /// Shared totals per day. A payment counts on the day it was made, whenever
 /// the sale was.
 Map<DateTime, DayTotals> buildDayTotals({
@@ -770,7 +879,7 @@ TodayHistory _salesHistory({
               soldAt: sale.soldAt,
               method: sale.method,
               owed: sale.method == PaymentMethod.credit
-                  ? credit[sale.id]?.balance ?? sale.total - sale.paidNow
+                  ? _owedOn(sale, credit[sale.id])
                   : 0,
             ),
         ],
@@ -877,10 +986,7 @@ ReportData buildReport({
   ]);
   for (final sale in sales) {
     if (sale.method == PaymentMethod.credit) {
-      add(
-        PaymentMethod.credit,
-        credit[sale.id]?.balance ?? sale.total - sale.paidNow,
-      );
+      add(PaymentMethod.credit, _owedOn(sale, credit[sale.id]));
     } else {
       add(sale.method, sale.total);
     }

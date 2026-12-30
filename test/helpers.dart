@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:prosperflow/src/auth/auth_service.dart';
@@ -6,6 +9,7 @@ import 'package:prosperflow/src/data/app_scope.dart';
 import 'package:prosperflow/src/data/data_store.dart';
 import 'package:prosperflow/src/data/memory_store.dart';
 import 'package:prosperflow/src/data/models.dart';
+import 'package:prosperflow/src/export/pdf_fonts.dart';
 import 'package:prosperflow/src/manager/manager_lock.dart';
 import 'package:prosperflow/src/sync/sync_engine.dart';
 import 'package:prosperflow/src/telemetry/error_reporter.dart';
@@ -238,6 +242,17 @@ Future<DataStore> pumpWithStore(
     ),
   );
   return dataStore;
+}
+
+/// The bundled fonts, read from disk, for building a PDF outside a widget test.
+PdfFonts testPdfFonts() {
+  ByteData ttf(String file) =>
+      ByteData.view(File('assets/fonts/$file').readAsBytesSync().buffer);
+  return (
+    regular: ttf('Inter-Regular.ttf'),
+    bold: ttf('Inter-Bold.ttf'),
+    brand: ttf('FamiljenGrotesk-SemiBold.ttf'),
+  );
 }
 
 /// Use a tall phone-like surface so whole screens fit without scrolling.
