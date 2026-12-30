@@ -72,12 +72,24 @@ void main() {
     test('overselling floors at zero rather than going negative', () async {
       final id = await addPalmOil(stock: 2);
 
-      await store.recordSale(
-        productId: id,
-        qty: 9,
-        method: PaymentMethod.cash,
-        fulfilment: Fulfilment.walkIn,
-      );
+      // One phone refuses to sell more than it has, so only another phone's
+      // sale can take the total below zero.
+      await db
+          .into(db.sales)
+          .insert(
+            SalesCompanion.insert(
+              id: 'sale-from-other-device',
+              productId: id,
+              qty: 9,
+              unitPrice: 9200,
+              total: 82800,
+              method: PaymentMethod.cash,
+              fulfilment: Fulfilment.walkIn,
+              soldAt: DateTime.now(),
+              synced: const Value(true),
+            ),
+          );
+      await store.recomputeStock(id);
 
       expect((await product(id)).stock, 0);
     });

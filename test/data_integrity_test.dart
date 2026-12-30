@@ -59,28 +59,27 @@ void main() {
 
     tearDown(() => db.close());
 
-    test(
-      'overselling clamps stock at zero instead of going negative',
-      () async {
-        final water = (await store.watchProducts().first).firstWhere(
-          (p) => p.name == 'Bottled Water (500ml)',
-        );
-        expect(water.stock, 8);
+    test('a sale of more than is left is refused and saves nothing', () async {
+      final water = (await store.watchProducts().first).firstWhere(
+        (p) => p.name == 'Bottled Water (500ml)',
+      );
+      expect(water.stock, 8);
 
-        await store.recordSale(
+      await expectLater(
+        store.recordSale(
           productId: water.id,
-          qty: 50, // far more than in stock
+          qty: 8.5,
           method: PaymentMethod.cash,
           fulfilment: Fulfilment.walkIn,
-        );
+        ),
+        throwsA(isA<NotEnoughStock>()),
+      );
 
-        final after = (await store.watchProducts().first).firstWhere(
-          (p) => p.id == water.id,
-        );
-        expect(after.stock, 0);
-        expect(after.stock, isNonNegative);
-      },
-    );
+      final after = (await store.watchProducts().first).firstWhere(
+        (p) => p.id == water.id,
+      );
+      expect(after.stock, 8);
+    });
 
     test(
       'deleting a product with a pending offline sale syncs safely: '
@@ -191,23 +190,23 @@ void main() {
   });
 
   group('MemoryStore', () {
-    test(
-      'overselling clamps stock at zero instead of going negative',
-      () async {
-        final store = MemoryStore(products: fixtureProducts);
-        await store.recordSale(
+    test('a sale of more than is left is refused and saves nothing', () async {
+      final store = MemoryStore(products: fixtureProducts);
+      await expectLater(
+        store.recordSale(
           productId: veg.id, // stock 3
-          qty: 99,
+          qty: 3.5,
           method: PaymentMethod.cash,
           fulfilment: Fulfilment.walkIn,
-        );
+        ),
+        throwsA(isA<NotEnoughStock>()),
+      );
 
-        final after = (await store.watchProducts().first).firstWhere(
-          (p) => p.id == veg.id,
-        );
-        expect(after.stock, 0);
-      },
-    );
+      final after = (await store.watchProducts().first).firstWhere(
+        (p) => p.id == veg.id,
+      );
+      expect(after.stock, 3);
+    });
   });
 
   testWidgets('dashboard stats update live after a sale is recorded', (

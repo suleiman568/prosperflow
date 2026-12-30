@@ -209,6 +209,8 @@ abstract class DataStore {
   /// than the total. [paidNowMethod] is how it was paid. [customerPhone] is
   /// kept on the credit. All three are ignored for other methods.
   ///
+  /// Throws [NotEnoughStock] when [qty] is more than is left at that moment.
+  ///
   /// Every sale is printed on a numbered receipt, saved in the same
   /// transaction. Returns that receipt's id, for [receipt].
   Future<String> recordSale({

@@ -11,6 +11,7 @@ import '../../utils/motion.dart';
 import '../../utils/plural.dart';
 import '../../utils/qty.dart';
 import '../../widgets/balance_owed.dart';
+import '../../widgets/large_qty_dialog.dart';
 import '../../widgets/money_text.dart';
 import '../../widgets/app_tab_bar.dart';
 import '../../widgets/header_back_button.dart';
@@ -26,8 +27,8 @@ import '../../widgets/sync_widgets.dart';
 
 /// Screen 3 — Record Sale.
 ///
-/// Product picker showing live stock count; typed qty (halves allowed) that
-/// accepts halves (0.5 bottle) up to the stock on hand
+/// Product picker showing live stock count; typed qty, with quick
+/// ½ 1 2 3 buttons, that accepts halves (0.5 bottle) up to the stock on hand
 /// + unit price; green-gradient Total card that recomputes live; 2×2 payment
 /// pills; credit asks for the customer, their number and what they pay now;
 /// Walk-in/Delivery toggle (location field only for Delivery). Saving writes
@@ -72,7 +73,7 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
     super.dispose();
   }
 
-  /// Sets the quantity from a product change, keeping the
+  /// Sets the quantity from a quick button or a product change, keeping the
   /// typed field in step.
   void _setQty(double qty) {
     _qty = roundQty(qty);
@@ -172,6 +173,15 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
       return;
     }
 
+    final meant = await confirmLargeQty(
+      context,
+      qty: qty,
+      productName: product.name,
+      total: (qty * price).round(),
+      confirmLabel: 'Yes, sell',
+    );
+    if (!meant || !mounted) return;
+
     // Warn-but-allow: selling below cost needs an explicit confirmation.
     if (price < product.buyPrice) {
       final loss = ((product.buyPrice - price) * qty).round();
@@ -225,7 +235,9 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
         qty: qty,
         method: _method,
         fulfilment: _fulfilment,
-        unitPrice: _customPrice,
+        // The price on screen and in the questions above. A new price may sync
+        // in while one is open.
+        unitPrice: price,
         paidNow: paidNow,
         paidNowMethod: _paidNowMethod,
         customerName: customer.isEmpty ? null : customer,
@@ -234,6 +246,17 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
             ? location
             : null,
       );
+    } on NotEnoughStock catch (e) {
+      // Another phone sold some while a question was open.
+      if (mounted) {
+        setState(() => _saving = false);
+        AppHaptics.warning();
+        showAppToast(
+          context,
+          '⚠ Only ${formatQty(e.available)} ${product.name} in stock',
+        );
+      }
+      return;
     } catch (_) {
       // A failed save must release the button so the trader can retry.
       if (mounted) {
@@ -476,6 +499,28 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
             ),
           ],
         ),
+        const SizedBox(height: AppShape.gapSm),
+        Row(
+          children: [
+            for (final (index, (label, amount)) in _quickQtys.indexed) ...[
+              if (index > 0) const SizedBox(width: AppShape.gapSm),
+              Expanded(
+                child: _QuickQtyButton(
+                  label: label,
+                  amount: amount,
+                  selected: qty == amount,
+                  onTap: amount <= product.stock
+                      ? () {
+                          AppHaptics.selection();
+                          FocusScope.of(context).unfocus();
+                          setState(() => _setQty(amount));
+                        }
+                      : null,
+                ),
+              ),
+            ],
+          ],
+        ),
         if (qty == null) ...[
           const SizedBox(height: AppShape.gapSm),
           Text(
@@ -662,6 +707,56 @@ class _FieldLabel extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Text(text, style: AppText.fieldLabel),
+    );
+  }
+}
+
+/// The quantities sold most often, one tap each.
+const _quickQtys = [('½', 0.5), ('1', 1.0), ('2', 2.0), ('3', 3.0)];
+
+class _QuickQtyButton extends StatelessWidget {
+  const _QuickQtyButton({
+    required this.label,
+    required this.amount,
+    required this.selected,
+    this.onTap,
+  });
+
+  final String label;
+  final double amount;
+  final bool selected;
+
+  /// Null when there isn't enough stock.
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      selected: selected,
+      child: Pressable(
+        onTap: onTap,
+        semanticLabel: 'Set quantity to ${formatQty(amount)}',
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 44),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: selected ? AppColors.textPrimary : AppColors.inputBg,
+            borderRadius: BorderRadius.circular(AppShape.controlRadius),
+          ),
+          child: Text(
+            label,
+            style: AppText.style(
+              FontWeight.w700,
+              16,
+              selected
+                  ? AppColors.appBg
+                  : onTap == null
+                  ? AppColors.placeholder
+                  : AppColors.textPrimary,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
