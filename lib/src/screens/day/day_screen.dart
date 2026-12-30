@@ -8,6 +8,7 @@ import '../../utils/dates.dart';
 import '../../utils/naira.dart';
 import '../../utils/plural.dart';
 import '../../widgets/app_card.dart';
+import '../../widgets/day_rollover.dart';
 import '../../widgets/day_sales.dart';
 import '../../widgets/error_state.dart';
 import '../../widgets/header_back_button.dart';
@@ -41,6 +42,9 @@ class DayScreen extends StatefulWidget {
 }
 
 class _DayScreenState extends State<DayScreen> {
+  /// The first day the date picker offers, where the back arrow stops.
+  static final _firstDay = lagosMoment(2020);
+
   late DateTime _day = startOfToday(widget.day);
   DataStore? _store;
   Stream<DayHistory>? _history;
@@ -65,7 +69,7 @@ class _DayScreenState extends State<DayScreen> {
     final picked = await showDatePicker(
       context: context,
       initialDate: shown.isAfter(today) ? today : shown,
-      firstDate: DateTime(2020),
+      firstDate: calendarDay(_firstDay),
       lastDate: today,
     );
     if (picked == null || !mounted) return;
@@ -73,7 +77,9 @@ class _DayScreenState extends State<DayScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => DayRollover(builder: _build);
+
+  Widget _build(BuildContext context, DateTime today) {
     return Scaffold(
       backgroundColor: AppColors.appBg,
       body: SafeArea(
@@ -96,8 +102,10 @@ class _DayScreenState extends State<DayScreen> {
             ),
             _DayBar(
               day: _day,
-              onPrevious: () => _show(startOfPreviousDay(_day)),
-              onNext: _day.isBefore(startOfToday(DateTime.now()))
+              onPrevious: _day.isAfter(_firstDay)
+                  ? () => _show(startOfPreviousDay(_day))
+                  : null,
+              onNext: _day.isBefore(today)
                   ? () => _show(startOfNextDay(_day))
                   : null,
               onPick: _pick,
@@ -142,7 +150,9 @@ class _DayBar extends StatelessWidget {
   });
 
   final DateTime day;
-  final VoidCallback onPrevious;
+
+  /// Null on the first day there is.
+  final VoidCallback? onPrevious;
 
   /// Null on today: there is nothing after it.
   final VoidCallback? onNext;

@@ -288,10 +288,15 @@ class Sale {
   int get normalPrice => listPrice ?? unitPrice;
 
   /// (sell − cost) × qty, or null when the cost wasn't recorded.
-  int? get profit {
-    final cost = unitCost;
-    return cost == null ? null : ((unitPrice - cost) * qty).round();
-  }
+  int? get profit =>
+      profitOf(unitPrice: unitPrice, unitCost: unitCost, qty: qty);
+
+  /// [profit] for a sale whose other columns weren't read.
+  static int? profitOf({
+    required int unitPrice,
+    required int? unitCost,
+    required double qty,
+  }) => unitCost == null ? null : ((unitPrice - unitCost) * qty).round();
 
   /// True when this sale went for less than the product's normal price.
   bool get discounted => listPrice != null && listPrice != unitPrice;

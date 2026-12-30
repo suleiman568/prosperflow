@@ -11,10 +11,14 @@ import 'package:prosperflow/src/data/db/app_database.dart';
 import 'package:prosperflow/src/data/drift_store.dart';
 import 'package:prosperflow/src/data/memory_store.dart';
 import 'package:prosperflow/src/data/models.dart';
+import 'package:prosperflow/src/screens/dashboard/dashboard_screen.dart';
+import 'package:prosperflow/src/screens/day/all_days_screen.dart';
 import 'package:prosperflow/src/screens/day/day_screen.dart';
 import 'package:prosperflow/src/screens/receipt/receipt_screen.dart';
 import 'package:prosperflow/src/screens/stock_history/stock_history_screen.dart';
 import 'package:prosperflow/src/utils/dates.dart';
+import 'package:prosperflow/src/widgets/day_row.dart';
+import 'package:prosperflow/src/widgets/money_text.dart';
 
 import 'helpers.dart';
 
@@ -193,21 +197,26 @@ void main() {
 
     test('totals count a payment on the day it was made', () {
       final sale = _sale('c', _monday, method: PaymentMethod.credit);
-      expect(
-        buildDayTotals(
-          sales: [sale],
-          credits: [
-            _credit(sale, [
-              (1000, _tuesday, PaymentMethod.cash),
-              (200, _tuesday, PaymentMethod.pos),
-            ]),
-          ],
-        ),
-        {
-          _monday: (sales: 9200, paidBack: 0),
-          _tuesday: (sales: 0, paidBack: 1200),
-        },
+      final noCost = _sale('n', _monday, qty: 0.5, cost: null);
+      final totals = buildDayTotals(
+        sales: [
+          for (final s in [sale, noCost])
+            (soldAt: s.soldAt, total: s.total, profit: s.profit),
+        ],
+        credits: [
+          _credit(sale, [
+            (1000, _tuesday, PaymentMethod.cash),
+            (200, _tuesday, PaymentMethod.pos),
+          ]),
+        ],
       );
+      expect(totals.keys, [_monday, _tuesday]);
+      final monday = totals[_monday]!;
+      expect((monday.sales, monday.salesCount, monday.paidBack), (13800, 2, 0));
+      expect((monday.profit, monday.profitIsPartial), (2400, true));
+      final tuesday = totals[_tuesday]!;
+      expect((tuesday.salesCount, tuesday.paidBack), (0, 1200));
+      expect(tuesday.profit, isNull);
     });
   });
 
@@ -232,8 +241,9 @@ void main() {
       expect(sum((d) => d.report.expensesTotal), all.expensesTotal);
       expect(sum((d) => d.report.profit!), all.profit);
       for (final day in days) {
-        final heading = totals[day.day] ?? (sales: 0, paidBack: 0);
+        final heading = totals[day.day] ?? DayTotals();
         expect(heading.sales, day.sales.revenue);
+        expect(heading.profit, day.sales.profit);
         expect(
           heading.paidBack,
           day.sales.creditPaid.values.fold(0, (a, b) => a + b),
@@ -407,6 +417,137 @@ void main() {
       expect(find.byType(ReceiptScreen), findsOneWidget);
     });
 
+    testWidgets('Home shows the last three days and leads to them all', (
+      tester,
+    ) async {
+      usePhoneSurface(tester, height: 2400);
+      await pumpWithStore(tester, const DashboardScreen());
+      await tester.pumpAndSettle();
+      expect(find.text('Daily history'), findsOneWidget);
+      expect(find.byType(DayRow), findsNWidgets(3));
+      expect(find.text('Yesterday'), findsOneWidget);
+      expect(find.text('No sales'), findsNWidgets(2));
+      // Three days ago: palm 18,400 and water 6,000.
+      expect(find.text('₦24,400'), findsOneWidget);
+      expect(find.textContaining(RegExp(r'^\+₦.* profit$')), findsOneWidget);
+
+      await tester.tap(find.text('See all days'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AllDaysScreen), findsOneWidget);
+      // Only days with something on them, newest first.
+      expect(
+        tester.widgetList<DayRow>(find.byType(DayRow)).map((row) => row.day),
+        [daysAgo(0), daysAgo(3), daysAgo(5), daysAgo(6)],
+      );
+      await tester.tap(find.byType(DayRow).at(2));
+      await tester.pumpAndSettle();
+      expect(find.byType(DayScreen), findsOneWidget);
+      expect(find.text('Sold on credit'), findsOneWidget);
+    });
+
+    testWidgets('Home moves to the new day at midnight while left open', (
+      tester,
+    ) async {
+      usePhoneSurface(tester, height: 2400);
+      // Its only sales are from today, so there is no past day to show yet.
+      final store = MemoryStore(
+        products: fixtureProducts,
+        sales: [_sale('s', today.add(const Duration(hours: 9)))],
+      );
+      var now = today.add(const Duration(hours: 23, minutes: 59));
+      await pumpWithStore(
+        tester,
+        DashboardScreen(clock: () => now),
+        store: store,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Daily history'), findsNothing);
+
+      now = startOfNextDay(today).add(const Duration(seconds: 1));
+      await tester.pump(const Duration(minutes: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('Yesterday'), findsOneWidget);
+      expect(find.text(formatFullDate(now)), findsOneWidget);
+
+      // Asleep past the next midnight: coming back to the app catches up.
+      now = now.add(const Duration(days: 1));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(find.text(formatFullDate(now)), findsOneWidget);
+    });
+
+    testWidgets('a very large day does not squeeze out its date', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final day = daysAgo(1);
+      final totals = buildDayTotals(
+        sales: [(soldAt: day, total: 9876543210, profit: 1234567890)],
+        credits: const [],
+      );
+      await pumpWithStore(
+        tester,
+        Scaffold(
+          body: DayRow(day: day, today: today, totals: totals[day]),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final money = tester.getSize(find.byType(MoneyText).first).width;
+      expect(money, lessThan(320 / 2));
+    });
+
+    testWidgets('Home has no daily history before there is any', (
+      tester,
+    ) async {
+      usePhoneSurface(tester, height: 2400);
+      final store = MemoryStore(products: fixtureProducts);
+      await pumpWithStore(tester, const DashboardScreen(), store: store);
+      await tester.pumpAndSettle();
+      expect(find.text('Daily history'), findsNothing);
+    });
+
+    testWidgets('Home names the three emptiest products and counts the rest', (
+      tester,
+    ) async {
+      usePhoneSurface(tester, height: 2400);
+      final store = MemoryStore(
+        products: [
+          for (var i = 0; i < 8; i++)
+            Product(
+              id: 'p$i',
+              name: 'Item $i',
+              unit: 'packs',
+              stock: 8.0 - i,
+              buyPrice: 1,
+              sellPrice: 2,
+            ),
+        ],
+      );
+      await pumpWithStore(tester, const DashboardScreen(), store: store);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('left'), findsNWidgets(3));
+      expect(find.textContaining('Item 7'), findsOneWidget);
+      expect(find.text('and 5 more →'), findsOneWidget);
+    });
+
+    testWidgets('the back arrow stops where the date picker starts', (
+      tester,
+    ) async {
+      usePhoneSurface(tester);
+      await pumpWithStore(tester, DayScreen(day: lagosMoment(2020, 1, 2)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Previous day'));
+      await tester.pumpAndSettle();
+      expect(find.text('Wednesday, 1 January 2020'), findsOneWidget);
+      await tester.tap(find.byTooltip('Previous day'));
+      await tester.pumpAndSettle();
+      expect(find.text('Wednesday, 1 January 2020'), findsOneWidget);
+    });
+
     testWidgets('fits a small phone with large text', (tester) async {
       // The real font: the test one draws every letter as a full square, twice
       // the width a trader would see.
@@ -447,6 +588,8 @@ void main() {
       for (final screen in [
         DayScreen(day: today),
         const StockHistoryScreen(),
+        const AllDaysScreen(),
+        const DashboardScreen(),
       ]) {
         await pumpWithStore(tester, screen, store: store);
         await tester.pumpAndSettle();
