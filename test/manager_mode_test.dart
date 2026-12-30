@@ -466,6 +466,37 @@ void main() {
       );
     });
 
+    testWidgets('a correction to 10 or more is asked about first', (
+      tester,
+    ) async {
+      final store = await pump(tester, const ReportsScreen());
+      await tester.scrollUntilVisible(
+        find.text('Palm Oil (25L)').last,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Palm Oil (25L)').last);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byTooltip('Edit or delete sale').first);
+      await openSaleMenu(tester, 'Edit sale');
+      await typePin(tester, pin);
+      final before = (await store.sale('s1'))!;
+
+      await tester.enterText(find.byKey(const Key('edit-sale-qty')), '10.5');
+      await tester.tap(find.text('Save Changes'));
+      await tester.pumpAndSettle();
+      expect(find.text('Sell 10.5 Palm Oil (25L)?'), findsOneWidget);
+      await tester.tap(find.text('Go back'));
+      await tester.pumpAndSettle();
+      expect((await store.sale('s1'))!.qty, before.qty);
+
+      await tester.tap(find.text('Save Changes'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Yes, save'));
+      await tester.pumpAndSettle();
+      expect((await store.sale('s1'))!.qty, 10.5);
+    });
+
     testWidgets('stock history reaches an old sale and shows its deletion', (
       tester,
     ) async {

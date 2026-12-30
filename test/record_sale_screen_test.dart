@@ -19,6 +19,131 @@ String typedQty(WidgetTester tester) =>
     tester.widget<TextField>(find.byType(TextField).first).controller!.text;
 
 void main() {
+  testWidgets('quick quantities fill the box and put the keyboard away', (
+    tester,
+  ) async {
+    usePhoneSurface(tester);
+    await pumpWithStore(tester, const RecordSaleScreen());
+    await tester.pump();
+
+    for (final (label, typed, total) in [
+      ('2', '2', '₦18,400'),
+      ('3', '3', '₦27,600'),
+      ('½', '0.5', '₦4,600'),
+    ]) {
+      await tester.tap(find.byType(TextField).first);
+      await tester.pump(const Duration(seconds: 1));
+      expect(tester.testTextInput.isVisible, isTrue);
+      await tester.tap(find.text(label));
+      await tester.pump();
+      expect(typedQty(tester), typed);
+      expect(find.text(total), findsOneWidget);
+      expect(tester.testTextInput.isVisible, isFalse);
+    }
+  });
+
+  testWidgets('a quick quantity above the stock left cannot be picked', (
+    tester,
+  ) async {
+    usePhoneSurface(tester);
+    await pumpWithStore(
+      tester,
+      const RecordSaleScreen(),
+      store: MemoryStore(
+        products: const [
+          Product(
+            id: 'p1',
+            name: 'Mangyada 75cl',
+            unit: 'bottles',
+            stock: 1.5,
+            buyPrice: 1500,
+            sellPrice: 1600,
+          ),
+        ],
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('2'));
+    await tester.pump();
+    expect(typedQty(tester), '1');
+    await tester.tap(find.text('½'));
+    await tester.pump();
+    expect(typedQty(tester), '0.5');
+  });
+
+  group('a quantity of 10 or more', () {
+    Future<MemoryStore> sell(
+      WidgetTester tester,
+      String qty, {
+      double stock = 17,
+    }) async {
+      usePhoneSurface(tester);
+      final store = MemoryStore(
+        products: [
+          Product(
+            id: 'p1',
+            name: 'Mangyada 75cl',
+            unit: 'bottles',
+            stock: stock,
+            buyPrice: 1500,
+            sellPrice: 1600,
+          ),
+        ],
+      );
+      await pumpWithStore(tester, const RecordSaleScreen(), store: store);
+      await tester.pump();
+      await tester.enterText(find.byType(TextField).first, qty);
+      await tester.pump();
+      await tester.tap(find.byType(PrimaryButton));
+      await tester.pumpAndSettle();
+      return store;
+    }
+
+    Future<double> stockOf(MemoryStore store) async =>
+        (await store.watchProducts().first).single.stock;
+
+    testWidgets('is asked about, and Go back saves nothing', (tester) async {
+      final store = await sell(tester, '10.5');
+      expect(find.text('Sell 10.5 Mangyada 75cl?'), findsOneWidget);
+      expect(find.textContaining('₦16,800. Is the'), findsOneWidget);
+
+      await tester.tap(find.text('Go back'));
+      await tester.pumpAndSettle();
+      expect(await stockOf(store), 17);
+      expect(find.byType(RecordSaleScreen), findsOneWidget);
+      expect(typedQty(tester), '10.5');
+
+      // The button still works once the slip is corrected.
+      await tester.enterText(find.byType(TextField).first, '0.5');
+      await tester.pump();
+      await tester.tap(find.byType(PrimaryButton));
+      await tester.pumpAndSettle();
+      expect(await stockOf(store), 16.5);
+      expect(find.byType(ReceiptScreen), findsOneWidget);
+    });
+
+    testWidgets('is saved once after Yes, sell', (tester) async {
+      final store = await sell(tester, '10');
+      await tester.tap(find.text('Yes, sell'));
+      await tester.pumpAndSettle();
+      expect(await stockOf(store), 7);
+      expect((await store.watchTodayStats().first).total, 16000);
+    });
+
+    testWidgets('is not asked about just below 10', (tester) async {
+      final store = await sell(tester, '9.99');
+      expect(find.text('Yes, sell'), findsNothing);
+      expect(await stockOf(store), 7.01);
+    });
+
+    testWidgets('above the stock is refused, not asked about', (tester) async {
+      final store = await sell(tester, '17.5');
+      expect(find.text('Yes, sell'), findsNothing);
+      expect(find.byType(SnackBar), findsOneWidget);
+      expect(await stockOf(store), 17);
+    });
+  });
+
   testWidgets('tapping the qty box selects it, so typing replaces the 1', (
     tester,
   ) async {

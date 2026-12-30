@@ -116,6 +116,18 @@ void main() {
 
       final qty = tester.getSize(find.byType(TextField).first);
       expect(qty.height, greaterThanOrEqualTo(44));
+      for (final label in ['½', '2', '3']) {
+        final size = tester.getSize(
+          find
+              .ancestor(
+                of: find.text(label),
+                matching: find.byType(GestureDetector),
+              )
+              .first,
+        );
+        expect(size.width, greaterThanOrEqualTo(44), reason: label);
+        expect(size.height, greaterThanOrEqualTo(44), reason: label);
+      }
 
       // Header back arrow.
       final back = tester.getSize(

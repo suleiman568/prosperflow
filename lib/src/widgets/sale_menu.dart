@@ -16,6 +16,7 @@ import 'customer_fields.dart';
 import 'deletable_card.dart';
 import 'discard_dialog.dart';
 import 'filled_input.dart';
+import 'large_qty_dialog.dart';
 import 'paid_by.dart';
 import 'primary_button.dart';
 
@@ -201,6 +202,16 @@ class _EditSaleSheetState extends State<_EditSaleSheet> {
     if (!_isDirty) {
       navigator.pop(false);
       return;
+    }
+    if (qty != widget.sale.qty) {
+      final meant = await confirmLargeQty(
+        context,
+        qty: qty,
+        productName: widget.sale.productName,
+        total: (qty * price).round(),
+        confirmLabel: 'Yes, save',
+      );
+      if (!meant || !mounted) return;
     }
     // Asks again only if the sheet was left open past the auto-lock.
     if (!await requireManager(context) || !mounted || _saving) return;
