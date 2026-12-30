@@ -24,6 +24,24 @@ DateTime startOfToday(DateTime now) {
   return lagosMoment(c.year, c.month, c.day);
 }
 
+/// Midnight in Lagos at the end of the day [d] falls on.
+DateTime startOfNextDay(DateTime d) => _dayFrom(d, 1);
+
+/// Midnight in Lagos at the start of the day before [d]'s.
+DateTime startOfPreviousDay(DateTime d) => _dayFrom(d, -1);
+
+DateTime _dayFrom(DateTime d, int days) {
+  final c = lagosClock(d);
+  return lagosMoment(c.year, c.month, c.day + days);
+}
+
+/// [d]'s day in Lagos as a date picker works with it: a plain calendar day,
+/// with no time zone.
+DateTime calendarDay(DateTime d) {
+  final c = lagosClock(d);
+  return DateTime(c.year, c.month, c.day);
+}
+
 /// [d] as the server must receive it: UTC, and marked as UTC.
 ///
 /// A local time's own `toIso8601String()` carries no time zone, and the server
@@ -50,6 +68,15 @@ const _months = [
 /// "Tuesday, 7 July 2026" — greeting/date format from the handoff.
 String formatFullDate(DateTime d) =>
     '${formatWeekdayDayMonth(d)} ${lagosClock(d).year}';
+
+/// "Today", "Yesterday" or the full date of [d]'s day.
+String formatDayLabel(DateTime d, {DateTime? now}) {
+  final day = startOfToday(d);
+  now ??= DateTime.now();
+  if (day == startOfToday(now)) return 'Today';
+  if (day == startOfPreviousDay(now)) return 'Yesterday';
+  return formatFullDate(d);
+}
 
 /// "Friday, 3 July" — expense list date format.
 String formatWeekdayDayMonth(DateTime d) {

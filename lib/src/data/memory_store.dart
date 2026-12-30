@@ -794,6 +794,20 @@ class MemoryStore implements DataStore {
   );
 
   @override
+  Stream<DayHistory> watchDay(DateTime day) => _watch(
+    () => buildDayHistory(
+      day: day,
+      sales: _salesWithCurrentNames,
+      expenses: _expenses,
+      credits: _liveCredits(),
+    ),
+  );
+
+  @override
+  Stream<Map<DateTime, DayTotals>> watchDayTotals() =>
+      _watch(() => buildDayTotals(sales: _sales, credits: _liveCredits()));
+
+  @override
   Future<ExportBundle> exportBundle(ReportPeriod period) async =>
       buildExportBundle(
         period: period,

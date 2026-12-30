@@ -442,17 +442,12 @@ class _AddExpenseSheetState extends State<_AddExpenseSheet> {
     final picked = await showDatePicker(
       context: context,
       // The picker works in plain calendar days, so it is given Lagos's.
-      initialDate: _calendarDay(_date),
+      initialDate: calendarDay(_date),
       firstDate: DateTime(2020),
-      lastDate: _calendarDay(widget.clock()),
+      lastDate: calendarDay(widget.clock()),
     );
     if (picked == null) return;
     setState(() => _date = lagosMoment(picked.year, picked.month, picked.day));
-  }
-
-  static DateTime _calendarDay(DateTime moment) {
-    final c = lagosClock(moment);
-    return DateTime(c.year, c.month, c.day);
   }
 
   /// Dirty when any editable field departs from its initial value — the text

@@ -543,7 +543,10 @@ void main() {
       tester,
     ) async {
       final store = await pump(tester, const StockHistoryScreen());
-      expect(find.text('Today'), findsOneWidget);
+      expect(
+        find.textContaining('Today · Sales', findRichText: true),
+        findsOneWidget,
+      );
       expect(find.text('Bottled Water (500ml)'), findsOneWidget);
       await tester.tap(find.byTooltip('Receipt, edit or delete').last);
       await tester.pumpAndSettle();

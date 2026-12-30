@@ -16,6 +16,7 @@ import '../../widgets/restoring_state.dart';
 import '../../widgets/sale_menu.dart';
 import '../../widgets/screen_title.dart';
 import '../../widgets/sync_widgets.dart';
+import '../day/day_screen.dart';
 import '../receipt/receipt_screen.dart';
 
 /// What happened in the shop, newest first. For one [product], every movement
@@ -46,6 +47,7 @@ class StockHistoryScreen extends StatefulWidget {
 class _StockHistoryScreenState extends State<StockHistoryScreen> {
   DataStore? _store;
   Stream<List<HistoryEvent>>? _events;
+  Stream<Map<DateTime, DayTotals>>? _dayTotals;
   _Show _show = _Show.all;
   int _limit = StockHistoryScreen.pageSize;
 
@@ -55,6 +57,8 @@ class _StockHistoryScreenState extends State<StockHistoryScreen> {
     final store = AppScope.of(context);
     if (identical(store, _store)) return;
     _store = store;
+    // Not for one product: the totals are the whole shop's.
+    if (widget.product == null) _dayTotals = store.watchDayTotals();
     _listen();
   }
 
@@ -142,11 +146,19 @@ class _StockHistoryScreenState extends State<StockHistoryScreen> {
                       ),
                     );
                   }
-                  return _EventList(
-                    events: events,
-                    showProduct: product == null,
-                    // A full page means there may be more behind it.
-                    onShowOlder: events.length < _limit ? null : _showOlder,
+                  return StreamBuilder<Map<DateTime, DayTotals>>(
+                    stream: _dayTotals,
+                    builder: (context, totals) => SyncStateBuilder(
+                      builder: (context, sync) => _EventList(
+                        events: events,
+                        showProduct: product == null,
+                        // Held back while restoring: a day that has only half
+                        // arrived adds up to a total that was never true.
+                        dayTotals: sync.restoring ? null : totals.data,
+                        // A full page means there may be more behind it.
+                        onShowOlder: events.length < _limit ? null : _showOlder,
+                      ),
+                    ),
                   );
                 },
               ),
@@ -172,11 +184,15 @@ class _EventList extends StatelessWidget {
   const _EventList({
     required this.events,
     required this.showProduct,
+    required this.dayTotals,
     required this.onShowOlder,
   });
 
   final List<HistoryEvent> events;
   final bool showProduct;
+
+  /// By the start of the day; null when there are none to show.
+  final Map<DateTime, DayTotals>? dayTotals;
   final VoidCallback? onShowOlder;
 
   @override
@@ -213,10 +229,12 @@ class _EventList extends StatelessWidget {
                   top: index == 0 ? 0 : AppShape.gapLg,
                   bottom: AppShape.gapSm,
                 ),
-                child: Text(
-                  _dayLabel(day, startOfToday(now)),
-                  style: AppText.sectionHeading,
-                ),
+                child: showProduct
+                    ? _DayHeading(day: day, now: now, totals: dayTotals?[day])
+                    : Text(
+                        formatDayLabel(day, now: now),
+                        style: AppText.sectionHeading,
+                      ),
               )
             else
               const SizedBox(height: AppShape.gapSm),
@@ -232,13 +250,60 @@ class _EventList extends StatelessWidget {
       },
     );
   }
+}
 
-  static String _dayLabel(DateTime day, DateTime today) {
-    if (day == today) return 'Today';
-    if (day == today.subtract(const Duration(days: 1))) {
-      return 'Yesterday';
-    }
-    return formatFullDate(day);
+/// "Yesterday · Sales ₦45,200 · Paid back ₦5,000". Opens the day's page.
+///
+/// The totals are the whole day's, however much of it the list has loaded.
+class _DayHeading extends StatelessWidget {
+  const _DayHeading({
+    required this.day,
+    required this.now,
+    required this.totals,
+  });
+
+  final DateTime day;
+  final DateTime now;
+  final DayTotals? totals;
+
+  @override
+  Widget build(BuildContext context) {
+    final totals = this.totals;
+    return InkWell(
+      onTap: () => Navigator.of(context).push(DayScreen.routeFor(day)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 44),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text.rich(
+                TextSpan(
+                  text: formatDayLabel(day, now: now),
+                  style: AppText.sectionHeading,
+                  children: [
+                    TextSpan(
+                      text: [
+                        if (totals != null && totals.sales > 0)
+                          ' · Sales ${formatNaira(totals.sales)}',
+                        if (totals != null && totals.paidBack > 0)
+                          ' · Paid back ${formatNaira(totals.paidBack)}',
+                      ].join(),
+                      style: AppText.cardMeta,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const Icon(
+              Icons.chevron_right_rounded,
+              size: 20,
+              color: AppColors.textSecondary,
+              semanticLabel: 'Open day',
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
