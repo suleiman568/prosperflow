@@ -235,7 +235,9 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
         qty: qty,
         method: _method,
         fulfilment: _fulfilment,
-        unitPrice: _customPrice,
+        // The price on screen and in the questions above. A new price may sync
+        // in while one is open.
+        unitPrice: price,
         paidNow: paidNow,
         paidNowMethod: _paidNowMethod,
         customerName: customer.isEmpty ? null : customer,
@@ -244,6 +246,17 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
             ? location
             : null,
       );
+    } on NotEnoughStock catch (e) {
+      // Another phone sold some while a question was open.
+      if (mounted) {
+        setState(() => _saving = false);
+        AppHaptics.warning();
+        showAppToast(
+          context,
+          '⚠ Only ${formatQty(e.available)} ${product.name} in stock',
+        );
+      }
+      return;
     } catch (_) {
       // A failed save must release the button so the trader can retry.
       if (mounted) {

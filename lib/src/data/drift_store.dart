@@ -568,6 +568,7 @@ class DriftStore implements DataStore {
       final product = await (db.select(
         db.products,
       )..where((p) => p.id.equals(productId))).getSingle();
+      if (qty > product.stock) throw NotEnoughStock(product.stock);
       final saleId = _uuid.v4();
       final receiptId = _uuid.v4();
       final now = DateTime.now();

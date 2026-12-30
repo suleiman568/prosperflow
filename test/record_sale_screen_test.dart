@@ -130,6 +130,42 @@ void main() {
       expect((await store.watchTodayStats().first).total, 16000);
     });
 
+    testWidgets('is refused if the stock drops while it is asked about', (
+      tester,
+    ) async {
+      final store = await sell(tester, '10');
+      // Another phone's sale arrives.
+      await store.recordSale(
+        productId: 'p1',
+        qty: 10,
+        method: PaymentMethod.cash,
+        fulfilment: Fulfilment.walkIn,
+      );
+      await tester.tap(find.text('Yes, sell'));
+      await tester.pumpAndSettle();
+      expect(await stockOf(store), 7);
+      expect((await store.watchTodayStats().first).count, 1);
+      expect(find.text('⚠ Only 7 Mangyada 75cl in stock'), findsOneWidget);
+      expect(find.byType(RecordSaleScreen), findsOneWidget);
+    });
+
+    testWidgets('is saved at the total shown, even if the price changes', (
+      tester,
+    ) async {
+      final store = await sell(tester, '10');
+      await store.updateProduct(
+        id: 'p1',
+        name: 'Mangyada 75cl',
+        unit: 'bottles',
+        buyPrice: 1500,
+        sellPrice: 1700,
+        lowStockThreshold: 5,
+      );
+      await tester.tap(find.text('Yes, sell'));
+      await tester.pumpAndSettle();
+      expect((await store.watchTodayStats().first).total, 16000);
+    });
+
     testWidgets('is not asked about just below 10', (tester) async {
       final store = await sell(tester, '9.99');
       expect(find.text('Yes, sell'), findsNothing);

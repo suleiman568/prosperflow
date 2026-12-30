@@ -246,6 +246,7 @@ class MemoryStore implements DataStore {
   }) async {
     final index = _products.indexWhere((p) => p.id == productId);
     final product = _products[index];
+    if (qty > product.stock) throw NotEnoughStock(product.stock);
     final now = DateTime.now();
     final price = unitPrice ?? product.sellPrice;
     final listPrice = price == product.sellPrice ? null : product.sellPrice;
