@@ -144,6 +144,15 @@ class StockEvent extends HistoryEvent {
 
   /// Who the sale was to; null when no name was typed.
   final String? customerName;
+
+  /// What happened, as shown to people.
+  String get label => switch (kind) {
+    StockEventKind.opening => 'Opening stock',
+    StockEventKind.added => 'Stock added',
+    StockEventKind.reduced => reduction?.label ?? 'Stock reduced',
+    StockEventKind.sale => 'Sale',
+    StockEventKind.saleDeleted => 'Sale deleted, stock put back',
+  };
 }
 
 /// Thrown when a change needs more stock than there is.

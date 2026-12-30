@@ -2,13 +2,13 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show rootBundle;
 
 import '../../data/app_scope.dart';
 import '../../data/data_store.dart';
 import '../../data/models.dart';
 import '../../export/csv_export.dart';
 import '../../export/pdf_export.dart';
+import '../../export/pdf_fonts.dart';
 import '../../export/share_export.dart';
 import '../../theme/tokens.dart';
 import '../../utils/dates.dart';
@@ -160,11 +160,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
       if (pdf) {
         final bytes = await buildReportPdf(
           bundle,
-          regularFont: await rootBundle.load('assets/fonts/Inter-Regular.ttf'),
-          boldFont: await rootBundle.load('assets/fonts/Inter-Bold.ttf'),
-          brandFont: await rootBundle.load(
-            'assets/fonts/FamiljenGrotesk-SemiBold.ttf',
-          ),
+          fonts: await loadPdfFonts(),
+          businessName: (await store.watchBusinessProfile().first)?.name,
         );
         await shareExportFile(bytes, '$name.pdf', 'application/pdf');
       } else {

@@ -313,14 +313,6 @@ class _EventCard extends StatelessWidget {
   final StockEvent event;
   final bool showProduct;
 
-  static String _kind(StockEvent event) => switch (event.kind) {
-    StockEventKind.opening => 'Opening stock',
-    StockEventKind.added => 'Stock added',
-    StockEventKind.reduced => event.reduction?.label ?? 'Stock reduced',
-    StockEventKind.sale => 'Sale',
-    StockEventKind.saleDeleted => 'Sale deleted, stock put back',
-  };
-
   static (IconData, Color, Color) _look(StockEventKind kind) => switch (kind) {
     StockEventKind.opening || StockEventKind.added => (
       Icons.add_rounded,
@@ -347,7 +339,7 @@ class _EventCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (icon, color, tint) = _look(event.kind);
-    final kind = _kind(event);
+    final kind = event.label;
     final saleId = event.saleId;
     final edited = event.editedAt;
     final total = event.saleTotal;

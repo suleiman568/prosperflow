@@ -9,23 +9,24 @@ import '../data/models.dart';
 import '../utils/naira.dart';
 import '../utils/qty.dart';
 import '../utils/dates.dart';
+import 'pdf_fonts.dart';
 
 /// Builds the PDF report for one period, mirroring the Reports screen:
 /// summary (both profit figures, explicitly labeled), payment breakdown,
 /// then sales and expense tables.
 ///
-/// Fonts are passed in as raw TTF bytes (the app hands over its bundled
-/// Inter, which includes the ₦ glyph) so this stays a pure, testable
+/// [businessName] heads the report once the business has been set up.
+///
+/// Fonts are passed in as raw TTF bytes, so this stays a pure, testable
 /// function with no asset-bundle dependency.
 Future<Uint8List> buildReportPdf(
   ExportBundle bundle, {
-  required ByteData regularFont,
-  required ByteData boldFont,
-  required ByteData brandFont,
+  required PdfFonts fonts,
+  String? businessName,
 }) async {
-  final base = pw.Font.ttf(regularFont);
-  final bold = pw.Font.ttf(boldFont);
-  final brand = pw.Font.ttf(brandFont);
+  final base = pw.Font.ttf(fonts.regular);
+  final bold = pw.Font.ttf(fonts.bold);
+  final brand = pw.Font.ttf(fonts.brand);
   final theme = pw.ThemeData.withFont(base: base, bold: bold);
 
   const green = PdfColor.fromInt(0xFF0B8F4E);
@@ -56,11 +57,6 @@ Future<Uint8List> buildReportPdf(
         ],
       );
 
-  String profitText(int? profit) {
-    if (profit == null) return '—';
-    return '${profit < 0 ? '-' : '+'}${formatNaira(profit.abs())}';
-  }
-
   final costNote = bundle.missingCostCount > 0
       ? '* profit excludes ${bundle.missingCostCount} sale(s) recorded '
             'before cost tracking'
@@ -90,6 +86,10 @@ Future<Uint8List> buildReportPdf(
       build: (context) => [
         brandLockupPdf(font: brand, fontSize: 18),
         pw.SizedBox(height: 6),
+        if (businessName != null) ...[
+          pw.Text(businessName, style: pw.TextStyle(font: brand, fontSize: 20)),
+          pw.SizedBox(height: 2),
+        ],
         pw.Text(
           '${bundle.periodLabel} Report',
           style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold),

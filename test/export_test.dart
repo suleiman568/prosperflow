@@ -1,6 +1,3 @@
-import 'dart:io';
-import 'dart:typed_data';
-
 import 'package:csv/csv.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
@@ -276,14 +273,10 @@ void main() {
       final memory = fixtureStore();
       final bundle = await memory.exportBundle(ReportPeriod.week);
 
-      ByteData ttf(String file) =>
-          ByteData.view(File('assets/fonts/$file').readAsBytesSync().buffer);
-
       final bytes = await buildReportPdf(
         bundle,
-        regularFont: ttf('Inter-Regular.ttf'),
-        boldFont: ttf('Inter-Bold.ttf'),
-        brandFont: ttf('FamiljenGrotesk-SemiBold.ttf'),
+        fonts: testPdfFonts(),
+        businessName: 'Sule & Sons Provisions',
       );
 
       expect(bytes.length, greaterThan(10 * 1024)); // embedded fonts

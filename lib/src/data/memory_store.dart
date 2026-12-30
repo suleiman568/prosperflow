@@ -12,6 +12,14 @@ import '../receipts/receipt_builder.dart';
 import '../receipts/receipt_number.dart';
 import '../utils/dates.dart';
 
+typedef _Adjustment = ({
+  String id,
+  String productId,
+  double delta,
+  String reason,
+  DateTime at,
+});
+
 /// In-memory [DataStore] used on the web (where SQLite isn't bundled) and
 /// as a fixture-friendly double in widget tests. Behavior matches
 /// [DriftStore]; persistence and the sync outbox are Drift-only concerns.
@@ -297,16 +305,7 @@ class MemoryStore implements DataStore {
   }
 
   /// Stock changes made here that are not sales, like DriftStore's events.
-  final _adjustments =
-      <
-        ({
-          String id,
-          String productId,
-          double delta,
-          String reason,
-          DateTime at,
-        })
-      >[];
+  final _adjustments = <_Adjustment>[];
 
   /// Sale id → when it was last edited or deleted.
   final _saleChanges = <String, DateTime>{};
@@ -472,21 +471,25 @@ class MemoryStore implements DataStore {
         );
     return [
       for (final a in _adjustments)
-        if (wanted(a.productId))
-          stockEventOfAdjustment(
-            id: a.id,
-            productId: a.productId,
-            productName: products[a.productId]?.name ?? 'Unknown product',
-            unit: products[a.productId]?.unit ?? '',
-            delta: a.delta,
-            reason: a.reason,
-            at: a.at,
-          ),
+        if (wanted(a.productId)) _adjustmentEvent(a),
       for (final sale in _sales)
         if (wanted(sale.productId)) ...eventsOf(sale, deleted: false),
       for (final sale in _deletedSales)
         if (wanted(sale.productId)) ...eventsOf(sale, deleted: true),
     ];
+  }
+
+  StockEvent _adjustmentEvent(_Adjustment a) {
+    final product = _products.where((p) => p.id == a.productId).firstOrNull;
+    return stockEventOfAdjustment(
+      id: a.id,
+      productId: a.productId,
+      productName: product?.name ?? 'Unknown product',
+      unit: product?.unit ?? '',
+      delta: a.delta,
+      reason: a.reason,
+      at: a.at,
+    );
   }
 
   final _money = <MoneyEvent>[];
@@ -801,6 +804,22 @@ class MemoryStore implements DataStore {
       expenses: _expenses,
       credits: _liveCredits(),
     ),
+  );
+
+  @override
+  Future<DayReport> dayReport(DateTime day) async => buildDayReport(
+    day: day,
+    now: DateTime.now(),
+    business: _profile,
+    backedUp: true,
+    sales: _salesWithCurrentNames,
+    expenses: _expenses,
+    credits: _liveCredits(),
+    stockChanges: [for (final a in _adjustments) _adjustmentEvent(a)],
+    deletedSales: [
+      for (final sale in _deletedSales)
+        (sale: _withCurrentName(sale), deletedAt: _saleChanges[sale.id]),
+    ],
   );
 
   @override
