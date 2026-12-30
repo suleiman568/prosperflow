@@ -1704,11 +1704,29 @@ class DriftStore implements DataStore {
       )
       .watch()
       .asyncMap((_) async {
-        final rows = await (db.select(
-          db.sales,
-        )..where((s) => s.deleted.equals(false))).get();
+        final sales = db.sales;
+        final query = db.selectOnly(sales)
+          ..addColumns([
+            sales.soldAt,
+            sales.total,
+            sales.unitPrice,
+            sales.unitCost,
+            sales.qty,
+          ])
+          ..where(sales.deleted.equals(false));
+        final rows = await query.get();
         return buildDayTotals(
-          sales: rows.map((row) => _sale(row, const {})),
+          sales: rows.map(
+            (row) => (
+              soldAt: row.read(sales.soldAt)!,
+              total: row.read(sales.total)!,
+              profit: Sale.profitOf(
+                unitPrice: row.read(sales.unitPrice)!,
+                unitCost: row.read(sales.unitCost),
+                qty: row.read(sales.qty)!,
+              ),
+            ),
+          ),
           credits: await _loadCredits(),
         );
       });

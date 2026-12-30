@@ -688,6 +688,9 @@ void main() {
         expect(tester.takeException(), isNull);
       }
     }
+    // Which sale is on top depends on the time of day the test runs.
+    await tester.ensureVisible(find.byTooltip('Receipt, edit or delete').first);
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Receipt, edit or delete').first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Edit sale'));

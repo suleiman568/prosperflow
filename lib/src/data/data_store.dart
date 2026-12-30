@@ -42,7 +42,28 @@ class DayHistory {
 }
 
 /// A day's totals for a heading or a list row.
-typedef DayTotals = ({int sales, int paidBack});
+class DayTotals {
+  int _sales = 0;
+  int _salesCount = 0;
+  int? _profit;
+  int _missingCostCount = 0;
+  int _paidBack = 0;
+
+  int get sales => _sales;
+  int get salesCount => _salesCount;
+
+  /// Margin over the sales with a recorded cost, like [TodayHistory.profit];
+  /// null when there are none.
+  int? get profit => _profit;
+  bool get profitIsPartial => _profit != null && _missingCostCount > 0;
+
+  /// What credit customers paid that day.
+  int get paidBack => _paidBack;
+}
+
+/// The little that [buildDayTotals] needs of a sale, so that adding up years
+/// of days doesn't mean reading every column of every sale.
+typedef DaySale = ({DateTime soldAt, int total, int? profit});
 
 /// Everything a report export (PDF/CSV) needs for one period: raw rows plus
 /// the aggregates the Reports screen shows. Read-only — building an export
@@ -680,21 +701,28 @@ DayHistory buildDayHistory({
 /// Shared totals per day. A payment counts on the day it was made, whenever
 /// the sale was.
 Map<DateTime, DayTotals> buildDayTotals({
-  required Iterable<Sale> sales,
+  required Iterable<DaySale> sales,
   required List<Credit> credits,
 }) {
   final days = <DateTime, DayTotals>{};
-  void add(DateTime at, {int sales = 0, int paidBack = 0}) {
-    final day = startOfToday(at);
-    final was = days[day] ?? (sales: 0, paidBack: 0);
-    days[day] = (sales: was.sales + sales, paidBack: was.paidBack + paidBack);
-  }
+  DayTotals on(DateTime at) =>
+      days.putIfAbsent(startOfToday(at), DayTotals.new);
 
   for (final sale in sales) {
-    add(sale.soldAt, sales: sale.total);
+    final day = on(sale.soldAt);
+    day._sales += sale.total;
+    day._salesCount++;
+    final profit = sale.profit;
+    if (profit == null) {
+      day._missingCostCount++;
+    } else {
+      day._profit = (day._profit ?? 0) + profit;
+    }
   }
-  for (final (credit: _, :payment) in creditPaymentsAfter(credits, null)) {
-    add(payment.paidAt, paidBack: payment.amount);
+  for (final credit in credits) {
+    for (final payment in credit.payments) {
+      on(payment.paidAt)._paidBack += payment.amount;
+    }
   }
   return days;
 }

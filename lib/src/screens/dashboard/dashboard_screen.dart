@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../brand/brand_lockup.dart';
 import '../../data/app_scope.dart';
+import '../../data/data_store.dart';
 import '../../data/models.dart';
 import '../../manager/manager_lock.dart';
 import '../../theme/tokens.dart';
@@ -9,25 +10,32 @@ import '../../utils/dates.dart';
 import '../../utils/plural.dart';
 import '../../widgets/app_card.dart';
 import '../../widgets/confirm_dialog.dart';
+import '../../widgets/day_row.dart';
 import '../../widgets/money_text.dart';
 import '../../widgets/skeleton.dart';
 import '../../sync/sync_engine.dart';
 import '../../widgets/app_tab_bar.dart';
 import '../../widgets/sync_widgets.dart';
 import '../business_profile/business_profile_screen.dart';
+import '../day/all_days_screen.dart';
 import '../login/login_screen.dart';
 import '../manager/manager_screen.dart';
 
 /// Screen 2 — Dashboard.
 ///
 /// Greeting + date; Today's Sales (green) and This Week (blue) stat cards;
-/// Low Stock alert (only when any product ≤ 10 units); sync status row;
+/// Low Stock alert (only when any product ≤ 10 units); the last three days;
+/// sync status row;
 /// 2×2 Quick Actions; Outstanding Credits banner (only when credits exist,
 /// taps through to Credits). All numbers stream live from the local store.
 class DashboardScreen extends StatelessWidget {
   const DashboardScreen({super.key});
 
   static const route = '/dashboard';
+
+  /// How many low products are named, so that a long list can't push the rest
+  /// of Home off the screen. Products shows them all.
+  static const _lowStockShown = 3;
 
   @override
   Widget build(BuildContext context) {
@@ -127,6 +135,9 @@ class DashboardScreen extends StatelessWidget {
                           final lowStock = (snapshot.data ?? const <Product>[])
                               .where((p) => p.isLow)
                               .toList();
+                          // Emptiest first: only the first few are named.
+                          lowStock.sort((a, b) => a.stock.compareTo(b.stock));
+                          final more = lowStock.length - _lowStockShown;
                           // Silent until the restore is done. Products arrive
                           // before the stock events they derive from, so a
                           // product that is halfway here reads zero — and an
@@ -146,6 +157,11 @@ class DashboardScreen extends StatelessWidget {
                                 horizontal: 16,
                                 vertical: 14,
                               ),
+                              onTap: more > 0
+                                  ? () => Navigator.of(
+                                      context,
+                                    ).pushNamed('/products')
+                                  : null,
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
@@ -167,7 +183,9 @@ class DashboardScreen extends StatelessWidget {
                                       ),
                                     ],
                                   ),
-                                  for (final product in lowStock) ...[
+                                  for (final product in lowStock.take(
+                                    _lowStockShown,
+                                  )) ...[
                                     const SizedBox(height: AppShape.gapSm),
                                     Text(
                                       product.lowStockLine,
@@ -178,6 +196,17 @@ class DashboardScreen extends StatelessWidget {
                                       ),
                                     ),
                                   ],
+                                  if (more > 0) ...[
+                                    const SizedBox(height: AppShape.gapSm),
+                                    Text(
+                                      'and $more more →',
+                                      style: AppText.style(
+                                        FontWeight.w700,
+                                        13,
+                                        AppColors.credit,
+                                      ),
+                                    ),
+                                  ],
                                 ],
                               ),
                             ),
@@ -185,6 +214,7 @@ class DashboardScreen extends StatelessWidget {
                         },
                       ),
                     ),
+                    const _DailyHistoryCard(),
                     const SizedBox(height: AppShape.cardGap),
                     StreamBuilder<SyncState>(
                       stream: sync.watchState(),
@@ -322,6 +352,86 @@ class DashboardScreen extends StatelessWidget {
         ),
       ),
       bottomNavigationBar: const AppTabBar(active: AppTab.home),
+    );
+  }
+}
+
+/// The three days before today, each opening its own page. Today is not here:
+/// its sales are at the top of Home.
+class _DailyHistoryCard extends StatefulWidget {
+  const _DailyHistoryCard();
+
+  @override
+  State<_DailyHistoryCard> createState() => _DailyHistoryCardState();
+}
+
+class _DailyHistoryCardState extends State<_DailyHistoryCard> {
+  DataStore? _store;
+  Stream<Map<DateTime, DayTotals>>? _totals;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final store = AppScope.of(context);
+    if (identical(store, _store)) return;
+    _store = store;
+    _totals = store.watchDayTotals();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SyncStateBuilder(
+      builder: (_, syncState) => StreamBuilder<Map<DateTime, DayTotals>>(
+        stream: _totals,
+        builder: (context, snapshot) {
+          final totals = snapshot.data;
+          final today = startOfToday(DateTime.now());
+          // Nothing to look back on yet, or it hasn't all arrived.
+          if (totals == null ||
+              syncState.restoring ||
+              !totals.keys.any((day) => day.isBefore(today))) {
+            return const SizedBox.shrink();
+          }
+          final yesterday = startOfPreviousDay(today);
+          final dayBefore = startOfPreviousDay(yesterday);
+          final days = [yesterday, dayBefore, startOfPreviousDay(dayBefore)];
+          return Padding(
+            padding: const EdgeInsets.only(top: AppShape.cardGap),
+            child: AppCard(
+              padding: const EdgeInsets.fromLTRB(16, 8, 10, 6),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text('Daily history', style: AppText.cardTitle),
+                      ),
+                      TextButton(
+                        onPressed: () => Navigator.of(
+                          context,
+                        ).push(AllDaysScreen.routeFor()),
+                        child: Text(
+                          'See all days',
+                          style: AppText.style(
+                            FontWeight.w700,
+                            13,
+                            AppColors.transfer,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  for (final day in days) ...[
+                    const Divider(height: 1, color: AppColors.divider),
+                    DayRow(day: day, totals: totals[day]),
+                  ],
+                ],
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 }
