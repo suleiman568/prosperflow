@@ -11,6 +11,7 @@ import 'package:prosperflow/src/screens/credits/credits_screen.dart';
 import 'package:prosperflow/src/screens/expenses/expenses_screen.dart';
 import 'package:prosperflow/src/screens/manager/manager_screen.dart';
 import 'package:prosperflow/src/screens/products/products_screen.dart';
+import 'package:prosperflow/src/screens/receipt/receipt_screen.dart';
 import 'package:prosperflow/src/screens/reports/reports_screen.dart';
 import 'package:prosperflow/src/screens/stock_history/stock_history_screen.dart';
 
@@ -303,7 +304,7 @@ void main() {
 
   group('Sales', () {
     Future<void> openSaleMenu(WidgetTester tester, String item) async {
-      await tester.tap(find.byTooltip('Edit or delete sale').first);
+      await tester.tap(find.byTooltip('Receipt, edit or delete').first);
       await tester.pumpAndSettle();
       await tester.tap(find.text(item));
       await tester.pumpAndSettle();
@@ -427,7 +428,9 @@ void main() {
       );
       await tester.tap(find.text('Palm Oil (25L)').last);
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byTooltip('Edit or delete sale').first);
+      await tester.ensureVisible(
+        find.byTooltip('Receipt, edit or delete').first,
+      );
       await openSaleMenu(tester, 'Edit sale');
       await typePin(tester, pin);
 
@@ -466,13 +469,50 @@ void main() {
       );
     });
 
+    testWidgets('staff can open a receipt from the history without the PIN', (
+      tester,
+    ) async {
+      await pump(tester, const StockHistoryScreen());
+      expect(find.byIcon(Icons.receipt_long_outlined), findsWidgets);
+      await openSaleMenu(tester, 'View receipt');
+
+      expect(pinDialog, findsNothing);
+      expect(find.byType(ReceiptScreen), findsOneWidget);
+      expect(find.text('Share receipt'), findsOneWidget);
+    });
+
+    testWidgets('a history sale says who bought and for how much', (
+      tester,
+    ) async {
+      final store = fixtureStore();
+      final id = await store.recordSale(
+        productId: 'p1',
+        qty: 0.5,
+        method: PaymentMethod.credit,
+        fulfilment: Fulfilment.walkIn,
+        customerName: 'Musa Ibrahim',
+      );
+      expect((await store.receipt(id))!.total, 4600);
+      await pump(tester, const StockHistoryScreen(), using: store);
+      expect(find.text('₦4,600 · Musa Ibrahim'), findsOneWidget);
+
+      // Deleted, the amount moves to the row that says so, and only there.
+      final sale = (await store.watchStockHistory(limit: 50).first).firstWhere(
+        (e) => e.customerName == 'Musa Ibrahim',
+      );
+      await store.deleteSale(sale.saleId!);
+      await tester.pumpAndSettle();
+      expect(find.text('₦4,600 · Musa Ibrahim'), findsOneWidget);
+      expect(find.text('Musa Ibrahim'), findsOneWidget);
+    });
+
     testWidgets('stock history reaches an old sale and shows its deletion', (
       tester,
     ) async {
       final store = await pump(tester, const StockHistoryScreen());
       expect(find.text('Today'), findsOneWidget);
       expect(find.text('Bottled Water (500ml)'), findsOneWidget);
-      await tester.tap(find.byTooltip('Edit or delete sale').last);
+      await tester.tap(find.byTooltip('Receipt, edit or delete').last);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Delete sale'));
       await tester.pumpAndSettle();
@@ -591,6 +631,13 @@ void main() {
       quantity: 0.5,
       reason: StockReduction.correction,
     );
+    await store.recordSale(
+      productId: 'p1',
+      qty: 10.5,
+      method: PaymentMethod.credit,
+      fulfilment: Fulfilment.walkIn,
+      customerName: 'Alhaji Muhammadu Sani Abubakar Provision Stores',
+    );
     for (final screen in const [ManagerScreen(), StockHistoryScreen()]) {
       await pumpWithStore(
         tester,
@@ -605,7 +652,7 @@ void main() {
         expect(tester.takeException(), isNull);
       }
     }
-    await tester.tap(find.byTooltip('Edit or delete sale').first);
+    await tester.tap(find.byTooltip('Receipt, edit or delete').first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Edit sale'));
     await tester.pumpAndSettle();

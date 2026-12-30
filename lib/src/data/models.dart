@@ -108,6 +108,8 @@ class StockEvent extends HistoryEvent {
     this.reduction,
     this.saleId,
     this.editedAt,
+    this.saleTotal,
+    this.customerName,
   });
 
   /// Unique within a history: a deleted sale appears twice, once as the sale
@@ -134,6 +136,14 @@ class StockEvent extends HistoryEvent {
 
   /// When the sale was last edited. [delta] is the quantity after the edit.
   final DateTime? editedAt;
+
+  /// What the sale came to, in whole Naira, after any edit. Null on the first
+  /// row of a sale since deleted, so that it doesn't read as money that still
+  /// counts; the row for its deletion says what it was.
+  final int? saleTotal;
+
+  /// Who the sale was to; null when no name was typed.
+  final String? customerName;
 }
 
 /// Thrown when a change needs more stock than there is.

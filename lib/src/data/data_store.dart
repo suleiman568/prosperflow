@@ -484,6 +484,8 @@ List<StockEvent> stockEventsOfSale(
     at: sale.soldAt,
     saleId: deleted ? null : sale.id,
     editedAt: deleted ? null : changedAt,
+    saleTotal: deleted ? null : sale.total,
+    customerName: _nameOrNull(sale.customerName),
   ),
   if (deleted)
     StockEvent(
@@ -494,8 +496,13 @@ List<StockEvent> stockEventsOfSale(
       unit: unit,
       delta: sale.qty,
       at: changedAt ?? sale.soldAt,
+      saleTotal: sale.total,
+      customerName: _nameOrNull(sale.customerName),
     ),
 ];
+
+String? _nameOrNull(String? name) =>
+    name == null || name.trim().isEmpty ? null : name.trim();
 
 /// The history row for a stock adjustment stored with [reason].
 StockEvent stockEventOfAdjustment({

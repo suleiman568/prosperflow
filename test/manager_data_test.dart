@@ -307,6 +307,17 @@ void main() {
         final edited = events.singleWhere((e) => e.saleId == kept);
         expect(edited.delta, -1);
         expect(edited.editedAt, isNotNull);
+        expect(edited.saleTotal, 1600);
+        // The deletion says what the sale was; the sale itself no longer
+        // shows an amount that doesn't count.
+        expect(only(StockEventKind.saleDeleted).saleTotal, 6400);
+        expect(
+          events
+              .where((e) => e.kind == StockEventKind.sale && e.saleId == null)
+              .single
+              .saleTotal,
+          isNull,
+        );
         // Nothing left to open or edit on either row of the deleted sale.
         expect(events.where((e) => e.saleId == gone), isEmpty);
 
