@@ -314,6 +314,7 @@ class _DayReportPdf {
         const [
           _Col('Customer', flex: 3),
           _Col('Product', flex: 4),
+          _Col('Qty', right: true),
           _Col('On credit', flex: 2, right: true),
           _Col('Still owed now', flex: 2, right: true),
         ],
@@ -321,7 +322,8 @@ class _DayReportPdf {
           for (final (:sale, :customer, :owed) in report.creditSales)
             [
               customer,
-              '${sale.productName} × ${formatQty(sale.qty)}',
+              sale.productName,
+              formatQty(sale.qty),
               formatNaira(sale.total - sale.paidNow),
               formatNaira(owed),
             ],
@@ -374,6 +376,7 @@ class _DayReportPdf {
         'Deleted sales (not counted in any total)',
         const [
           _Col('Product', flex: 4),
+          _Col('Qty', right: true),
           _Col('Sold', flex: 2),
           _Col('Deleted', flex: 2),
           _Col('Amount', flex: 2, right: true),
@@ -381,7 +384,8 @@ class _DayReportPdf {
         [
           for (final (:sale, :deletedAt) in report.deletedSales)
             [
-              '${sale.productName} × ${formatQty(sale.qty)}',
+              sale.productName,
+              formatQty(sale.qty),
               _when(sale.soldAt),
               deletedAt == null ? 'Not known' : _when(deletedAt),
               formatNaira(sale.total),

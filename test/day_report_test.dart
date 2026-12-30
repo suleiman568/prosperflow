@@ -232,12 +232,12 @@ void main() {
       expect(page, contains('₦10,000 still owed now'));
 
       expect(page, contains('Mangyada 75cl 3.5 2 ₦12,250'));
-      expect(page, contains('Customer A Vegetable Oil 5L × 2 ₦13,000 ₦10,000'));
+      expect(page, contains('Customer A Vegetable Oil 5L 2 ₦13,000 ₦10,000'));
       expect(page, contains('Customer B Cash ₦10,000 Customer B Transfer'));
       expect(page, contains('Fuel for generator ₦4,000'));
       expect(page, contains('Coca-Cola 50cl Stock added +48'));
       expect(page, contains('Mangyada 75cl Damaged or broken -0.5'));
-      expect(page, contains('Coca-Cola 50cl × 2 2:10 PM 2:14 PM ₦800'));
+      expect(page, contains('Coca-Cola 50cl 2 2:10 PM 2:14 PM ₦800'));
       expect(page, contains('28 December 2026, 5:30 PM 9:05 AM ₦5,250'));
       expect(page, isNot(contains('None on this day')));
       // Customers' numbers stay on the phone.
@@ -380,7 +380,7 @@ void main() {
     });
 
     test('survives very long names, large money and emoji', () async {
-      final long = 'Golden Penny Semovita ' * 6;
+      final long = 'Golden Penny Semovita ' * 30;
       final unbroken = 'A' * 300;
       final sales = [
         _sale('a', _at(9), product: long, price: 999999999, cost: 1),
@@ -389,7 +389,8 @@ void main() {
           'c',
           _at(10),
           product: 'Ɗanwake 🍲 $long',
-          price: 888888888,
+          price: 888888,
+          qty: 7.5,
           method: PaymentMethod.credit,
           customer: 'Hajiya ${'Rabi ' * 20}',
         ),
@@ -407,6 +408,8 @@ void main() {
         'long-names',
       );
       expect(pages.first, contains('₦999,999,999'));
+      // Cut off or not, a name never takes the quantity with it.
+      expect(pages.first, contains('7.5 ₦6,666,660 ₦6,666,660'));
       expect(pages.last, contains('Signature'));
     });
   });
