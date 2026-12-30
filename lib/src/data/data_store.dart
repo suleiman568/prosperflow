@@ -7,6 +7,43 @@ import 'models.dart';
 
 enum ReportPeriod { week, month, all }
 
+/// One calendar day in Lagos. Adds up with the same code as Reports, so the
+/// two can't disagree.
+class DayHistory {
+  const DayHistory({
+    required this.day,
+    required this.sales,
+    required this.report,
+    required this.soldOnCredit,
+  });
+
+  /// The moment the day starts in Lagos.
+  final DateTime day;
+
+  /// The day's sales by product, and the credit paid back.
+  final TodayHistory sales;
+
+  /// The day as a report: money received by method, and expenses.
+  final ReportData report;
+
+  /// What the day's sales put on credit, "Paid now" left out. Stays the same
+  /// as customers pay, unlike [stillOwed].
+  final int soldOnCredit;
+
+  /// What is owed now on the day's sales.
+  int get stillOwed => received(PaymentMethod.credit);
+
+  /// Money taken by [method] that day: sales, "Paid now" on credit sales, and
+  /// credit paid back. Before expenses, which don't say how they were paid.
+  int received(PaymentMethod method) =>
+      report.paymentBuckets.firstWhere((b) => b.method == method).amount;
+
+  bool get isEmpty => sales.isEmpty && report.expensesCount == 0;
+}
+
+/// A day's totals for a heading or a list row.
+typedef DayTotals = ({int sales, int paidBack});
+
 /// Everything a report export (PDF/CSV) needs for one period: raw rows plus
 /// the aggregates the Reports screen shows. Read-only — building an export
 /// never writes to the store or the outbox.
@@ -380,6 +417,13 @@ abstract class DataStore {
   /// identically.
   Stream<TodayHistory> watchTodayHistory();
 
+  /// Everything the day page shows for the day in Lagos that [day] falls on.
+  Stream<DayHistory> watchDay(DateTime day);
+
+  /// Totals of every day that had a sale or a credit payment, by the moment
+  /// the day starts in Lagos (see [startOfToday]).
+  Stream<Map<DateTime, DayTotals>> watchDayTotals();
+
   /// One-shot snapshot of everything a PDF/CSV export needs for [period].
   /// Read-only; matches what the Reports screen shows for the same period.
   Future<ExportBundle> exportBundle(ReportPeriod period);
@@ -588,17 +632,84 @@ TodayHistory buildTodayHistory({
   required DateTime now,
 }) {
   final since = startOfToday(now);
-  final credit = {for (final c in credits) c.saleId: c};
-  // A payment at midnight exactly is today's.
-  final paidToday = creditPaymentsAfter(
-    credits,
-    since.subtract(const Duration(microseconds: 1)),
+  return _salesHistory(
+    sales: sales.where((s) => !s.soldAt.isBefore(since)),
+    credits: credits,
+    payments: creditPaymentsAfter(credits, _justBefore(since)),
   );
-  final today = sales.where((s) => !s.soldAt.isBefore(since)).toList()
-    ..sort((a, b) => b.soldAt.compareTo(a.soldAt));
+}
+
+/// "After" this includes [start] itself: a payment at midnight exactly belongs
+/// to the day that starts then.
+DateTime _justBefore(DateTime start) =>
+    start.subtract(const Duration(microseconds: 1));
+
+/// Shared day page aggregation, like [buildTodayHistory]. [sales] and
+/// [expenses] may span any range; [credits] are all of them, since a payment
+/// that day can be for an older sale.
+DayHistory buildDayHistory({
+  required DateTime day,
+  required List<Sale> sales,
+  required List<Expense> expenses,
+  required List<Credit> credits,
+}) {
+  final start = startOfToday(day);
+  final end = startOfNextDay(day);
+  bool within(DateTime at) => !at.isBefore(start) && at.isBefore(end);
+  final daySales = sales.where((s) => within(s.soldAt)).toList();
+  return DayHistory(
+    day: start,
+    sales: _salesHistory(
+      sales: daySales,
+      credits: credits,
+      payments: creditPaymentsAfter(credits, _justBefore(start), before: end),
+    ),
+    report: buildReport(
+      since: _justBefore(start),
+      before: end,
+      sales: daySales,
+      expenses: expenses.where((e) => within(e.spentOn)).toList(),
+      credits: credits,
+    ),
+    soldOnCredit: daySales
+        .where((s) => s.method == PaymentMethod.credit)
+        .fold(0, (sum, s) => sum + s.total - s.paidNow),
+  );
+}
+
+/// Shared totals per day. A payment counts on the day it was made, whenever
+/// the sale was.
+Map<DateTime, DayTotals> buildDayTotals({
+  required Iterable<Sale> sales,
+  required List<Credit> credits,
+}) {
+  final days = <DateTime, DayTotals>{};
+  void add(DateTime at, {int sales = 0, int paidBack = 0}) {
+    final day = startOfToday(at);
+    final was = days[day] ?? (sales: 0, paidBack: 0);
+    days[day] = (sales: was.sales + sales, paidBack: was.paidBack + paidBack);
+  }
+
+  for (final sale in sales) {
+    add(sale.soldAt, sales: sale.total);
+  }
+  for (final (credit: _, :payment) in creditPaymentsAfter(credits, null)) {
+    add(payment.paidAt, paidBack: payment.amount);
+  }
+  return days;
+}
+
+/// [sales] and [payments] are the day's; [credits] are all of them.
+TodayHistory _salesHistory({
+  required Iterable<Sale> sales,
+  required List<Credit> credits,
+  required List<CreditPaymentEntry> payments,
+}) {
+  final credit = {for (final c in credits) c.saleId: c};
+  final sorted = sales.toList()..sort((a, b) => b.soldAt.compareTo(a.soldAt));
 
   final byProduct = <String, List<Sale>>{};
-  for (final sale in today) {
+  for (final sale in sorted) {
     byProduct.putIfAbsent(sale.productId, () => []).add(sale);
   }
 
@@ -639,13 +750,13 @@ TodayHistory buildTodayHistory({
   ]..sort((a, b) => b.revenue.compareTo(a.revenue));
 
   return TodayHistory(
-    revenue: today.fold(0, (sum, s) => sum + s.total),
-    profit: sumProfit(today),
-    missingCostCount: today.where((s) => s.unitCost == null).length,
+    revenue: sorted.fold(0, (sum, s) => sum + s.total),
+    profit: sumProfit(sorted),
+    missingCostCount: sorted.where((s) => s.unitCost == null).length,
     groups: groups,
-    creditPayments: paidToday.length,
+    creditPayments: payments.length,
     creditPaid: _byMethod(
-      paidToday.map((p) => (p.payment.method, p.payment.amount)),
+      payments.map((p) => (p.payment.method, p.payment.amount)),
     ),
   );
 }
@@ -680,21 +791,26 @@ void checkPaidBy(PaymentMethod method) {
 /// A payment with the credit it was for.
 typedef CreditPaymentEntry = ({Credit credit, CreditPayment payment});
 
-/// Payments made after [since], or all of them, newest first.
+/// Payments made after [since], or all of them, newest first. With [before],
+/// only those made before it.
 List<CreditPaymentEntry> creditPaymentsAfter(
   List<Credit> credits,
-  DateTime? since,
-) => [
+  DateTime? since, {
+  DateTime? before,
+}) => [
   for (final credit in credits)
     for (final payment in credit.payments)
-      if (since == null || payment.paidAt.isAfter(since))
+      if ((since == null || payment.paidAt.isAfter(since)) &&
+          (before == null || payment.paidAt.isBefore(before)))
         (credit: credit, payment: payment),
 ]..sort((a, b) => comparePayments(b.payment, a.payment));
 
 /// [sales] and [expenses] are the period's; [credits] are all of them, since a
-/// payment after [since] can be for an older sale.
+/// payment after [since], and before [before] when given, can be for an older
+/// sale.
 ReportData buildReport({
   required DateTime? since,
+  DateTime? before,
   required List<Sale> sales,
   required List<Expense> expenses,
   required List<Credit> credits,
@@ -721,7 +837,11 @@ ReportData buildReport({
       byMethod[method] = byMethod[method]! + amount;
   final credit = {for (final c in credits) c.saleId: c};
   final fromCredit = _byMethod([
-    for (final (credit: _, :payment) in creditPaymentsAfter(credits, since))
+    for (final (credit: _, :payment) in creditPaymentsAfter(
+      credits,
+      since,
+      before: before,
+    ))
       (payment.method, payment.amount),
     for (final sale in sales)
       if (sale.method == PaymentMethod.credit && sale.paidNow > 0)

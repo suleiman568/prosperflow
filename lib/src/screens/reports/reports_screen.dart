@@ -12,21 +12,18 @@ import '../../export/pdf_export.dart';
 import '../../export/share_export.dart';
 import '../../theme/tokens.dart';
 import '../../utils/dates.dart';
-import '../../utils/motion.dart';
 import '../../utils/naira.dart';
 import '../../utils/plural.dart';
 import '../../widgets/app_card.dart';
-import '../receipt/receipt_screen.dart';
 import '../stock_history/stock_history_screen.dart';
 import '../../widgets/app_tab_bar.dart';
+import '../../widgets/day_sales.dart';
 import '../../widgets/header_back_button.dart';
 import '../../widgets/money_text.dart';
-import '../../widgets/sale_menu.dart';
 import '../../widgets/screen_title.dart';
 import '../../widgets/app_toast.dart';
 import '../../widgets/restoring_state.dart';
 import '../../widgets/sync_widgets.dart';
-import '../../utils/qty.dart';
 
 /// Screen 6 — Reports.
 ///
@@ -398,33 +395,6 @@ class _ReportsScreenState extends State<ReportsScreen> {
   }
 }
 
-String _methodLabel(SaleHistoryEntry entry) {
-  if (entry.method == PaymentMethod.credit) {
-    return entry.collected
-        ? 'Credit → Collected'
-        : 'Credit, ${formatNaira(entry.owed)} owed';
-  }
-  return switch (entry.method) {
-    PaymentMethod.cash => 'Cash',
-    PaymentMethod.transfer => 'Transfer',
-    PaymentMethod.pos => 'POS',
-    PaymentMethod.credit => 'Credit',
-  };
-}
-
-/// "+₦4,800" / "-₦300" / "—" (no recorded cost).
-String _profitText(int? profit) {
-  if (profit == null) return '—';
-  final sign = profit < 0 ? '-' : '+';
-  return '$sign${formatNaira(profit.abs())}';
-}
-
-/// Green for profit, red for a loss, muted for unknown ("—").
-Color _profitColor(int? profit) {
-  if (profit == null) return AppColors.textSecondary;
-  return profit < 0 ? AppColors.negative : AppColors.positive;
-}
-
 /// Today's sales grouped per product, expandable into individual sales.
 /// Fed by its own stream so it updates live and independently of the
 /// Week/Month/All period selector — "today" is always today.
@@ -436,17 +406,15 @@ class _SalesHistorySection extends StatefulWidget {
 }
 
 class _SalesHistorySectionState extends State<_SalesHistorySection> {
-  final _expanded = <String>{};
-
   DataStore? _store;
   Stream<TodayHistory>? _history;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // Cache the stream: recreating it on every setState (expand/collapse)
-    // would make the StreamBuilder resubscribe and blank the section for a
-    // frame while it waits for the first emission.
+    // Cache the stream: recreating it on every rebuild would make the
+    // StreamBuilder resubscribe and blank the section for a frame while it
+    // waits for the first emission.
     final store = AppScope.of(context);
     if (!identical(store, _store)) {
       _store = store;
@@ -462,335 +430,25 @@ class _SalesHistorySectionState extends State<_SalesHistorySection> {
         final history = snapshot.data;
         if (history == null) return const SizedBox.shrink();
         if (history.isEmpty) {
-          return AppCard(
-            padding: const EdgeInsets.all(20),
-            child: Center(
-              child: Text(
-                '🌅 No sales recorded yet today',
-                style: AppText.style(
-                  FontWeight.w600,
-                  13,
-                  AppColors.textSecondary,
-                ),
-              ),
-            ),
-          );
+          return const NoSalesCard('🌅 No sales recorded yet today');
         }
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (history.groups.isNotEmpty) _DaySummaryCard(history: history),
+            if (history.groups.isNotEmpty)
+              DaySummaryCard(history: history, label: "TODAY'S REVENUE"),
             if (history.creditPayments > 0) ...[
               if (history.groups.isNotEmpty)
                 const SizedBox(height: AppShape.gapSm),
-              _CreditPaidCard(history: history),
+              CreditPaidCard(history: history, label: 'Credit paid back today'),
             ],
-            for (final group in history.groups) ...[
+            if (history.groups.isNotEmpty) ...[
               const SizedBox(height: AppShape.gapSm),
-              _ProductGroupCard(
-                group: group,
-                expanded: _expanded.contains(group.productId),
-                onTap: () => setState(() {
-                  _expanded.contains(group.productId)
-                      ? _expanded.remove(group.productId)
-                      : _expanded.add(group.productId);
-                }),
-              ),
-            ],
-            if (history.missingCostCount > 0) ...[
-              const SizedBox(height: 6),
-              Text(
-                '* profit excludes '
-                '${countNoun(history.missingCostCount, 'sale')} recorded '
-                'before cost tracking',
-                style: AppText.style(
-                  FontWeight.w600,
-                  10,
-                  AppColors.textSecondary,
-                ),
-              ),
+              ProductSalesList(history: history),
             ],
           ],
         );
       },
-    );
-  }
-}
-
-class _DaySummaryCard extends StatelessWidget {
-  const _DaySummaryCard({required this.history});
-
-  final TodayHistory history;
-
-  @override
-  Widget build(BuildContext context) {
-    return AppCard.tinted(
-      color: AppColors.positiveTint,
-      borderColor: AppColors.positive,
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  "TODAY'S REVENUE",
-                  style: AppText.style(FontWeight.w700, 11, AppColors.positive),
-                ),
-                const SizedBox(height: AppShape.gapXs),
-                MoneyText(
-                  history.revenue,
-                  style: AppText.style(
-                    FontWeight.w900,
-                    20,
-                    AppColors.textPrimary,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'PROFIT',
-                  style: AppText.style(FontWeight.w700, 11, AppColors.positive),
-                ),
-                const SizedBox(height: AppShape.gapXs),
-                MoneyText.raw(
-                  history.profit == null
-                      ? '—'
-                      : '${_profitText(history.profit)}'
-                            '${history.missingCostCount > 0 ? '*' : ''}',
-                  style: AppText.style(
-                    FontWeight.w900,
-                    20,
-                    _profitColor(history.profit),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// What credit customers paid today, kept apart from the day's sales: those
-/// goods counted as revenue on the day they were sold.
-class _CreditPaidCard extends StatelessWidget {
-  const _CreditPaidCard({required this.history});
-
-  final TodayHistory history;
-
-  @override
-  Widget build(BuildContext context) {
-    return AppCard(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Credit paid back today', style: AppText.listTitle),
-                const SizedBox(height: 2),
-                Text(
-                  // One method to a line, so no amount is parted from its own.
-                  [
-                    countNoun(history.creditPayments, 'payment'),
-                    ...describeByMethod(history.creditPaid),
-                  ].join('\n'),
-                  style: AppText.caption,
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: AppShape.gapSm),
-          Text(
-            formatNaira(history.creditPaid.values.fold(0, (a, b) => a + b)),
-            style: AppText.style(FontWeight.w800, 15, AppColors.positive),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ProductGroupCard extends StatelessWidget {
-  const _ProductGroupCard({
-    required this.group,
-    required this.expanded,
-    required this.onTap,
-  });
-
-  final ProductSalesGroup group;
-  final bool expanded;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return AppCard(
-      padding: EdgeInsets.zero,
-      child: Column(
-        children: [
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          group.productName,
-                          style: AppText.listTitle,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '${formatQty(group.qty)} sold · '
-                          '${countNoun(group.entries.length, 'sale')}',
-                          style: AppText.caption,
-                        ),
-                      ],
-                    ),
-                  ),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text(
-                        formatNaira(group.revenue),
-                        style: AppText.sectionHeading,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        group.profit == null
-                            ? '— profit'
-                            : '${_profitText(group.profit)}'
-                                  '${group.profitIsPartial ? '*' : ''} profit',
-                        style: AppText.style(
-                          FontWeight.w700,
-                          11,
-                          _profitColor(group.profit),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(width: 6),
-                  AnimatedRotation(
-                    turns: expanded ? 0.5 : 0,
-                    duration: reducedMotion(
-                      context,
-                      const Duration(milliseconds: 200),
-                    ),
-                    curve: Curves.easeInOut,
-                    child: const Icon(
-                      Icons.keyboard_arrow_down_rounded,
-                      size: 20,
-                      color: AppColors.textSecondary,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          // Smoothly grows/shrinks instead of snapping open (batch item 4);
-          // instant when the platform asks to reduce motion.
-          AnimatedSize(
-            duration: reducedMotion(context, const Duration(milliseconds: 200)),
-            curve: Curves.easeInOut,
-            alignment: Alignment.topCenter,
-            child: !expanded
-                ? const SizedBox(width: double.infinity)
-                : Column(
-                    children: [
-                      const Divider(height: 1, color: AppColors.divider),
-                      for (final entry in group.entries)
-                        InkWell(
-                          // Opens the customer's receipt for this sale, so a
-                          // trader can resend it long after the sale.
-                          onTap: () => Navigator.of(
-                            context,
-                          ).push(ReceiptScreen.routeFor(saleId: entry.saleId)),
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(14, 4, 2, 4),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
-                                        children: [
-                                          Flexible(
-                                            child: Text(
-                                              '${formatQty(entry.qty)} × '
-                                              '${formatNaira(entry.unitPrice)}',
-                                              overflow: TextOverflow.ellipsis,
-                                              style: AppText.style(
-                                                FontWeight.w700,
-                                                12,
-                                                AppColors.textPrimary,
-                                              ),
-                                            ),
-                                          ),
-                                          if (entry.discounted) ...[
-                                            const SizedBox(width: 6),
-                                            Flexible(
-                                              child: Text(
-                                                formatNaira(entry.listPrice!),
-                                                overflow: TextOverflow.ellipsis,
-                                                style: AppText.caption.copyWith(
-                                                  decoration: TextDecoration
-                                                      .lineThrough,
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ],
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        '${formatTime(entry.soldAt)} · '
-                                        '${_methodLabel(entry)}'
-                                        '${entry.discounted ? ' · discounted' : ''}',
-                                        style: AppText.caption,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                Text(
-                                  _profitText(entry.profit),
-                                  style: AppText.style(
-                                    FontWeight.w700,
-                                    12,
-                                    _profitColor(entry.profit),
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                const Icon(
-                                  Icons.receipt_long_outlined,
-                                  size: 18,
-                                  color: AppColors.textSecondary,
-                                  semanticLabel: 'Open receipt',
-                                ),
-                                SaleMenu(saleId: entry.saleId),
-                              ],
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-          ),
-        ],
-      ),
     );
   }
 }

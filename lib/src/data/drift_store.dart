@@ -1651,6 +1651,69 @@ class DriftStore implements DataStore {
   }
 
   @override
+  Stream<DayHistory> watchDay(DateTime day) => db
+      .customSelect(
+        'SELECT 1',
+        readsFrom: {
+          db.sales,
+          db.expenses,
+          db.credits,
+          db.creditPayments,
+          db.products,
+        },
+      )
+      .watch()
+      .asyncMap((_) => _computeDay(day));
+
+  Future<DayHistory> _computeDay(DateTime day) async {
+    final start = startOfToday(day);
+    final end = startOfNextDay(day);
+
+    final productRows = await db.select(db.products).get();
+    final names = {for (final p in productRows) p.id: p.name};
+    final sales =
+        await (db.select(db.sales)..where(
+              (s) =>
+                  s.soldAt.isBiggerOrEqualValue(start) &
+                  s.soldAt.isSmallerThanValue(end) &
+                  s.deleted.equals(false),
+            ))
+            .get();
+    final expenses =
+        await (db.select(db.expenses)..where(
+              (e) =>
+                  e.spentOn.isBiggerOrEqualValue(start) &
+                  e.spentOn.isSmallerThanValue(end) &
+                  e.deleted.equals(false),
+            ))
+            .get();
+
+    return buildDayHistory(
+      day: day,
+      sales: [for (final row in sales) _sale(row, names)],
+      expenses: [for (final row in expenses) _expense(row)],
+      credits: await _loadCredits(),
+    );
+  }
+
+  @override
+  Stream<Map<DateTime, DayTotals>> watchDayTotals() => db
+      .customSelect(
+        'SELECT 1',
+        readsFrom: {db.sales, db.credits, db.creditPayments},
+      )
+      .watch()
+      .asyncMap((_) async {
+        final rows = await (db.select(
+          db.sales,
+        )..where((s) => s.deleted.equals(false))).get();
+        return buildDayTotals(
+          sales: rows.map((row) => _sale(row, const {})),
+          credits: await _loadCredits(),
+        );
+      });
+
+  @override
   Future<ExportBundle> exportBundle(ReportPeriod period) async {
     final now = DateTime.now();
     final since = periodStart(period, now);
