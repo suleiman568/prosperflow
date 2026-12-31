@@ -187,7 +187,6 @@ void main() {
         spentOn: DateTime.now(),
       );
       await store.deleteExpense((await db.select(db.expenses).get()).single.id);
-      await store.saveManagerPinHash('hash');
       await store.saveBusinessProfile(name: 'Shop');
       await store.deleteProduct(product);
 
@@ -203,7 +202,6 @@ void main() {
           'credit_payment',
           'activity',
           'expense',
-          'manager_settings',
           'business_profile',
         },
       );

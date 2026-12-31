@@ -1163,31 +1163,16 @@ class DriftStore implements DataStore {
     await db.transaction(() async {
       final trader = await ownerOf(db);
       if (trader == null) throw StateError('No trader bound to this device');
-      final existing = await (db.select(
-        db.managerSettings,
-      )..where((s) => s.id.equals(trader))).getSingleOrNull();
-      final now = DateTime.now();
       await db
           .into(db.managerSettings)
           .insertOnConflictUpdate(
             ManagerSettingsCompanion.insert(
               id: trader,
               pinHash: Value(hash),
-              updatedAt: now,
-              synced: const Value(false),
+              updatedAt: DateTime.now(),
+              synced: const Value(true),
             ),
           );
-      final payload = {
-        'id': trader,
-        'pin_hash': hash,
-        'updated_at': wireTime(now),
-      };
-      // Create then update, for the reason saveBusinessProfile gives: the
-      // server keeps the first create, and the update makes this save stick.
-      if (existing == null) {
-        await _appendOutbox('manager_settings', trader, 'create', payload);
-      }
-      await _appendOutbox('manager_settings', trader, 'update', payload);
     });
   }
 

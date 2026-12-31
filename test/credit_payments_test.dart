@@ -81,9 +81,13 @@ class SharedServer implements SyncBackend {
     final id = payload[_pk(entity)] as String;
     if (op == 'create' && rows.containsKey(id)) return;
     if (op != 'create' && !rows.containsKey(id)) throw WriteRefused(entity, id);
+    if (op == 'replace' &&
+        payload['replaces'] != rows[id]![SupabaseSyncBackend.watermarkColumn]) {
+      throw WriteRefused(entity, id);
+    }
     rows[id] = {
       ...?rows[id],
-      ...payload,
+      ...{...payload}..remove('replaces'),
       SupabaseSyncBackend.watermarkColumn: DateTime.utc(
         2026,
       ).add(Duration(minutes: 5 * _tick++)).toIso8601String(),

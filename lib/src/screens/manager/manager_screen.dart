@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../data/app_scope.dart';
 import '../../manager/manager_dialogs.dart';
+import '../../manager/manager_lock.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/app_card.dart';
 import '../../widgets/app_toast.dart';
@@ -36,23 +37,36 @@ class _ManagerScreenState extends State<ManagerScreen> {
   }
 
   Future<void> _set() async {
-    // Also the check for a phone whose PIN has not come down yet.
-    if (!await requireManager(context) || !mounted) return;
-    if (await chooseManagerPin(context)) _toast('✅ Manager PIN is on');
+    if (await _choose()) _toast('✅ Manager PIN is on');
   }
 
   Future<void> _change() async {
-    if (!await requireManager(context) || !mounted) return;
-    if (await chooseManagerPin(context)) _toast('✅ Manager PIN changed');
+    if (await _choose()) _toast('✅ Manager PIN changed');
+  }
+
+  Future<bool> _choose() async {
+    // The server first, so it is the newest PIN that is asked for.
+    final now = await latestManagerPin(context);
+    if (now == null || !mounted) return false;
+    if (!await requireManager(context, canReset: false) || !mounted) {
+      return false;
+    }
+    return chooseManagerPin(context, replacing: _proven(now.hash));
   }
 
   Future<void> _forgot() async {
     if (await resetForgottenPin(context)) _toast('✅ Manager PIN changed');
   }
 
+  /// What a change may replace: the PIN that was typed, never just whichever
+  /// one is on the phone by now.
+  String? _proven(String? now) =>
+      now == null ? null : ManagerLock.of(context).pinHash;
+
   Future<void> _turnOff() async {
-    if (!await requireManager(context) || !mounted) return;
-    final store = AppScope.of(context);
+    final now = await latestManagerPin(context);
+    if (now == null || !mounted) return;
+    if (!await requireManager(context, canReset: false) || !mounted) return;
     final sure = await confirmDialog(
       context,
       title: 'Turn off the PIN?',
@@ -62,12 +76,10 @@ class _ManagerScreenState extends State<ManagerScreen> {
       confirmLabel: 'Turn off',
       destructive: true,
     );
-    if (!sure || !mounted || !await requireManager(context)) return;
-    try {
-      await store.saveManagerPinHash(null);
+    if (!sure || !mounted) return;
+    if (!await requireManager(context, canReset: false) || !mounted) return;
+    if (await replaceManagerPin(context, from: _proven(now.hash), to: null)) {
       _toast('Manager PIN is off');
-    } catch (_) {
-      _toast("⚠ Couldn't turn the PIN off. Please try again.");
     }
   }
 
@@ -377,9 +389,10 @@ class _Status extends StatelessWidget {
           Text(
             isOn
                 ? 'It works on every phone signed in to your account, once the '
-                      'phone has been online. It locks again 3 minutes after '
-                      'you type it.'
-                : 'Set one so only you can reduce stock, change prices, and '
+                      'phone has been online. Typing it needs no internet; '
+                      'changing it does. It locks again 3 minutes after you '
+                      'type it.'
+                : 'Set one (you need internet for this) so only you can reduce stock, change prices, and '
                       'edit or delete sales and expenses. Keep your account password from '
                       'staff too, because it can reset the PIN.',
             style: AppText.dialogBody,

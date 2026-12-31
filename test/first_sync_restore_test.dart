@@ -117,6 +117,15 @@ class StubSyncEngine implements SyncEngine {
   Stream<List<StuckItem>> watchStuck() => Stream.value(const []);
 
   @override
+  Future<void> checkManagerPin() async {}
+
+  @override
+  Future<void> replaceManagerPin({
+    required String? from,
+    required String? to,
+  }) async {}
+
+  @override
   void dispose() {}
 }
 

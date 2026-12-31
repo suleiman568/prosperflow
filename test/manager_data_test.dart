@@ -713,12 +713,12 @@ void main() {
         final lock = ManagerLock(now: () => now);
         addTearDown(lock.dispose);
         expect(lock.isUnlocked, isFalse);
-        lock.unlock();
+        lock.unlock('hash');
         now = now.add(const Duration(minutes: 2, seconds: 59));
         expect(lock.isUnlocked, isTrue);
         now = now.add(const Duration(seconds: 1));
         expect(lock.isUnlocked, isFalse);
-        lock.unlock();
+        lock.unlock('hash');
         now = now.subtract(const Duration(hours: 1));
         expect(lock.isUnlocked, isFalse);
       },

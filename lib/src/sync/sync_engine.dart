@@ -7,8 +7,9 @@ import '../data/db/app_database.dart';
 import '../utils/qty.dart';
 import '../utils/streams.dart';
 import '../data/drift_store.dart';
-import '../data/models.dart' show CreditStatus;
+import '../data/models.dart' show CreditStatus, ManagerPinChanged;
 import '../telemetry/error_reporter.dart';
+import '../utils/dates.dart' show wireTime;
 import 'sync_backend.dart';
 import 'sync_errors.dart';
 import 'pull_ingest.dart';
@@ -170,6 +171,17 @@ abstract class SyncEngine {
   /// The stuck rows, oldest first, for the review sheet.
   Stream<List<StuckItem>> watchStuck();
 
+  /// Brings the manager PIN on this phone up to date with the server, before
+  /// anything is done to it. Throws when the server can't be reached.
+  Future<void> checkManagerPin();
+
+  /// Puts the PIN hash [to] on the server in place of [from]; null is no PIN.
+  ///
+  /// Only returns once the server has it. Throws [ManagerPinChanged] if the
+  /// server's PIN is not [from], and any other error if the answer never came,
+  /// when either PIN may be the one in force.
+  Future<void> replaceManagerPin({required String? from, required String? to});
+
   void dispose();
 }
 
@@ -222,6 +234,9 @@ class DriftSyncEngine implements SyncEngine {
   /// up every backup until the app is restarted. [TimeLimitClient] ends them
   /// well before this, and ends them properly.
   static const _answerLimit = Duration(minutes: 4);
+
+  /// Shorter, because the manager is standing there waiting.
+  static const _pinLimit = Duration(seconds: 30);
 
   /// Entities are pulled in this order so a row never lands before what it
   /// refers to: products before the sales and adjustments that point at them,
@@ -409,7 +424,7 @@ class DriftSyncEngine implements SyncEngine {
       }
 
       final push = await _push(trader);
-      pushedSales = push.pushedSales;
+      pushedSales = push.pushedSales.length;
       _reportPush(push);
 
       // A dropped connection stops the push, and the pull would only fail the
@@ -546,14 +561,18 @@ class DriftSyncEngine implements SyncEngine {
         await _assertStillOwnedBy(trader);
         run.attempted++;
         try {
-          await _backend
-              .apply(
-                row.entity,
-                row.op,
-                jsonDecode(row.payloadJson) as Map<String, dynamic>,
-                trader: trader,
-              )
-              .timeout(_answerLimit);
+          if (row.entity == 'manager_settings') {
+            await _settleQueuedPin(trader, limit: _answerLimit);
+          } else {
+            await _backend
+                .apply(
+                  row.entity,
+                  row.op,
+                  jsonDecode(row.payloadJson) as Map<String, dynamic>,
+                  trader: trader,
+                )
+                .timeout(_answerLimit);
+          }
         } on TraderChanged {
           rethrow;
         } catch (error, stackTrace) {
@@ -599,7 +618,8 @@ class DriftSyncEngine implements SyncEngine {
 
         run.succeeded++;
         runs.remove(row.entity);
-        if (row.entity == 'sale') run.pushedSales++;
+        // Once each: a sale and its correction are one sale to the trader.
+        if (row.entity == 'sale') run.pushedSales.add(row.entityId);
         await _db.transaction(() async {
           await _assertStillOwnedBy(trader);
           await (_db.delete(
@@ -993,6 +1013,124 @@ class DriftSyncEngine implements SyncEngine {
     });
   }
 
+  Expression<bool> _isQueuedPin($OutboxTable o) =>
+      o.entity.equals('manager_settings');
+
+  /// The server's PIN row, or null when it has none.
+  Future<Map<String, dynamic>?> _fetchServerPin(
+    String trader, {
+    Duration limit = _pinLimit,
+  }) async {
+    final page = await _backend
+        .fetchSince('manager_settings', null, trader: trader)
+        .timeout(limit);
+    return page.rows.lastOrNull;
+  }
+
+  /// Makes the server's PIN [row] this phone's.
+  Future<void> _keepServerPin(String trader, Map<String, dynamic>? row) async {
+    if (row == null) return;
+    await _db.transaction(() async {
+      await _assertStillOwnedBy(trader);
+      await DriftStore(_db).saveManagerPinHash(row['pin_hash'] as String?);
+    });
+  }
+
+  /// Settles PIN changes queued by a version that made them offline.
+  ///
+  /// They were made without knowing what the server had, so they must not
+  /// replace a PIN that is there: one could be staff undoing the manager's.
+  /// With none there, the last one queued goes up: dropping it would leave the
+  /// shop open while the manager thinks it is locked.
+  Future<void> _settleQueuedPin(
+    String trader, {
+    Duration limit = _pinLimit,
+  }) async {
+    final last =
+        await (_db.select(_db.outbox)
+              ..where(_isQueuedPin)
+              ..orderBy([(o) => OrderingTerm.desc(o.seq)])
+              ..limit(1))
+            .getSingleOrNull();
+    final payload = last == null
+        ? const <String, dynamic>{}
+        : jsonDecode(last.payloadJson) as Map<String, dynamic>;
+    var row = await _fetchServerPin(trader, limit: limit);
+    if (row?['pin_hash'] == null && payload['pin_hash'] != null) {
+      // The queued PIN stays in force here until the server has one. Taking
+      // "none" first would leave the phone open if the line dropped now.
+      try {
+        await _writeServerPin(
+          trader,
+          over: row,
+          payload: payload,
+          limit: limit,
+        );
+        row = await _fetchServerPin(trader, limit: limit);
+      } on WriteRefused {
+        // Another phone may have set one in between, and then that one wins.
+        row = await _fetchServerPin(trader, limit: limit);
+        if (row?['pin_hash'] == null) rethrow;
+      }
+    }
+    await _keepServerPin(trader, row);
+  }
+
+  /// Sends a PIN row in place of the server's row [over], or its first one.
+  Future<void> _writeServerPin(
+    String trader, {
+    required Map<String, dynamic>? over,
+    required Map<String, dynamic> payload,
+    Duration limit = _pinLimit,
+  }) => _backend
+      .apply('manager_settings', over == null ? 'create' : 'replace', {
+        ...payload,
+        if (over != null) 'replaces': over[SupabaseSyncBackend.watermarkColumn],
+      }, trader: trader)
+      .timeout(limit);
+
+  Future<String> _requireTrader() async =>
+      await DriftStore.ownerOf(_db) ??
+      (throw StateError('No trader bound to this device'));
+
+  @override
+  Future<void> checkManagerPin() async {
+    final trader = await _requireTrader();
+    await _settleQueuedPin(trader);
+    await _db.transaction(() async {
+      await _assertStillOwnedBy(trader);
+      await (_db.delete(_db.outbox)..where(_isQueuedPin)).go();
+    });
+    await _markManagerChecked(trader);
+  }
+
+  @override
+  Future<void> replaceManagerPin({
+    required String? from,
+    required String? to,
+  }) async {
+    final trader = await _requireTrader();
+    final now = await _fetchServerPin(trader);
+    await _keepServerPin(trader, now);
+    if (now != null && now['pin_hash'] != from) throw ManagerPinChanged();
+    try {
+      await _writeServerPin(
+        trader,
+        over: now,
+        payload: {
+          'id': trader,
+          'pin_hash': to,
+          'updated_at': wireTime(DateTime.now()),
+        },
+      );
+    } on WriteRefused {
+      // Somebody else got there first; what they left is read just below.
+    }
+    final after = await _fetchServerPin(trader);
+    await _keepServerPin(trader, after);
+    if (after?['pin_hash'] != to) throw ManagerPinChanged();
+  }
+
   /// Lets [DriftStore.managerPinKnown] believe an absent PIN from here on.
   Future<void> _markManagerChecked(String trader) async {
     await _db.transaction(() async {
@@ -1255,6 +1393,15 @@ class NoopSyncEngine implements SyncEngine {
   Stream<List<StuckItem>> watchStuck() => Stream.value(const []);
 
   @override
+  Future<void> checkManagerPin() async {}
+
+  @override
+  Future<void> replaceManagerPin({
+    required String? from,
+    required String? to,
+  }) async {}
+
+  @override
   void dispose() {}
 }
 
@@ -1285,7 +1432,7 @@ class _Decision {
 }
 
 class _PushRun {
-  int pushedSales = 0;
+  final pushedSales = <String>{};
   int attempted = 0;
   int succeeded = 0;
 

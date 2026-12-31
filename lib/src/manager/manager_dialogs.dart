@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../data/app_scope.dart';
 import '../data/models.dart';
+import '../sync/sync_backend.dart' show TraderChanged;
 import '../theme/tokens.dart';
 import '../utils/haptics.dart';
 import '../widgets/app_toast.dart';
@@ -16,7 +19,13 @@ import 'manager_pin.dart';
 /// Goes straight through when no PIN has been set, or when it was entered in
 /// the last few minutes. Call it again after a confirmation or a form, right
 /// before the change: either can sit open for longer than the lock does.
-Future<bool> requireManager(BuildContext context) async {
+///
+/// [canReset] false leaves "Forgot PIN?" out of the box, for a caller that is
+/// itself about to change the PIN.
+Future<bool> requireManager(
+  BuildContext context, {
+  bool canReset = true,
+}) async {
   final store = AppScope.of(context);
   // Asked first: a PIN landing between the two reads is then still seen.
   final known = await store.managerPinKnown();
@@ -34,21 +43,15 @@ Future<bool> requireManager(BuildContext context) async {
     );
     return false;
   }
-  if (ManagerLock.of(context).isUnlocked) return true;
-  return askManagerPin(context, pinHash);
-}
-
-/// Shows the PIN dialog; a right PIN unlocks this phone for a few minutes.
-Future<bool> askManagerPin(BuildContext context, String pinHash) async {
   final lock = ManagerLock.of(context);
+  if (lock.pinHash == pinHash) return true;
+  // Opened with a PIN that has since been changed.
+  lock.lock();
   final answer = await showDialog<_PinAnswer>(
     context: context,
-    builder: (_) => _EnterPinDialog(pinHash: pinHash),
+    builder: (_) => _EnterPinDialog(canReset: canReset),
   );
-  if (answer == _PinAnswer.right) {
-    lock.unlock();
-    return true;
-  }
+  if (answer == _PinAnswer.right) return true;
   if (answer == _PinAnswer.forgot && context.mounted) {
     return resetForgottenPin(context);
   }
@@ -64,34 +67,169 @@ Future<bool> resetForgottenPin(BuildContext context) async {
     builder: (_) => const _AccountPasswordDialog(),
   );
   if (proved != true || !context.mounted) return false;
-  return chooseManagerPin(context);
+  final now = await latestManagerPin(context);
+  if (now == null || !context.mounted) return false;
+  return chooseManagerPin(context, replacing: now.hash);
 }
 
-/// Asks for a new PIN twice, saves it, and leaves this phone unlocked. True
-/// once saved.
-Future<bool> chooseManagerPin(BuildContext context) async {
-  final lock = ManagerLock.of(context);
+/// Asks the server for the manager PIN before it is set, changed or turned
+/// off, and answers its hash. Null, having said why, when it can't be asked.
+///
+/// The PIN on this phone may be an old one: made without asking, a change here
+/// would replace the manager's newer PIN on every phone. Unlocking with the
+/// PIN needs no internet; only this does.
+Future<({String? hash})?> latestManagerPin(BuildContext context) async {
   final store = AppScope.of(context);
-  final saved = await showDialog<bool>(
-    context: context,
-    builder: (_) => _ChoosePinDialog(
-      onChosen: (pin) async {
-        await store.saveManagerPinHash(hashManagerPin(pin));
-        await store.savePinAttempts(PinAttempts.none);
-      },
-    ),
+  final sync = AppScope.syncOf(context);
+  final before = await store.watchManagerPinHash().first;
+  if (!context.mounted) return null;
+
+  var signedOut = false;
+  if (sync.state.online) {
+    try {
+      await _whileWaiting(context, 'Checking the PIN…', sync.checkManagerPin);
+      return (hash: await store.watchManagerPinHash().first);
+    } catch (error) {
+      signedOut = error is TraderChanged;
+    }
+  }
+
+  final known = await store.managerPinKnown();
+  if (!context.mounted) return null;
+  await _tell(
+    context,
+    title: "📴 Can't do this yet",
+    message: signedOut
+        ? 'Your sign-in has ended. Sign out, sign in to this same account '
+              'again, then try this.'
+        : before != null
+        ? 'Changing, resetting or turning off the PIN needs internet, so '
+              'every phone gets the same one. The PIN you have now still '
+              'works without internet.'
+        : known
+        ? 'Setting the PIN needs internet once, so every phone gets the same '
+              'one. Until you set it, anyone using this phone can change '
+              'prices, reduce stock, and edit or delete sales and expenses.'
+        : 'This phone has not checked yet whether your shop has a PIN. '
+              'Connect to the internet, then try again.',
   );
-  if (saved != true) return false;
-  lock.unlock();
+  return null;
+}
+
+/// Asks for a new PIN twice, puts it in place of the hash [replacing] on every
+/// phone, and leaves this one unlocked. True once the server has it.
+Future<bool> chooseManagerPin(
+  BuildContext context, {
+  required String? replacing,
+}) async {
+  final lock = ManagerLock.of(context);
+  final pin = await showDialog<String>(
+    context: context,
+    builder: (_) => const _ChoosePinDialog(),
+  );
+  if (pin == null || !context.mounted) return false;
+  final hash = hashManagerPin(pin);
+  if (!await replaceManagerPin(context, from: replacing, to: hash)) {
+    return false;
+  }
+  lock.unlock(hash);
   return true;
 }
+
+/// Puts the PIN hash [to] in place of [from], on the server and then here;
+/// null turns the PIN off. False, having said why, unless the server has it.
+Future<bool> replaceManagerPin(
+  BuildContext context, {
+  required String? from,
+  required String? to,
+}) async {
+  final store = AppScope.of(context);
+  final sync = AppScope.syncOf(context);
+  final lock = ManagerLock.of(context);
+  try {
+    await _whileWaiting(context, 'Saving the PIN…', () async {
+      await sync.replaceManagerPin(from: from, to: to);
+      await store.saveManagerPinHash(to);
+      await store.savePinAttempts(PinAttempts.none);
+    });
+    // A download already under way may still bring the old PIN; the one after
+    // it puts that right.
+    unawaited(sync.syncNow());
+    return true;
+  } on ManagerPinChanged {
+    // Somebody else got there first, or an earlier try from here did after all.
+    lock.lock();
+    if (!context.mounted) return false;
+    await _tell(
+      context,
+      title: 'The PIN was already changed',
+      message:
+          'If you tried to change it just now, your new PIN may already be '
+          'on: try that one. If not, it was changed on another phone. Use the '
+          'newest PIN.',
+    );
+  } catch (_) {
+    if (!context.mounted) return false;
+    await _tell(
+      context,
+      title: "⚠ Couldn't confirm the change",
+      message:
+          'The internet dropped. Until you are back online, the PIN may be the '
+          'old one or the new one. Connect, then try again.',
+    );
+  }
+  return false;
+}
+
+/// Runs [work] behind a box that can't be closed: it would go on with nobody
+/// told how it ended.
+Future<void> _whileWaiting(
+  BuildContext context,
+  String message,
+  Future<void> Function() work,
+) async {
+  final navigator = Navigator.of(context, rootNavigator: true);
+  unawaited(
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _WaitingDialog(message: message),
+    ),
+  );
+  try {
+    await work();
+  } finally {
+    if (navigator.mounted) navigator.pop();
+  }
+}
+
+/// A message that stays until it is read.
+Future<void> _tell(
+  BuildContext context, {
+  required String title,
+  required String message,
+}) => showDialog<void>(
+  context: context,
+  builder: (context) => AlertDialog(
+    backgroundColor: AppColors.surface,
+    scrollable: true,
+    title: Text(title, style: AppText.screenTitle),
+    content: Text(message, style: AppText.dialogBody),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.of(context).pop(),
+        child: Text('OK', style: AppText.listTitle),
+      ),
+    ],
+  ),
+);
 
 enum _PinAnswer { right, forgot }
 
 class _EnterPinDialog extends StatefulWidget {
-  const _EnterPinDialog({required this.pinHash});
+  const _EnterPinDialog({required this.canReset});
 
-  final String pinHash;
+  final bool canReset;
 
   @override
   State<_EnterPinDialog> createState() => _EnterPinDialogState();
@@ -113,6 +251,7 @@ class _EnterPinDialogState extends State<_EnterPinDialog> {
     _checking = true;
     final navigator = Navigator.of(context);
     final store = AppScope.of(context);
+    final lock = ManagerLock.of(context);
     try {
       final attempts = await store.pinAttempts();
       final now = DateTime.now();
@@ -121,8 +260,11 @@ class _EnterPinDialogState extends State<_EnterPinDialog> {
         _reject(_waitMessage(wait));
         return;
       }
-      if (checkManagerPin(_pin.text, widget.pinHash)) {
+      // Read now, not when the box opened: a sync may have brought a new PIN.
+      final pinHash = await store.watchManagerPinHash().first;
+      if (pinHash == null || checkManagerPin(_pin.text, pinHash)) {
         await store.savePinAttempts(PinAttempts.none);
+        if (pinHash != null) lock.unlock(pinHash);
         if (mounted) navigator.pop(_PinAnswer.right);
         return;
       }
@@ -157,21 +299,25 @@ class _EnterPinDialogState extends State<_EnterPinDialog> {
       message: 'This needs the manager.',
       error: _error,
       field: _PinField(controller: _pin, onComplete: _check),
-      extra: TextButton(
-        onPressed: () => Navigator.of(context).pop(_PinAnswer.forgot),
-        child: Text(
-          'Forgot PIN?',
-          style: AppText.style(FontWeight.w700, 13, AppColors.textSecondary),
-        ),
-      ),
+      extra: !widget.canReset
+          ? null
+          : TextButton(
+              onPressed: () => Navigator.of(context).pop(_PinAnswer.forgot),
+              child: Text(
+                'Forgot PIN?',
+                style: AppText.style(
+                  FontWeight.w700,
+                  13,
+                  AppColors.textSecondary,
+                ),
+              ),
+            ),
     );
   }
 }
 
 class _ChoosePinDialog extends StatefulWidget {
-  const _ChoosePinDialog({required this.onChosen});
-
-  final Future<void> Function(String pin) onChosen;
+  const _ChoosePinDialog();
 
   @override
   State<_ChoosePinDialog> createState() => _ChoosePinDialogState();
@@ -181,7 +327,6 @@ class _ChoosePinDialogState extends State<_ChoosePinDialog> {
   final _pin = TextEditingController();
   String? _first;
   String? _error;
-  bool _saving = false;
 
   @override
   void dispose() {
@@ -189,9 +334,9 @@ class _ChoosePinDialogState extends State<_ChoosePinDialog> {
     super.dispose();
   }
 
-  Future<void> _entered() async {
+  void _entered() {
     final typed = _pin.text;
-    if (_saving || typed.length != managerPinLength) return;
+    if (typed.length != managerPinLength) return;
     final first = _first;
     if (first == null) {
       setState(() {
@@ -209,19 +354,7 @@ class _ChoosePinDialogState extends State<_ChoosePinDialog> {
       });
       return;
     }
-    _saving = true;
-    final navigator = Navigator.of(context);
-    try {
-      await widget.onChosen(typed);
-      if (mounted) navigator.pop(true);
-    } catch (_) {
-      _saving = false;
-      if (!mounted) return;
-      setState(() {
-        _error = "Couldn't save the PIN. Please try again.";
-        _pin.clear();
-      });
-    }
+    Navigator.of(context).pop(typed);
   }
 
   @override
@@ -286,6 +419,32 @@ class _AccountPasswordDialogState extends State<_AccountPasswordDialog> {
       ),
       confirmLabel: _checking ? 'Checking…' : 'Continue',
       onConfirm: _checking ? null : _check,
+    );
+  }
+}
+
+class _WaitingDialog extends StatelessWidget {
+  const _WaitingDialog({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: false,
+      child: AlertDialog(
+        backgroundColor: AppColors.surface,
+        content: Row(
+          children: [
+            const SizedBox.square(
+              dimension: 22,
+              child: CircularProgressIndicator(strokeWidth: 3),
+            ),
+            const SizedBox(width: AppShape.gapLg),
+            Expanded(child: Text(message, style: AppText.dialogBody)),
+          ],
+        ),
+      ),
     );
   }
 }

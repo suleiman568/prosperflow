@@ -108,6 +108,29 @@ void main() {
       expect(requests.single.url.query, contains('id=eq.p1'));
     });
 
+    test(
+      'a replace only goes through on the version it was made for',
+      () async {
+        final backend = await backendReturning('[]');
+
+        await expectLater(
+          backend.apply('manager_settings', 'replace', {
+            'id': 'trader-a',
+            'pin_hash': null,
+            'replaces': '2026-12-31T22:59:09.123456+00:00',
+          }, trader: 'trader-a'),
+          throwsA(isA<WriteRefused>()),
+        );
+
+        expect(requests.single.url.queryParameters, {
+          'id': 'eq.trader-a',
+          'server_updated_at': 'eq.2026-12-31T22:59:09.123456+00:00',
+          'select': '*',
+        });
+        expect(jsonDecode(requests.single.body), {'pin_hash': null});
+      },
+    );
+
     test('ownership is never patched', () async {
       final backend = await backendReturning(
         jsonEncode([

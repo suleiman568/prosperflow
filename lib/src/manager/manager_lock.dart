@@ -17,7 +17,13 @@ class ManagerLock extends ChangeNotifier {
 
   final DateTime Function() _now;
   DateTime? _unlockedAt;
+  String? _pinHash;
   Timer? _timer;
+
+  /// The hash of the PIN that opened this, or null while locked. A newer PIN
+  /// can arrive from another phone meanwhile, and knowing the old one says
+  /// nothing about knowing that.
+  String? get pinHash => isUnlocked ? _pinHash : null;
 
   bool get isUnlocked {
     final at = _unlockedAt;
@@ -28,7 +34,8 @@ class ManagerLock extends ChangeNotifier {
     return !elapsed.isNegative && elapsed < unlockedFor;
   }
 
-  void unlock() {
+  void unlock(String pinHash) {
+    _pinHash = pinHash;
     _unlockedAt = _now();
     _timer?.cancel();
     _timer = Timer(unlockedFor, lock);
@@ -40,6 +47,7 @@ class ManagerLock extends ChangeNotifier {
     _timer = null;
     if (_unlockedAt == null) return;
     _unlockedAt = null;
+    _pinHash = null;
     notifyListeners();
   }
 

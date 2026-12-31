@@ -92,6 +92,11 @@ abstract class SyncBackend {
   /// Throws [TraderChanged] if the signed-in session is somebody else by the
   /// time it goes out, rather than filing the row under whoever happens to be
   /// signed in.
+  ///
+  /// `create` never rewrites a row that is there, and `update` always does.
+  /// `replace` is an update that only goes through while the row's
+  /// [SupabaseSyncBackend.watermarkColumn] is still the payload's `replaces`,
+  /// and throws [WriteRefused] once anybody has changed it.
   Future<void> apply(
     String entity,
     String op,
@@ -183,6 +188,7 @@ class SupabaseSyncBackend implements SyncBackend {
     } else {
       final id = row.remove(pk);
       row.remove('trader_id'); // never update ownership
+      final replaces = row.remove('replaces');
       // An update that matches no row — because RLS filtered it out, or the
       // row does not exist — is answered with 204, exactly like a successful
       // one, and postgrest treats any 2xx as success. Without asking for the
@@ -190,11 +196,11 @@ class SupabaseSyncBackend implements SyncBackend {
       // engine would drop the mutation from the outbox as though it had been
       // saved. Selecting makes the refusal an error, so the outbox keeps it
       // and the pending count stays visible to the trader.
-      final affected = await _client
-          .from(table)
-          .update(row)
-          .eq(pk, id as Object)
-          .select();
+      var update = _client.from(table).update(row).eq(pk, id as Object);
+      if (op == 'replace') {
+        update = update.eq(watermarkColumn, replaces as Object);
+      }
+      final affected = await update.select();
       if (affected.isEmpty) {
         throw WriteRefused(table, id as String);
       }
