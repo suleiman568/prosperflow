@@ -430,8 +430,9 @@ abstract class DataStore {
   /// restoring, or one just updated to the first version with a PIN.
   Future<bool> managerPinKnown();
 
-  /// Sets the manager PIN's hash for every phone on this account, or turns
-  /// the PIN off with null.
+  /// Keeps on this phone the PIN hash the server has just accepted, or null
+  /// for none. Never sent from here: [SyncEngine.replaceManagerPin] is what
+  /// changes the PIN, so a phone that missed a change can't undo it later.
   Future<void> saveManagerPinHash(String? hash);
 
   /// Wrong PIN entries on this phone. Kept across restarts, so closing the

@@ -49,6 +49,15 @@ class _StuckEngine implements SyncEngine {
   Stream<SyncState> watchState() => Stream.value(state);
 
   @override
+  Future<void> checkManagerPin() async {}
+
+  @override
+  Future<void> replaceManagerPin({
+    required String? from,
+    required String? to,
+  }) async {}
+
+  @override
   Stream<List<StuckItem>> watchStuck() async* {
     yield items;
     yield* _items.stream;

@@ -7,8 +7,9 @@ import '../data/db/app_database.dart';
 import '../utils/qty.dart';
 import '../utils/streams.dart';
 import '../data/drift_store.dart';
-import '../data/models.dart' show CreditStatus;
+import '../data/models.dart' show CreditStatus, ManagerPinChanged;
 import '../telemetry/error_reporter.dart';
+import '../utils/dates.dart' show wireTime;
 import 'sync_backend.dart';
 import 'sync_errors.dart';
 import 'pull_ingest.dart';
@@ -170,6 +171,17 @@ abstract class SyncEngine {
   /// The stuck rows, oldest first, for the review sheet.
   Stream<List<StuckItem>> watchStuck();
 
+  /// Brings the manager PIN on this phone up to date with the server, before
+  /// anything is done to it. Throws when the server can't be reached.
+  Future<void> checkManagerPin();
+
+  /// Puts the PIN hash [to] on the server in place of [from]; null is no PIN.
+  ///
+  /// Only returns once the server has it. Throws [ManagerPinChanged] if the
+  /// server's PIN is not [from], and any other error if the answer never came,
+  /// when either PIN may be the one in force.
+  Future<void> replaceManagerPin({required String? from, required String? to});
+
   void dispose();
 }
 
@@ -222,6 +234,9 @@ class DriftSyncEngine implements SyncEngine {
   /// up every backup until the app is restarted. [TimeLimitClient] ends them
   /// well before this, and ends them properly.
   static const _answerLimit = Duration(minutes: 4);
+
+  /// Shorter, because the manager is standing there waiting.
+  static const _pinLimit = Duration(seconds: 30);
 
   /// Entities are pulled in this order so a row never lands before what it
   /// refers to: products before the sales and adjustments that point at them,
@@ -546,14 +561,18 @@ class DriftSyncEngine implements SyncEngine {
         await _assertStillOwnedBy(trader);
         run.attempted++;
         try {
-          await _backend
-              .apply(
-                row.entity,
-                row.op,
-                jsonDecode(row.payloadJson) as Map<String, dynamic>,
-                trader: trader,
-              )
-              .timeout(_answerLimit);
+          if (row.entity == 'manager_settings') {
+            await _settleQueuedPin(trader);
+          } else {
+            await _backend
+                .apply(
+                  row.entity,
+                  row.op,
+                  jsonDecode(row.payloadJson) as Map<String, dynamic>,
+                  trader: trader,
+                )
+                .timeout(_answerLimit);
+          }
         } on TraderChanged {
           rethrow;
         } catch (error, stackTrace) {
@@ -993,6 +1012,88 @@ class DriftSyncEngine implements SyncEngine {
     });
   }
 
+  Expression<bool> _isQueuedPin($OutboxTable o) =>
+      o.entity.equals('manager_settings');
+
+  /// The server's PIN row, now also this phone's. Null when it has none.
+  Future<Map<String, dynamic>?> _takeServerPin(String trader) async {
+    final page = await _backend
+        .fetchSince('manager_settings', null, trader: trader)
+        .timeout(_pinLimit);
+    final row = page.rows.lastOrNull;
+    if (row == null) return null;
+    await _db.transaction(() async {
+      await _assertStillOwnedBy(trader);
+      await DriftStore(_db).saveManagerPinHash(row['pin_hash'] as String?);
+    });
+    return row;
+  }
+
+  /// Settles PIN changes queued by a version that made them offline.
+  ///
+  /// They were made without knowing what the server had, so they must not
+  /// replace a PIN that is there: one could be staff undoing the manager's.
+  /// With none there, it is a new shop's first PIN and goes up.
+  Future<void> _settleQueuedPin(String trader) async {
+    if (await _takeServerPin(trader) != null) return;
+    final last =
+        await (_db.select(_db.outbox)
+              ..where(_isQueuedPin)
+              ..orderBy([(o) => OrderingTerm.desc(o.seq)])
+              ..limit(1))
+            .getSingleOrNull();
+    if (last == null) return;
+    await _backend
+        .apply(
+          'manager_settings',
+          'create',
+          jsonDecode(last.payloadJson) as Map<String, dynamic>,
+          trader: trader,
+        )
+        .timeout(_pinLimit);
+    await _takeServerPin(trader);
+  }
+
+  Future<String> _requireTrader() async =>
+      await DriftStore.ownerOf(_db) ??
+      (throw StateError('No trader bound to this device'));
+
+  @override
+  Future<void> checkManagerPin() async {
+    final trader = await _requireTrader();
+    await _settleQueuedPin(trader);
+    await _db.transaction(() async {
+      await _assertStillOwnedBy(trader);
+      await (_db.delete(_db.outbox)..where(_isQueuedPin)).go();
+    });
+    await _markManagerChecked(trader);
+  }
+
+  @override
+  Future<void> replaceManagerPin({
+    required String? from,
+    required String? to,
+  }) async {
+    final trader = await _requireTrader();
+    final now = await _takeServerPin(trader);
+    if (now != null && now['pin_hash'] != from) throw ManagerPinChanged();
+    try {
+      await _backend
+          .apply('manager_settings', now == null ? 'create' : 'replace', {
+            'id': trader,
+            'pin_hash': to,
+            'updated_at': wireTime(DateTime.now()),
+            if (now != null)
+              'replaces': now[SupabaseSyncBackend.watermarkColumn],
+          }, trader: trader)
+          .timeout(_pinLimit);
+    } on WriteRefused {
+      // Somebody else got there first; what they left is read just below.
+    }
+    final after = await _takeServerPin(trader);
+    if (after?['pin_hash'] != to) throw ManagerPinChanged();
+  }
+
   /// Lets [DriftStore.managerPinKnown] believe an absent PIN from here on.
   Future<void> _markManagerChecked(String trader) async {
     await _db.transaction(() async {
@@ -1253,6 +1354,15 @@ class NoopSyncEngine implements SyncEngine {
 
   @override
   Stream<List<StuckItem>> watchStuck() => Stream.value(const []);
+
+  @override
+  Future<void> checkManagerPin() async {}
+
+  @override
+  Future<void> replaceManagerPin({
+    required String? from,
+    required String? to,
+  }) async {}
 
   @override
   void dispose() {}

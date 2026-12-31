@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../data/app_scope.dart';
+import '../../data/models.dart' show ManagerPinChanged;
 import '../../manager/manager_dialogs.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/app_card.dart';
@@ -36,14 +37,19 @@ class _ManagerScreenState extends State<ManagerScreen> {
   }
 
   Future<void> _set() async {
-    // Also the check for a phone whose PIN has not come down yet.
-    if (!await requireManager(context) || !mounted) return;
-    if (await chooseManagerPin(context)) _toast('✅ Manager PIN is on');
+    if (await _choose()) _toast('✅ Manager PIN is on');
   }
 
   Future<void> _change() async {
-    if (!await requireManager(context) || !mounted) return;
-    if (await chooseManagerPin(context)) _toast('✅ Manager PIN changed');
+    if (await _choose()) _toast('✅ Manager PIN changed');
+  }
+
+  Future<bool> _choose() async {
+    // The server first, so it is the newest PIN that is asked for.
+    final now = await latestManagerPin(context);
+    if (now == null || !mounted) return false;
+    if (!await requireManager(context) || !mounted) return false;
+    return chooseManagerPin(context, replacing: now.hash);
   }
 
   Future<void> _forgot() async {
@@ -51,8 +57,9 @@ class _ManagerScreenState extends State<ManagerScreen> {
   }
 
   Future<void> _turnOff() async {
+    final now = await latestManagerPin(context);
+    if (now == null || !mounted) return;
     if (!await requireManager(context) || !mounted) return;
-    final store = AppScope.of(context);
     final sure = await confirmDialog(
       context,
       title: 'Turn off the PIN?',
@@ -62,12 +69,16 @@ class _ManagerScreenState extends State<ManagerScreen> {
       confirmLabel: 'Turn off',
       destructive: true,
     );
-    if (!sure || !mounted || !await requireManager(context)) return;
+    if (!sure || !mounted || !await requireManager(context) || !mounted) {
+      return;
+    }
     try {
-      await store.saveManagerPinHash(null);
+      await replaceManagerPin(context, from: now.hash, to: null);
       _toast('Manager PIN is off');
+    } on ManagerPinChanged {
+      if (mounted) showPinChangedElsewhere(context);
     } catch (_) {
-      _toast("⚠ Couldn't turn the PIN off. Please try again.");
+      _toast('⚠ $pinChangeUnclear');
     }
   }
 
@@ -377,9 +388,10 @@ class _Status extends StatelessWidget {
           Text(
             isOn
                 ? 'It works on every phone signed in to your account, once the '
-                      'phone has been online. It locks again 3 minutes after '
-                      'you type it.'
-                : 'Set one so only you can reduce stock, change prices, and '
+                      'phone has been online. Typing it needs no internet; '
+                      'changing it does. It locks again 3 minutes after you '
+                      'type it.'
+                : 'Set one (you need internet for this) so only you can reduce stock, change prices, and '
                       'edit or delete sales and expenses. Keep your account password from '
                       'staff too, because it can reset the PIN.',
             style: AppText.dialogBody,

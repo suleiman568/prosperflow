@@ -187,6 +187,13 @@ class PaymentTooLarge implements Exception {
   String toString() => 'PaymentTooLarge: at most $most';
 }
 
+/// Thrown when the manager PIN on the server is not the one being replaced:
+/// it was changed on another phone since this one last looked.
+class ManagerPinChanged implements Exception {
+  @override
+  String toString() => 'ManagerPinChanged: the server has a newer manager PIN';
+}
+
 /// Thrown when a credit sale would be edited to less than has already been
 /// paid on it.
 class LessThanPaid implements Exception {
