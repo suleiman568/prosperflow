@@ -46,6 +46,12 @@ class PullIngest {
 
     await db.transaction(() async {
       if (await DriftStore.ownerOf(db) != trader) throw TraderChanged();
+      // The server answers for whoever is signed in, and that changes before
+      // this database does: a trader signing in is asked first about records
+      // somebody else left unsent here.
+      if (rows.any((row) => (row['trader_id'] ?? trader) != trader)) {
+        throw TraderChanged();
+      }
       for (final row in rows) {
         switch (entity) {
           case 'product':

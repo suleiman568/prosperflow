@@ -684,10 +684,11 @@ void main() {
 
       // This is the sign-in kick. Dropped, the trader taking the phone over
       // sits on an empty ledger until some unrelated trigger fires.
-      await device.engine.syncNow();
+      final kicked = device.engine.syncNow();
       held.complete();
       await running;
-      await pumpEventQueue();
+      // Answered by the run it caused, not by the one it interrupted.
+      await kicked;
 
       expect(
         device.backend.pulls.where((e) => e == 'product'),

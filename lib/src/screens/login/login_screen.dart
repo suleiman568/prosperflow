@@ -7,6 +7,7 @@ import '../../brand/brand_lockup.dart';
 import '../../widgets/filled_input.dart';
 import '../../widgets/password_input.dart';
 import '../../widgets/primary_button.dart';
+import '../../widgets/unsent_records.dart';
 import '../dashboard/dashboard_screen.dart';
 
 /// Screen 1 — Login.
@@ -57,8 +58,14 @@ class _LoginScreenState extends State<LoginScreen> {
       showAppToast(context, '⚠ $error');
       return;
     }
+    if (!await confirmOtherShop(context, store, signedInAs: auth.traderId)) {
+      await auth.signOut();
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
     // Claim the database before the Dashboard reads it: if the last trader on
-    // this phone was someone else, their ledger is cleared here.
+    // this phone was someone else, their ledger is cleared here, or set aside
+    // if any of it was never backed up.
     await bindLocalDataToTrader(store, auth, sync: sync, reporter: reporter);
     if (!mounted) return;
     setState(() => _busy = false);
@@ -121,6 +128,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                 ),
                 const SizedBox(height: 28),
+                const UnsentNotice(),
                 FilledInput(
                   hint: 'prosper@market.ng',
                   controller: _emailController,
@@ -227,6 +235,12 @@ class _CreateAccountSheetState extends State<_CreateAccountSheet> {
     final sync = AppScope.syncOf(context);
     final reporter = AppScope.reporterOf(context);
     final navigator = Navigator.of(context);
+    // Asked first here: a new account is never the one the records belong to.
+    if (!await confirmOtherShop(context, store, signedInAs: null)) {
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
+    if (!mounted) return;
     final error = await auth.signUp(
       name: name,
       email: email,

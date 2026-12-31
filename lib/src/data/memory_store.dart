@@ -70,6 +70,10 @@ class MemoryStore implements DataStore {
     _notify();
   }
 
+  /// There is no server to be behind.
+  @override
+  Future<List<UnsentRecords>> unsentOnPhone() async => const [];
+
   final _uuid = const Uuid();
 
   void _notify() => _changes.add(null);

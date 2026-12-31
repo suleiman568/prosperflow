@@ -17,6 +17,7 @@ import '../../widgets/skeleton.dart';
 import '../../sync/sync_engine.dart';
 import '../../widgets/app_tab_bar.dart';
 import '../../widgets/sync_widgets.dart';
+import '../../widgets/unsent_records.dart';
 import '../business_profile/business_profile_screen.dart';
 import '../day/all_days_screen.dart';
 import '../login/login_screen.dart';
@@ -549,13 +550,7 @@ class _AppBar extends StatelessWidget {
                   final auth = AppScope.authOf(context);
                   final reporter = AppScope.reporterOf(context);
                   final managerLock = ManagerLock.maybeOf(context);
-                  final confirmed = await confirmDialog(
-                    context,
-                    title: 'Sign out?',
-                    message: "You'll need to sign in again to use ProsperFlow.",
-                    confirmLabel: 'Sign out',
-                    destructive: true,
-                  );
+                  final confirmed = await _confirmSignOut(context);
                   if (!confirmed) return;
                   managerLock?.lock();
                   await auth.signOut();
@@ -572,6 +567,18 @@ class _AppBar extends StatelessWidget {
       ),
     );
   }
+}
+
+Future<bool> _confirmSignOut(BuildContext context) {
+  final state = AppScope.syncOf(context).state;
+  if (state.hasPending || state.hasStuck) return confirmSignOutUnsent(context);
+  return confirmDialog(
+    context,
+    title: 'Sign out?',
+    message: "You'll need to sign in again to use ProsperFlow.",
+    confirmLabel: 'Sign out',
+    destructive: true,
+  );
 }
 
 class _CircleIconButton extends StatelessWidget {

@@ -224,7 +224,13 @@ Future<void> runManualSync(BuildContext context) async {
   final stuck = engine.state.stuckTotal > 0
       ? engine.state.stuckTotal
       : result.setAside;
-  if (result.failed) {
+  if (result.signedOut) {
+    showAppToast(
+      context,
+      '⚠ Not backed up. Your sign-in has ended: sign out, then sign in to the '
+      'same account',
+    );
+  } else if (result.failed) {
     showAppToast(context, '⚠ Backup didn\'t finish — will retry shortly');
   } else if (stuck > 0) {
     showAppToast(
@@ -232,6 +238,8 @@ Future<void> runManualSync(BuildContext context) async {
       "⚠ ${countNoun(stuck, 'change')} couldn't be saved — "
       'tap the warning to review',
     );
+  } else if (engine.state.hasPending) {
+    showAppToast(context, '🕓 Still backing up. Check again in a moment');
   } else if (result.pushedSales > 0) {
     final n = result.pushedSales;
     showAppToast(context, '✅ ${countNoun(n, 'sale')} backed up');
