@@ -20,7 +20,7 @@ You only report. Never edit files in this repository, commit or push. If proof n
 2. Both take a payment from one customer offline: both are kept, and an overpayment is shown.
 3. One device deletes or edits a sale while the other takes a payment on it.
 4. The app is closed, or the connection drops, halfway through a send: nothing is lost or sent twice.
-5. A refused record never blocks the ones behind it, and the user is told.
+5. A refused record never blocks unrelated ones behind it, and the user is told. Records that depend on it, such as a refused sale's credit, must wait for it.
 6. "Backed up" shows only when nothing is waiting or refused.
 7. Updating from every older local database version keeps unsent sales.
 8. A different account signing in: unsent sales must not vanish without a strong warning.
