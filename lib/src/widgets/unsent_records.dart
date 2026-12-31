@@ -245,7 +245,7 @@ Future<bool> confirmOtherShop(
 }
 
 String _line(UnsentRecords records) =>
-    '${records.shopName ?? 'Another account'}: '
+    '${records.shopName == null ? '' : '${records.shopName}: '}'
     '${_countOf(sales: records.sales, changes: records.changes)} '
     'not backed up';
 
@@ -295,8 +295,8 @@ class _UnsentNoticeState extends State<UnsentNotice> {
                     ),
                   ),
                 Text(
-                  'They are safe on this device. Sign in to that account to '
-                  'back them up. $_keepTheApp Forgot the password? Ask '
+                  'They are safe on this device. Sign in to the account '
+                  'that made them to back them up. $_keepTheApp Forgot the password? Ask '
                   'whoever gave you ProsperFlow.',
                   style: AppText.style(
                     FontWeight.w600,

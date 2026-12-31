@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../../data/app_scope.dart';
-import '../../data/models.dart' show ManagerPinChanged;
 import '../../manager/manager_dialogs.dart';
 import '../../manager/manager_lock.dart';
 import '../../theme/tokens.dart';
@@ -79,13 +78,8 @@ class _ManagerScreenState extends State<ManagerScreen> {
     );
     if (!sure || !mounted) return;
     if (!await requireManager(context, canReset: false) || !mounted) return;
-    try {
-      await replaceManagerPin(context, from: _proven(now.hash), to: null);
+    if (await replaceManagerPin(context, from: _proven(now.hash), to: null)) {
       _toast('Manager PIN is off');
-    } on ManagerPinChanged {
-      if (mounted) showPinChangedElsewhere(context);
-    } catch (_) {
-      _toast('⚠ $pinChangeUnclear');
     }
   }
 

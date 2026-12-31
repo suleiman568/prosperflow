@@ -386,6 +386,19 @@ void main() {
       expect((await first).pushedSales, 1);
     });
 
+    test('a corrected sale is counted as one sale backed up', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final store = DriftStore(db);
+      await store.bindToTrader('trader-a');
+      await _addProduct(store);
+      await _sell(store);
+      await store.deleteSale((await db.select(db.sales).get()).single.id);
+      final engine = _engineOn(db, _Server());
+      addTearDown(engine.dispose);
+      expect((await engine.syncNow()).pushedSales, 1);
+    });
+
     test('an ended sign-in is not a backup', () async {
       final db = AppDatabase(NativeDatabase.memory());
       addTearDown(db.close);

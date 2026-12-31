@@ -424,7 +424,7 @@ class DriftSyncEngine implements SyncEngine {
       }
 
       final push = await _push(trader);
-      pushedSales = push.pushedSales;
+      pushedSales = push.pushedSales.length;
       _reportPush(push);
 
       // A dropped connection stops the push, and the pull would only fail the
@@ -618,7 +618,8 @@ class DriftSyncEngine implements SyncEngine {
 
         run.succeeded++;
         runs.remove(row.entity);
-        if (row.entity == 'sale') run.pushedSales++;
+        // Once each: a sale and its correction are one sale to the trader.
+        if (row.entity == 'sale') run.pushedSales.add(row.entityId);
         await _db.transaction(() async {
           await _assertStillOwnedBy(trader);
           await (_db.delete(
@@ -1015,21 +1016,24 @@ class DriftSyncEngine implements SyncEngine {
   Expression<bool> _isQueuedPin($OutboxTable o) =>
       o.entity.equals('manager_settings');
 
-  /// The server's PIN row, now also this phone's. Null when it has none.
-  Future<Map<String, dynamic>?> _takeServerPin(
+  /// The server's PIN row, or null when it has none.
+  Future<Map<String, dynamic>?> _fetchServerPin(
     String trader, {
     Duration limit = _pinLimit,
   }) async {
     final page = await _backend
         .fetchSince('manager_settings', null, trader: trader)
         .timeout(limit);
-    final row = page.rows.lastOrNull;
-    if (row == null) return null;
+    return page.rows.lastOrNull;
+  }
+
+  /// Makes the server's PIN [row] this phone's.
+  Future<void> _keepServerPin(String trader, Map<String, dynamic>? row) async {
+    if (row == null) return;
     await _db.transaction(() async {
       await _assertStillOwnedBy(trader);
       await DriftStore(_db).saveManagerPinHash(row['pin_hash'] as String?);
     });
-    return row;
   }
 
   /// Settles PIN changes queued by a version that made them offline.
@@ -1042,19 +1046,34 @@ class DriftSyncEngine implements SyncEngine {
     String trader, {
     Duration limit = _pinLimit,
   }) async {
-    // Read first: taking the server's answer is what overwrites this phone's.
     final last =
         await (_db.select(_db.outbox)
               ..where(_isQueuedPin)
               ..orderBy([(o) => OrderingTerm.desc(o.seq)])
               ..limit(1))
             .getSingleOrNull();
-    final row = await _takeServerPin(trader, limit: limit);
-    if (last == null || row?['pin_hash'] != null) return;
-    final payload = jsonDecode(last.payloadJson) as Map<String, dynamic>;
-    if (payload['pin_hash'] == null) return;
-    await _writeServerPin(trader, over: row, payload: payload, limit: limit);
-    await _takeServerPin(trader, limit: limit);
+    final payload = last == null
+        ? const <String, dynamic>{}
+        : jsonDecode(last.payloadJson) as Map<String, dynamic>;
+    var row = await _fetchServerPin(trader, limit: limit);
+    if (row?['pin_hash'] == null && payload['pin_hash'] != null) {
+      // The queued PIN stays in force here until the server has one. Taking
+      // "none" first would leave the phone open if the line dropped now.
+      try {
+        await _writeServerPin(
+          trader,
+          over: row,
+          payload: payload,
+          limit: limit,
+        );
+        row = await _fetchServerPin(trader, limit: limit);
+      } on WriteRefused {
+        // Another phone may have set one in between, and then that one wins.
+        row = await _fetchServerPin(trader, limit: limit);
+        if (row?['pin_hash'] == null) rethrow;
+      }
+    }
+    await _keepServerPin(trader, row);
   }
 
   /// Sends a PIN row in place of the server's row [over], or its first one.
@@ -1091,7 +1110,8 @@ class DriftSyncEngine implements SyncEngine {
     required String? to,
   }) async {
     final trader = await _requireTrader();
-    final now = await _takeServerPin(trader);
+    final now = await _fetchServerPin(trader);
+    await _keepServerPin(trader, now);
     if (now != null && now['pin_hash'] != from) throw ManagerPinChanged();
     try {
       await _writeServerPin(
@@ -1106,7 +1126,8 @@ class DriftSyncEngine implements SyncEngine {
     } on WriteRefused {
       // Somebody else got there first; what they left is read just below.
     }
-    final after = await _takeServerPin(trader);
+    final after = await _fetchServerPin(trader);
+    await _keepServerPin(trader, after);
     if (after?['pin_hash'] != to) throw ManagerPinChanged();
   }
 
@@ -1411,7 +1432,7 @@ class _Decision {
 }
 
 class _PushRun {
-  int pushedSales = 0;
+  final pushedSales = <String>{};
   int attempted = 0;
   int succeeded = 0;
 

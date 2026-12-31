@@ -113,7 +113,9 @@ class SupabaseAuthService implements AuthService {
   @override
   Future<void> signOut() async {
     try {
-      await _client.auth.signOut();
+      // This phone is signed out at once; the rest is telling the server. On
+      // a slow line, waiting longer would leave the last shop's screens open.
+      await _client.auth.signOut().timeout(const Duration(seconds: 5));
     } catch (_) {
       // Local sign-out must always succeed, even offline.
       await _client.auth.signOut(scope: SignOutScope.local);

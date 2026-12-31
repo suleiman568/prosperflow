@@ -72,6 +72,7 @@ class _Sync extends NoopSyncEngine {
   bool online;
   String? serverPin;
   Object? failure;
+  Future<void>? waitFor;
 
   @override
   SyncState get state =>
@@ -85,6 +86,7 @@ class _Sync extends NoopSyncEngine {
     required String? from,
     required String? to,
   }) async {
+    await waitFor;
     if (failure case final failure?) throw failure;
     if (serverPin != from) throw ManagerPinChanged();
     serverPin = to;
@@ -204,6 +206,35 @@ void main() {
       await manager.sync();
       expect(await till.pin, 'new');
       expect(await manager.pin, 'new');
+    });
+
+    test(
+      'a PIN queued by build +3 stays on if its upload is cut off',
+      () async {
+        await manager.change(null, 'pin-1');
+        await manager.change('pin-1', null);
+        await till.store.saveManagerPinHash('new');
+        await till.queueOldChange('update', 'new');
+        server.beforeWrite = () async => throw TimeoutException('line dropped');
+
+        await till.engine.syncNow();
+        expect(await till.pin, 'new');
+        await till.sync();
+        await manager.sync();
+        expect(await manager.pin, 'new');
+      },
+    );
+
+    test('a PIN queued by build +3 gives way to one set meanwhile', () async {
+      await manager.change(null, 'pin-1');
+      await manager.change('pin-1', null);
+      await till.queueOldChange('update', 'new');
+      server.beforeWrite = () => manager.change(null, 'pin-2');
+
+      await till.sync();
+      expect(await till.pin, 'pin-2');
+      expect(till.engine.state.hasStuck, isFalse);
+      expect(till.engine.state.hasPending, isFalse);
     });
 
     test(
@@ -355,6 +386,24 @@ void main() {
       expect(find.text('This needs the manager.'), findsOneWidget);
     });
 
+    testWidgets('turning off holds the screen, then says if it is unsure', (
+      tester,
+    ) async {
+      final sync = await open(tester, here: old, there: old);
+      final answer = Completer<void>();
+      sync.waitFor = answer.future;
+      await tap(tester, 'Turn off PIN');
+      await type(tester, '4821');
+      await tester.tap(find.text('Turn off'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Saving the PIN…'), findsOneWidget);
+      answer.completeError(TimeoutException('no answer'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining("Couldn't confirm"), findsOneWidget);
+      expect(await sync.store.watchManagerPinHash().first, old);
+    });
+
     testWidgets('a lost answer is not called saved', (tester) async {
       final sync = await open(tester, here: old, there: old);
       sync.failure = TimeoutException('no answer');
@@ -366,6 +415,9 @@ void main() {
       expect(await sync.store.watchManagerPinHash().first, old);
       // Trying again works.
       sync.failure = null;
+      await tap(tester, 'OK');
+      await tap(tester, 'Change PIN');
+      await type(tester, '1234');
       await type(tester, '1234');
       expect(find.textContaining('PIN changed'), findsOneWidget);
     });
@@ -379,7 +431,7 @@ void main() {
       sync.serverPin = newer;
       await type(tester, '1234');
       await type(tester, '1234');
-      expect(find.textContaining('already been changed'), findsOneWidget);
+      expect(find.text('The PIN was already changed'), findsOneWidget);
       expect(sync.serverPin, newer);
       expect(find.text('Manager unlocked'), findsNothing);
     });
