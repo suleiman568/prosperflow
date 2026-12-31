@@ -16,3 +16,17 @@ For every feature or fix:
 8. **VERDICT:** end with "Ready for testers", "Ready with known issues" (list them) or "Not ready" (list blockers). Never call a build ready while a blocker remains.
 
 Always push back if something I ask for is wrong for traders, too big, or should wait until after beta.
+
+## Checking agents
+
+Five subagents in `.claude/agents/` check the work: `money-checker`, `sync-checker`, `shop-checker`, `design-checker` and `safety-checker`. They report. Only the main agent changes code.
+
+- **Each PR:** run only the checkers whose area changed, before saying it's ready.
+- **Before each build:** run all five.
+- **No live data:** checkers never get database access, keys or real customer data.
+- **Findings:** each one needs severity, steps, expected, actual, and proof: the exact file and line, or a short test that fails, written outside the repository. No proof means it goes under "Not sure".
+- **Severity:** *Blocker* is lost, doubled or wrong money or records, a way around the PIN, or an app that won't open. *Major* is a main job that fails. *Minor* is everything else.
+- **Confirm first:** repeat each Blocker and Major yourself before fixing it, and add a test with the fix.
+- **Limit:** at most 10 findings per checker, worst first. No new feature ideas.
+- **Tell me once:** one short report with Ready for tablet tests, Ready with known issues, or Not ready. This doesn't replace the verdict in step 8. Say what only a real device can prove.
+- Checkers don't replace CI, Greptile or my tablet tests.
