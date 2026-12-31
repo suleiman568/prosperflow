@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../data/app_scope.dart';
 import '../../data/models.dart' show ManagerPinChanged;
 import '../../manager/manager_dialogs.dart';
+import '../../manager/manager_lock.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/app_card.dart';
 import '../../widgets/app_toast.dart';
@@ -48,18 +49,25 @@ class _ManagerScreenState extends State<ManagerScreen> {
     // The server first, so it is the newest PIN that is asked for.
     final now = await latestManagerPin(context);
     if (now == null || !mounted) return false;
-    if (!await requireManager(context) || !mounted) return false;
-    return chooseManagerPin(context, replacing: now.hash);
+    if (!await requireManager(context, canReset: false) || !mounted) {
+      return false;
+    }
+    return chooseManagerPin(context, replacing: _proven(now.hash));
   }
 
   Future<void> _forgot() async {
     if (await resetForgottenPin(context)) _toast('✅ Manager PIN changed');
   }
 
+  /// What a change may replace: the PIN that was typed, never just whichever
+  /// one is on the phone by now.
+  String? _proven(String? now) =>
+      now == null ? null : ManagerLock.of(context).pinHash;
+
   Future<void> _turnOff() async {
     final now = await latestManagerPin(context);
     if (now == null || !mounted) return;
-    if (!await requireManager(context) || !mounted) return;
+    if (!await requireManager(context, canReset: false) || !mounted) return;
     final sure = await confirmDialog(
       context,
       title: 'Turn off the PIN?',
@@ -69,11 +77,10 @@ class _ManagerScreenState extends State<ManagerScreen> {
       confirmLabel: 'Turn off',
       destructive: true,
     );
-    if (!sure || !mounted || !await requireManager(context) || !mounted) {
-      return;
-    }
+    if (!sure || !mounted) return;
+    if (!await requireManager(context, canReset: false) || !mounted) return;
     try {
-      await replaceManagerPin(context, from: now.hash, to: null);
+      await replaceManagerPin(context, from: _proven(now.hash), to: null);
       _toast('Manager PIN is off');
     } on ManagerPinChanged {
       if (mounted) showPinChangedElsewhere(context);

@@ -196,6 +196,31 @@ void main() {
       expect(till.engine.state.hasPending, isFalse);
     });
 
+    test('a PIN queued by build +3 goes up when the PIN is off', () async {
+      await manager.change(null, 'pin-1');
+      await manager.change('pin-1', null);
+      await till.queueOldChange('update', 'new');
+      await till.sync();
+      await manager.sync();
+      expect(await till.pin, 'new');
+      expect(await manager.pin, 'new');
+    });
+
+    test(
+      'a refused PIN from build +3 does not keep the real one out',
+      () async {
+        await till.store.saveManagerPinHash('stale');
+        await till.queueOldChange('update', 'stale');
+        await till.db.customStatement(
+          "UPDATE outbox SET status = '${OutboxStatus.stuck}'",
+        );
+        await till.db.customStatement('UPDATE manager_settings SET synced = 0');
+        await manager.change(null, 'pin-1');
+        await till.sync();
+        expect(await till.pin, 'pin-1');
+      },
+    );
+
     test('and also when the PIN screen gets there before the sync', () async {
       await till.queueOldChange('create', 'a');
       await till.engine.checkManagerPin();
@@ -292,6 +317,36 @@ void main() {
       await type(tester, '1234');
       expect(checkManagerPin('1234', sync.serverPin!), isTrue);
       expect(await sync.store.watchManagerPinHash().first, sync.serverPin);
+    });
+
+    for (final action in ['Change PIN', 'Turn off PIN']) {
+      testWidgets('$action: an old PIN typed before the new one arrived does '
+          'not open it', (tester) async {
+        final sync = await open(tester, here: old, there: newer);
+        await tap(tester, 'Rename');
+        await type(tester, '4821');
+        await tap(tester, 'Cancel');
+        // The ordinary sync brings the new PIN before anything is tapped.
+        await sync.store.saveManagerPinHash(newer);
+
+        await tap(tester, action);
+        expect(find.text('This needs the manager.'), findsOneWidget);
+        // Resetting from inside a change would be asked for twice.
+        expect(find.text('Forgot PIN?'), findsOneWidget);
+        await type(tester, '4821');
+        expect(find.text('Wrong PIN'), findsOneWidget);
+        expect(sync.serverPin, newer);
+      });
+    }
+
+    testWidgets('a PIN arriving while the box is open is the one checked', (
+      tester,
+    ) async {
+      final sync = await open(tester, here: old, there: newer);
+      await tap(tester, 'Rename');
+      await sync.store.saveManagerPinHash(newer);
+      await type(tester, '4821');
+      expect(find.text('Wrong PIN'), findsOneWidget);
     });
 
     testWidgets('Set a PIN asks for one already set elsewhere', (tester) async {

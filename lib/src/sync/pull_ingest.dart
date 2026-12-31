@@ -199,7 +199,12 @@ class PullIngest {
 
   Future<void> _managerSettings(Map<String, dynamic> row) async {
     final id = row['id'] as String;
-    if (await _hasUnpushed('manager_settings', 'id', id)) return;
+    // A PIN waiting from a version that changed it offline never outranks one
+    // on the server, even while it is set aside as refused.
+    if (row['pin_hash'] == null &&
+        await _hasUnpushed('manager_settings', 'id', id)) {
+      return;
+    }
     await db
         .into(db.managerSettings)
         .insertOnConflictUpdate(

@@ -562,7 +562,7 @@ class DriftSyncEngine implements SyncEngine {
         run.attempted++;
         try {
           if (row.entity == 'manager_settings') {
-            await _settleQueuedPin(trader);
+            await _settleQueuedPin(trader, limit: _answerLimit);
           } else {
             await _backend
                 .apply(
@@ -1016,10 +1016,13 @@ class DriftSyncEngine implements SyncEngine {
       o.entity.equals('manager_settings');
 
   /// The server's PIN row, now also this phone's. Null when it has none.
-  Future<Map<String, dynamic>?> _takeServerPin(String trader) async {
+  Future<Map<String, dynamic>?> _takeServerPin(
+    String trader, {
+    Duration limit = _pinLimit,
+  }) async {
     final page = await _backend
         .fetchSince('manager_settings', null, trader: trader)
-        .timeout(_pinLimit);
+        .timeout(limit);
     final row = page.rows.lastOrNull;
     if (row == null) return null;
     await _db.transaction(() async {
@@ -1033,26 +1036,39 @@ class DriftSyncEngine implements SyncEngine {
   ///
   /// They were made without knowing what the server had, so they must not
   /// replace a PIN that is there: one could be staff undoing the manager's.
-  /// With none there, it is a new shop's first PIN and goes up.
-  Future<void> _settleQueuedPin(String trader) async {
-    if (await _takeServerPin(trader) != null) return;
+  /// With none there, the last one queued goes up: dropping it would leave the
+  /// shop open while the manager thinks it is locked.
+  Future<void> _settleQueuedPin(
+    String trader, {
+    Duration limit = _pinLimit,
+  }) async {
+    // Read first: taking the server's answer is what overwrites this phone's.
     final last =
         await (_db.select(_db.outbox)
               ..where(_isQueuedPin)
               ..orderBy([(o) => OrderingTerm.desc(o.seq)])
               ..limit(1))
             .getSingleOrNull();
-    if (last == null) return;
-    await _backend
-        .apply(
-          'manager_settings',
-          'create',
-          jsonDecode(last.payloadJson) as Map<String, dynamic>,
-          trader: trader,
-        )
-        .timeout(_pinLimit);
-    await _takeServerPin(trader);
+    final row = await _takeServerPin(trader, limit: limit);
+    if (last == null || row?['pin_hash'] != null) return;
+    final payload = jsonDecode(last.payloadJson) as Map<String, dynamic>;
+    if (payload['pin_hash'] == null) return;
+    await _writeServerPin(trader, over: row, payload: payload, limit: limit);
+    await _takeServerPin(trader, limit: limit);
   }
+
+  /// Sends a PIN row in place of the server's row [over], or its first one.
+  Future<void> _writeServerPin(
+    String trader, {
+    required Map<String, dynamic>? over,
+    required Map<String, dynamic> payload,
+    Duration limit = _pinLimit,
+  }) => _backend
+      .apply('manager_settings', over == null ? 'create' : 'replace', {
+        ...payload,
+        if (over != null) 'replaces': over[SupabaseSyncBackend.watermarkColumn],
+      }, trader: trader)
+      .timeout(limit);
 
   Future<String> _requireTrader() async =>
       await DriftStore.ownerOf(_db) ??
@@ -1078,15 +1094,15 @@ class DriftSyncEngine implements SyncEngine {
     final now = await _takeServerPin(trader);
     if (now != null && now['pin_hash'] != from) throw ManagerPinChanged();
     try {
-      await _backend
-          .apply('manager_settings', now == null ? 'create' : 'replace', {
-            'id': trader,
-            'pin_hash': to,
-            'updated_at': wireTime(DateTime.now()),
-            if (now != null)
-              'replaces': now[SupabaseSyncBackend.watermarkColumn],
-          }, trader: trader)
-          .timeout(_pinLimit);
+      await _writeServerPin(
+        trader,
+        over: now,
+        payload: {
+          'id': trader,
+          'pin_hash': to,
+          'updated_at': wireTime(DateTime.now()),
+        },
+      );
     } on WriteRefused {
       // Somebody else got there first; what they left is read just below.
     }
