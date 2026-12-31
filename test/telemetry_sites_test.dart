@@ -37,6 +37,7 @@ class FailingBackend implements SyncBackend {
   Future<PullPage> fetchSince(
     String entity,
     PullCursor? cursor, {
+    required String trader,
     int limit = 200,
   }) async {
     final failure = onFetch;

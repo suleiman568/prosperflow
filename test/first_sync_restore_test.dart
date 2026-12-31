@@ -49,6 +49,7 @@ class RestoreBackend implements SyncBackend {
   Future<PullPage> fetchSince(
     String entity,
     PullCursor? cursor, {
+    required String trader,
     int limit = 200,
   }) async {
     if (entity == failOn) throw Exception('connection lost');

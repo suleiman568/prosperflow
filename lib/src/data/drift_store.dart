@@ -194,11 +194,14 @@ class DriftStore implements DataStore {
     db.activityLog,
   ];
 
-  /// The trader's own rows of `meta`; the rest is about the phone.
-  static bool _isLedgerMeta(String key) =>
-      key == pinAttemptsKey ||
-      key.startsWith(cursorKeyPrefix) ||
-      key.startsWith(restoreKeyPrefix);
+  /// The rows of `meta` that belong with [owner]'s ledger. The rest is about
+  /// the phone, or is [managerCheckedKey]: a PIN may be set on another phone
+  /// while this one is away, so "there is none" has to be asked again.
+  static bool _isLedgerMeta(String key, String owner) =>
+      key != managerCheckedKey(owner) &&
+      (key == pinAttemptsKey ||
+          key.startsWith(cursorKeyPrefix) ||
+          key.startsWith(restoreKeyPrefix));
 
   /// Keeps [owner]'s ledger in one `meta` row if any of it is still unsent.
   ///
@@ -221,7 +224,7 @@ class DriftStore implements DataStore {
       'schema': db.schemaVersion,
       'meta': {
         for (final row in meta)
-          if (_isLedgerMeta(row.key)) row.key: row.value,
+          if (_isLedgerMeta(row.key, owner)) row.key: row.value,
       },
       'tables': {
         for (final table in _ledgerTables)
@@ -259,27 +262,29 @@ class DriftStore implements DataStore {
     if (row == null) return;
     final kept = jsonDecode(row.value) as Map<String, dynamic>;
     final tables = kept['tables'] as Map<String, dynamic>;
-    for (final table in _ledgerTables) {
-      final name = table.actualTableName;
-      final known = {for (final column in table.$columns) column.$name};
-      for (final record in (tables[name] as List? ?? const [])) {
-        final values = {
-          for (final MapEntry(:key, :value) in (record as Map).entries)
-            if (known.contains(key)) key as String: value,
-        };
-        await db.customInsert(
-          'INSERT INTO "$name" (${values.keys.map((c) => '"$c"').join(', ')}) '
-          'VALUES (${List.filled(values.length, '?').join(', ')})',
-          variables: [
-            for (final value in values.values)
-              Variable(
+    // In one batch: row by row, a big ledger takes seconds even on a computer.
+    await db.batch((batch) {
+      for (final table in _ledgerTables) {
+        final name = table.actualTableName;
+        final known = {for (final column in table.$columns) column.$name};
+        for (final record in (tables[name] as List? ?? const [])) {
+          final values = {
+            for (final MapEntry(:key, :value) in (record as Map).entries)
+              if (known.contains(key)) key as String: value,
+          };
+          batch.customStatement(
+            'INSERT INTO "$name" '
+            '(${values.keys.map((c) => '"$c"').join(', ')}) '
+            'VALUES (${List.filled(values.length, '?').join(', ')})',
+            [
+              for (final value in values.values)
                 value is Map ? base64Decode(value['base64'] as String) : value,
-              ),
-          ],
-          updates: {table},
-        );
+            ],
+            [TableUpdate.onTable(table, kind: UpdateKind.insert)],
+          );
+        }
       }
-    }
+    });
     for (final MapEntry(:key, :value)
         in (kept['meta'] as Map<String, dynamic>).entries) {
       await db

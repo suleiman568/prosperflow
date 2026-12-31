@@ -18,6 +18,7 @@ import 'package:prosperflow/src/data/db/app_database.dart';
 import 'package:prosperflow/src/data/drift_store.dart';
 import 'package:prosperflow/src/data/memory_store.dart';
 import 'package:prosperflow/src/data/models.dart';
+import 'package:prosperflow/src/startup.dart';
 import 'package:prosperflow/src/sync/sync_backend.dart';
 import 'package:prosperflow/src/sync/sync_engine.dart';
 import 'package:prosperflow/src/telemetry/error_reporter.dart';
@@ -32,6 +33,9 @@ class _Server extends SharedServer {
   bool hang = false;
   bool session = true;
 
+  /// Whose session it is. Like the real one, it answers for nobody else.
+  String user = 'trader-a';
+
   @override
   bool get canPush => session;
 
@@ -44,6 +48,17 @@ class _Server extends SharedServer {
   }) => hang
       ? Completer<void>().future
       : super.apply(entity, op, payload, trader: trader);
+
+  @override
+  Future<PullPage> fetchSince(
+    String entity,
+    PullCursor? cursor, {
+    required String trader,
+    int limit = 200,
+  }) async {
+    if (trader != user) throw TraderChanged();
+    return super.fetchSince(entity, cursor, trader: trader, limit: limit);
+  }
 }
 
 DriftSyncEngine _engineOn(
@@ -82,7 +97,9 @@ Future<Map<String, List<Map<String, Object?>>>> _ledger(AppDatabase db) async {
     out[name] = [
       for (final row
           in await db.customSelect('SELECT * FROM "$name" ORDER BY 1').get())
-        row.data,
+        // Asked again on purpose: see the PIN test below.
+        if (row.data['key'] != DriftStore.managerCheckedKey('trader-a'))
+          row.data,
     ];
   }
   return out;
@@ -238,7 +255,7 @@ void main() {
 
     test("its rows never join the first one's ledger", () async {
       // Signed in as B, but B has not been let past the question yet.
-      final server = _Server();
+      final server = _Server()..user = 'trader-b';
       server.tables['expense'] = {
         'e1': {
           'id': 'e1',
@@ -258,6 +275,51 @@ void main() {
       await engine.syncNow();
 
       expect(await db.select(db.expenses).get(), isEmpty);
+      // Nor is "nothing there" taken as the first one's answer.
+      final keys = (await db.select(db.meta).get()).map((m) => m.key);
+      expect(keys.where((k) => k.startsWith('restored:')), isEmpty);
+      expect(keys.where((k) => k.startsWith('cursor:')), isEmpty);
+    });
+
+    test('whether there is a PIN is asked again on coming back', () async {
+      final engine = _engineOn(db, _Server());
+      addTearDown(engine.dispose);
+      await engine.syncNow();
+      Future<bool> checked() async => (await db.select(db.meta).get()).any(
+        (m) => m.key == DriftStore.managerCheckedKey('trader-a'),
+      );
+      expect(await checked(), isTrue);
+      await _sell(store);
+
+      await store.bindToTrader('trader-b');
+      await store.bindToTrader('trader-a');
+
+      // One may have been set on another phone meanwhile.
+      expect(await checked(), isFalse);
+      expect((await store.unsentOnPhone()).single.sales, 1);
+    });
+
+    test('closing the app on the question is not a yes', () async {
+      final auth = FakeAuthService();
+      await auth.signIn(email: 'trader-b', password: 'password');
+
+      final startup = await startUp(
+        db: db,
+        store: store,
+        reporter: const NoopErrorReporter(),
+        connect: () async => BackendConnection(
+          auth: auth,
+          backend: _Server()..user = 'trader-b',
+          connectivity: const Stream.empty(),
+          initiallyOnline: false,
+        ),
+      );
+      addTearDown((startup as StartupReady).sync.dispose);
+
+      expect(auth.isSignedIn, isFalse);
+      final waiting = (await store.unsentOnPhone()).single;
+      expect(waiting.traderId, 'trader-a');
+      expect(waiting.setAside, isFalse);
     });
   });
 
@@ -335,6 +397,28 @@ void main() {
 
       expect((await engine.syncNow()).signedOut, isTrue);
       expect(engine.state.lastSyncAt, isNull);
+    });
+
+    test('a refused sale with a correction waiting counts once', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final store = DriftStore(db);
+      await store.bindToTrader('trader-a');
+      await _addProduct(store);
+      await _sell(store);
+      final engine = _engineOn(
+        db,
+        _Server()..refuse = (entity) => entity == 'sale',
+      );
+      addTearDown(engine.dispose);
+      await engine.syncNow();
+      final sale = (await db.select(db.sales).get()).single.id;
+      await store.deleteSale(sale);
+      // Lets the engine see the new change.
+      await engine.watchState().firstWhere((s) => s.hasPending);
+
+      expect(engine.state.hasStuck, isTrue);
+      expect(engine.state.unsentSales, 1);
     });
 
     test('a sale corrected before it was sent counts once', () async {

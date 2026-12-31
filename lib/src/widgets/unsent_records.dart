@@ -79,7 +79,7 @@ class _SignOutUnsentDialogState extends State<_SignOutUnsentDialog> {
           title: Text(
             done
                 ? '✅ Everything is backed up'
-                : '${_countOf(sales: state.pendingSales + state.stuckSales, changes: state.pendingTotal + state.stuckTotal)} '
+                : '${_countOf(sales: state.unsentSales, changes: state.pendingTotal + state.stuckTotal)} '
                       'not backed up',
             style: AppText.screenTitle,
           ),

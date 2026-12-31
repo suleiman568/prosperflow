@@ -12,6 +12,7 @@ import '../telemetry/error_reporter.dart';
 import 'sync_backend.dart';
 import 'sync_errors.dart';
 import 'pull_ingest.dart';
+import 'time_limit_client.dart';
 
 /// What the sync UI needs to render the design's offline states (§6):
 /// the offline pill, the "waiting to sync" row, and the backup toasts.
@@ -25,7 +26,8 @@ class SyncState {
     this.restoredRows = 0,
     this.stuckSales = 0,
     this.stuckTotal = 0,
-  });
+    int? unsentSales,
+  }) : unsentSales = unsentSales ?? pendingSales + stuckSales;
 
   final bool online;
 
@@ -39,6 +41,10 @@ class SyncState {
   /// Sales the server refused, or that wait on something it refused. They are
   /// safe on this phone but will not sync until the trader retries them.
   final int stuckSales;
+
+  /// Sales waiting or refused, each counted once: a refused sale with a later
+  /// correction still waiting is in both of the counts above.
+  final int unsentSales;
 
   /// Every set-aside mutation: stuck rows and the rows blocked behind them.
   final int stuckTotal;
@@ -212,12 +218,10 @@ class DriftSyncEngine implements SyncEngine {
   static const _unknownAttemptSpacing = Duration(hours: 6);
   static const _pullPageSize = 200;
 
-  /// How long to wait for the server before giving up on a request. On a bad
-  /// line an answer can simply never come, and without a limit that one
-  /// request would hold up every backup until the app is restarted. Long,
-  /// because a slow answer is still an answer.
-  static const _sendLimit = Duration(minutes: 1);
-  static const _fetchLimit = Duration(minutes: 2);
+  /// The last resort for a request that never ends, which would otherwise hold
+  /// up every backup until the app is restarted. [TimeLimitClient] ends them
+  /// well before this, and ends them properly.
+  static const _answerLimit = Duration(minutes: 4);
 
   /// Entities are pulled in this order so a row never lands before what it
   /// refers to: products before the sales and adjustments that point at them,
@@ -256,6 +260,7 @@ class DriftSyncEngine implements SyncEngine {
   int _pendingSales = 0;
   int _pendingTotal = 0;
   int _stuckSales = 0;
+  int _unsentSales = 0;
   int _stuckTotal = 0;
 
   /// Highest outbox seq seen by the watcher. Only a new row — something the
@@ -300,6 +305,7 @@ class DriftSyncEngine implements SyncEngine {
     restoring: _restoring,
     restoredRows: _restoredRows,
     stuckSales: _stuckSales,
+    unsentSales: _unsentSales,
     stuckTotal: _stuckTotal,
   );
 
@@ -326,6 +332,7 @@ class DriftSyncEngine implements SyncEngine {
     _pendingSales = DriftStore.countSales(waiting);
     _stuckTotal = setAside.length;
     _stuckSales = DriftStore.countSales(setAside);
+    _unsentSales = DriftStore.countSales(rows);
     _emit();
   }
 
@@ -546,7 +553,7 @@ class DriftSyncEngine implements SyncEngine {
                 jsonDecode(row.payloadJson) as Map<String, dynamic>,
                 trader: trader,
               )
-              .timeout(_sendLimit);
+              .timeout(_answerLimit);
         } on TraderChanged {
           rethrow;
         } catch (error, stackTrace) {
@@ -1050,8 +1057,8 @@ class DriftSyncEngine implements SyncEngine {
 
         while (true) {
           final page = await _backend
-              .fetchSince(entity, cursor, limit: _pullPageSize)
-              .timeout(_fetchLimit);
+              .fetchSince(entity, cursor, trader: trader, limit: _pullPageSize)
+              .timeout(_answerLimit);
           if (page.isEmpty) break;
 
           await _ingest.apply(entity, page.rows, trader: trader);
