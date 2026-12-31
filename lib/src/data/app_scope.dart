@@ -50,6 +50,16 @@ Future<void> bindLocalDataToTrader(
   unawaited(sync.syncNow());
 }
 
+/// Whether the ledger open on this phone belongs to somebody other than
+/// [traderId] and still has records to back up.
+///
+/// Only ever so between a sign-in and its answer: going ahead sets those
+/// records aside.
+Future<bool> unansweredOtherShop(DataStore store, String traderId) async =>
+    (await store.unsentOnPhone()).any(
+      (records) => !records.setAside && records.traderId != traderId,
+    );
+
 /// Exposes the app's [DataStore], [AuthService], [SyncEngine] and
 /// [ErrorReporter] to the widget tree.
 class AppScope extends InheritedWidget {

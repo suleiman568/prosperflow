@@ -269,7 +269,7 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
     if (!mounted) return;
     AppHaptics.success();
     final saved = AppScope.syncOf(context).state.online
-        ? '✅ Sale saved and backed up'
+        ? '✅ Sale saved. Backing up now'
         : '✅ Saved on phone! Will back up when online';
     // Straight to the receipt, in place of this form: the customer is
     // usually still standing there, and Back/Done returns to where the trader

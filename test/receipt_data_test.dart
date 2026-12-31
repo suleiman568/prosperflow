@@ -68,6 +68,7 @@ class _Backend implements SyncBackend {
   Future<PullPage> fetchSince(
     String entity,
     PullCursor? cursor, {
+    required String trader,
     int limit = 200,
   }) async => const PullPage(rows: [], cursor: null);
 }

@@ -104,9 +104,14 @@ abstract class SyncBackend {
   ///
   /// Returns a cursor positioned after the last row, or null once the entity
   /// is caught up, so the caller can page without holding server state.
+  ///
+  /// Throws [TraderChanged] if the signed-in session is not [trader]. The
+  /// server answers for whoever is signed in, and "no records" from the wrong
+  /// account looks just like "you have none".
   Future<PullPage> fetchSince(
     String entity,
     PullCursor? cursor, {
+    required String trader,
     int limit = 200,
   });
 }
@@ -214,8 +219,14 @@ class SupabaseSyncBackend implements SyncBackend {
   Future<PullPage> fetchSince(
     String entity,
     PullCursor? cursor, {
+    required String trader,
     int limit = 200,
   }) async {
+    void checkSession() {
+      if (_client.auth.currentUser?.id != trader) throw TraderChanged();
+    }
+
+    checkSession();
     final table = _tables[entity]!;
     final pk = entity == 'credit' ? 'sale_id' : 'id';
 
@@ -239,6 +250,8 @@ class SupabaseSyncBackend implements SyncBackend {
         .order(watermarkColumn, ascending: true)
         .order(pk, ascending: true)
         .limit(limit);
+    // Again, for a sign-in that landed while the page was on its way.
+    checkSession();
 
     final list = rows.cast<Map<String, dynamic>>();
     if (list.length < limit) {

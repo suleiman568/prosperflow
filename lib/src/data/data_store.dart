@@ -223,6 +223,31 @@ class ReportData {
       : costedSalesTotal - goodsCost - runningExpenses;
 }
 
+/// What one trader still has to back up from this phone.
+class UnsentRecords {
+  const UnsentRecords({
+    required this.traderId,
+    required this.sales,
+    required this.changes,
+    this.shopName,
+    this.setAside = false,
+  });
+
+  final String traderId;
+
+  /// How many sales, and how many changes in all, sales included. Counts what
+  /// the server refused as well as what is waiting its turn.
+  final int sales;
+  final int changes;
+
+  /// Null when they never filled in their business details.
+  final String? shopName;
+
+  /// Already set aside because another account took over the phone, rather
+  /// than still in the open ledger.
+  final bool setAside;
+}
+
 /// The app's single data access surface. Screens only talk to this.
 ///
 /// Per the Backend Plan, the local store is the source of truth: every
@@ -244,7 +269,14 @@ abstract class DataStore {
   /// A store with no owner recorded adopts [traderId] and keeps its data:
   /// that is a fresh install, or one upgrading from before this existed,
   /// where the ledger already belongs to whoever is signing in.
+  ///
+  /// Records the last trader never backed up are not lost: their whole ledger
+  /// is set aside on the phone, and comes back when they sign in here again.
   Future<void> bindToTrader(String traderId);
+
+  /// Every trader with records on this phone that never reached the server,
+  /// signed in or not. Empty when all of it is backed up.
+  Future<List<UnsentRecords>> unsentOnPhone();
 
   Stream<List<Product>> watchProducts();
 

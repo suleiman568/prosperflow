@@ -49,6 +49,7 @@ class _UtcServer implements SyncBackend {
   Future<PullPage> fetchSince(
     String entity,
     PullCursor? cursor, {
+    required String trader,
     int limit = 200,
   }) async => PullPage(rows: [...?tables[entity]?.values], cursor: null);
 }

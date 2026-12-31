@@ -44,6 +44,7 @@ class _OneRowRefusedBackend implements SyncBackend {
   Future<PullPage> fetchSince(
     String entity,
     PullCursor? cursor, {
+    required String trader,
     int limit = 200,
   }) async {
     pulledEntities.add(entity);

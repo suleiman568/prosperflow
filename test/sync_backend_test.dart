@@ -191,7 +191,7 @@ void main() {
     test('an opening pull filters on nothing and orders on the pair', () async {
       final backend = await backendReturning(jsonEncode([]));
 
-      await backend.fetchSince('product', null, limit: 50);
+      await backend.fetchSince('product', null, limit: 50, trader: 'trader-a');
 
       final query = Uri.decodeFull(requests.single.url.query);
       expect(query, isNot(contains('server_updated_at.gt')));
@@ -209,7 +209,11 @@ void main() {
       final backend = await backendReturning(jsonEncode([]));
       final at = DateTime.utc(2026, 3, 1);
 
-      await backend.fetchSince('product', PullCursor(at, 'p1'));
+      await backend.fetchSince(
+        'product',
+        PullCursor(at, 'p1'),
+        trader: 'trader-a',
+      );
 
       final query = Uri.decodeFull(requests.single.url.query);
       // Strictly later rows, OR the same watermark with a later key.
@@ -224,16 +228,34 @@ void main() {
 
       // lastId null means "start here", not "resume after a row" — a strict
       // greater-than would step over the window it is meant to re-cover.
-      await backend.fetchSince('sale', PullCursor(at, null));
+      await backend.fetchSince(
+        'sale',
+        PullCursor(at, null),
+        trader: 'trader-a',
+      );
 
       final query = Uri.decodeFull(requests.single.url.query);
       expect(query, contains('server_updated_at=gte.${at.toIso8601String()}'));
     });
 
+    test("another account's empty answer is not this one's", () async {
+      final backend = await backendReturning(jsonEncode([]));
+
+      await expectLater(
+        backend.fetchSince('product', null, trader: 'trader-b'),
+        throwsA(isA<TraderChanged>()),
+      );
+      expect(requests, isEmpty);
+    });
+
     test('credits page on sale_id', () async {
       final backend = await backendReturning(jsonEncode([]));
 
-      await backend.fetchSince('credit', PullCursor(DateTime.utc(2026), 's1'));
+      await backend.fetchSince(
+        'credit',
+        PullCursor(DateTime.utc(2026), 's1'),
+        trader: 'trader-a',
+      );
 
       final query = Uri.decodeFull(requests.single.url.query);
       expect(query, contains('sale_id.gt.s1'));
@@ -253,7 +275,12 @@ void main() {
         jsonEncode([row('p1', '2026-03-01T00:00:00.000Z')]),
       );
       expect(
-        (await short.fetchSince('product', null, limit: 2)).cursor,
+        (await short.fetchSince(
+          'product',
+          null,
+          limit: 2,
+          trader: 'trader-a',
+        )).cursor,
         isNull,
       );
 
@@ -263,7 +290,12 @@ void main() {
           row('p2', '2026-03-01T00:00:00.000Z'),
         ]),
       );
-      final page = await full.fetchSince('product', null, limit: 2);
+      final page = await full.fetchSince(
+        'product',
+        null,
+        limit: 2,
+        trader: 'trader-a',
+      );
       expect(page.cursor, isNotNull);
       // Resumes from the last row of the page, keeping its key so the tied
       // group continues rather than restarting.

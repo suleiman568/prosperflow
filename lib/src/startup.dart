@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:drift/drift.dart' show QueryExecutor;
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 
@@ -13,6 +14,7 @@ import 'data/data_store.dart';
 import 'data/db/app_database.dart';
 import 'sync/sync_backend.dart';
 import 'sync/sync_engine.dart';
+import 'sync/time_limit_client.dart';
 import 'telemetry/error_reporter.dart';
 
 /// What starting up produced: either the services the app runs on, or the
@@ -86,6 +88,7 @@ Future<BackendConnection> connectToSupabase() async {
   await Supabase.initialize(
     url: SupabaseConfig.url,
     publishableKey: SupabaseConfig.publishableKey,
+    httpClient: TimeLimitClient(http.Client()),
   );
   final client = Supabase.instance.client;
 
@@ -125,6 +128,14 @@ Future<Startup> startUp({
   if (startup is StartupReady) {
     final ready = startup;
     try {
+      // The app was closed on the question a sign-in asks when the phone holds
+      // another account's unsent records. Not answered is not a yes: back to
+      // the sign-in screen, which says whose they are.
+      final signedInAs = ready.auth.traderId;
+      if (signedInAs != null &&
+          await unansweredOtherShop(ready.store, signedInAs)) {
+        await ready.auth.signOut();
+      }
       // A restored session skips the login screen entirely, so the database
       // has to be claimed here too — otherwise the Dashboard renders the
       // previous trader's ledger before anything else runs. Binding also

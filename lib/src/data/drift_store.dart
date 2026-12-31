@@ -49,6 +49,10 @@ class DriftStore implements DataStore {
   /// the trader, like [receiptCodeKey].
   static const phoneNameKey = 'phone_name';
 
+  /// Prefix of the ledgers set aside for traders who signed out, or were
+  /// replaced, with records still unsent. See [_setAside].
+  static const heldKeyPrefix = 'held:';
+
   /// Meta key holding wrong manager PIN entries, as "count|time".
   static const pinAttemptsKey = 'pin_attempts';
 
@@ -130,7 +134,9 @@ class DriftStore implements DataStore {
         // A different trader. Their ledger must not be readable here, and
         // their queued mutations must never be pushed under the new session:
         // row-level security would refuse them, and a refused update is
-        // indistinguishable from a successful one over the wire.
+        // indistinguishable from a successful one over the wire. So whatever
+        // they never backed up is set aside until they sign in here again.
+        await _setAside(owner);
         await db.delete(db.outbox).go();
         await db.delete(db.credits).go();
         await db.delete(db.creditPayments).go();
@@ -168,8 +174,174 @@ class DriftStore implements DataStore {
           .insertOnConflictUpdate(
             MetaCompanion.insert(key: traderKey, value: traderId),
           );
+      await _bringBack(traderId);
     });
   }
+
+  /// The tables that hold a trader's ledger, all of them cleared when the
+  /// phone changes hands.
+  List<TableInfo<Table, dynamic>> get _ledgerTables => [
+    db.outbox,
+    db.credits,
+    db.creditPayments,
+    db.sales,
+    db.expenses,
+    db.stockAdjustments,
+    db.products,
+    db.receipts,
+    db.businessProfiles,
+    db.managerSettings,
+    db.activityLog,
+  ];
+
+  /// The rows of `meta` that belong with [owner]'s ledger. The rest is about
+  /// the phone, or is [managerCheckedKey]: a PIN may be set on another phone
+  /// while this one is away, so "there is none" has to be asked again.
+  static bool _isLedgerMeta(String key, String owner) =>
+      key != managerCheckedKey(owner) &&
+      (key == pinAttemptsKey ||
+          key.startsWith(cursorKeyPrefix) ||
+          key.startsWith(restoreKeyPrefix));
+
+  /// Keeps [owner]'s ledger in one `meta` row if any of it is still unsent.
+  ///
+  /// The whole ledger rather than only the queue, so that what comes back is
+  /// exactly what they left: a sale the server refused still shows as a sale,
+  /// and the pull cursors still describe the rows beside them. With nothing
+  /// unsent the server has it all, and the next sign-in pulls it down.
+  ///
+  /// Rows are kept as SQLite holds them, by column name, so they still fit
+  /// after an update that adds columns. An update that rewrites existing
+  /// values has to rewrite them here as well.
+  Future<void> _setAside(String owner) async {
+    final unsent = await _unsentOf(owner);
+    if (unsent == null) return;
+    final meta = await db.select(db.meta).get();
+    final kept = {
+      'sales': unsent.sales,
+      'changes': unsent.changes,
+      'shop': unsent.shopName,
+      'schema': db.schemaVersion,
+      'meta': {
+        for (final row in meta)
+          if (_isLedgerMeta(row.key, owner)) row.key: row.value,
+      },
+      'tables': {
+        for (final table in _ledgerTables)
+          table.actualTableName: [
+            for (final row
+                in await db
+                    .customSelect('SELECT * FROM "${table.actualTableName}"')
+                    .get())
+              {
+                for (final MapEntry(:key, :value) in row.data.entries)
+                  key: value is Uint8List
+                      ? {'base64': base64Encode(value)}
+                      : value,
+              },
+          ],
+      },
+    };
+    await db
+        .into(db.meta)
+        .insertOnConflictUpdate(
+          MetaCompanion.insert(
+            key: '$heldKeyPrefix$owner',
+            value: jsonEncode(kept),
+          ),
+        );
+  }
+
+  /// Puts back what [_setAside] kept for [trader], into tables the caller has
+  /// just emptied.
+  Future<void> _bringBack(String trader) async {
+    final key = '$heldKeyPrefix$trader';
+    final row = await (db.select(
+      db.meta,
+    )..where((m) => m.key.equals(key))).getSingleOrNull();
+    if (row == null) return;
+    final kept = jsonDecode(row.value) as Map<String, dynamic>;
+    final tables = kept['tables'] as Map<String, dynamic>;
+    // In one batch: row by row, a big ledger takes seconds even on a computer.
+    await db.batch((batch) {
+      for (final table in _ledgerTables) {
+        final name = table.actualTableName;
+        final known = {for (final column in table.$columns) column.$name};
+        for (final record in (tables[name] as List? ?? const [])) {
+          final values = {
+            for (final MapEntry(:key, :value) in (record as Map).entries)
+              if (known.contains(key)) key as String: value,
+          };
+          batch.customStatement(
+            'INSERT INTO "$name" '
+            '(${values.keys.map((c) => '"$c"').join(', ')}) '
+            'VALUES (${List.filled(values.length, '?').join(', ')})',
+            [
+              for (final value in values.values)
+                value is Map ? base64Decode(value['base64'] as String) : value,
+            ],
+            [TableUpdate.onTable(table, kind: UpdateKind.insert)],
+          );
+        }
+      }
+    });
+    for (final MapEntry(:key, :value)
+        in (kept['meta'] as Map<String, dynamic>).entries) {
+      await db
+          .into(db.meta)
+          .insertOnConflictUpdate(
+            MetaCompanion.insert(key: key, value: value as String),
+          );
+    }
+    await (db.delete(db.meta)..where((m) => m.key.equals(key))).go();
+  }
+
+  /// What [owner], whose ledger is the one in the tables, has not backed up.
+  Future<UnsentRecords?> _unsentOf(String owner) async {
+    final queued = await db.select(db.outbox).get();
+    if (queued.isEmpty) return null;
+    final profile = await (db.select(
+      db.businessProfiles,
+    )..where((b) => b.id.equals(owner))).getSingleOrNull();
+    return UnsentRecords(
+      traderId: owner,
+      sales: countSales(queued),
+      changes: queued.length,
+      shopName: profile?.name,
+    );
+  }
+
+  /// How many sales [queued] is about. A sale recorded and then corrected
+  /// offline is two changes, but one sale to whoever is counting.
+  static int countSales(Iterable<OutboxRow> queued) => {
+    for (final row in queued)
+      if (row.entity == 'sale') row.entityId,
+  }.length;
+
+  @override
+  Future<List<UnsentRecords>> unsentOnPhone() => db.transaction(() async {
+    final owner = await ownerOf(db);
+    final here = owner == null ? null : await _unsentOf(owner);
+    final held = await (db.select(
+      db.meta,
+    )..where((m) => m.key.like('$heldKeyPrefix%'))).get();
+    return [
+      ?here,
+      for (final row in held)
+        if (jsonDecode(row.value) case {
+          'sales': final int sales,
+          'changes': final int changes,
+          'shop': final String? shop,
+        })
+          UnsentRecords(
+            traderId: row.key.substring(heldKeyPrefix.length),
+            sales: sales,
+            changes: changes,
+            shopName: shop,
+            setAside: true,
+          ),
+    ];
+  });
 
   // ---------------------------------------------------------------- mapping
 

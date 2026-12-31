@@ -55,6 +55,7 @@ class _ScriptedBackend implements SyncBackend {
   Future<PullPage> fetchSince(
     String entity,
     PullCursor? cursor, {
+    required String trader,
     int limit = 200,
   }) async {
     if (entity == 'product') pulls++;
@@ -92,6 +93,7 @@ class _FailingPullBackend extends _ScriptedBackend {
   Future<PullPage> fetchSince(
     String entity,
     PullCursor? cursor, {
+    required String trader,
     int limit = 200,
   }) async => throw http.ClientException('connection reset');
 }

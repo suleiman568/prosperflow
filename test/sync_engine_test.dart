@@ -43,6 +43,7 @@ class RecordingBackend implements SyncBackend {
   Future<PullPage> fetchSince(
     String entity,
     PullCursor? cursor, {
+    required String trader,
     int limit = 200,
   }) async => PullPage(rows: List.of(remote[entity] ?? const []), cursor: null);
 }
