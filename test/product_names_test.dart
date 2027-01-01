@@ -139,7 +139,12 @@ void main() {
       await tester.enterText(_name, 'SOSA');
       await _save(tester);
       expect(find.text('⚠ Choose how you count it'), findsOneWidget);
+      expect(find.textContaining('Not saved'), findsOneWidget);
       expect(await store.watchProducts().first, isEmpty);
+
+      await tester.tap(find.text('Cartons'));
+      await tester.pump();
+      expect(find.textContaining('Not saved'), findsNothing);
     });
 
     testWidgets('a size typed as the unit is not saved, and can be moved', (

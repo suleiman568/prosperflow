@@ -517,7 +517,11 @@ class _AddProductSheetState extends State<_AddProductSheet> {
             children: [
               Text('Add Product', style: AppText.screenTitle),
               const SizedBox(height: AppShape.gapLg),
-              ProductNameFields(form: _naming, showMissing: _showMissing),
+              ProductNameFields(
+                form: _naming,
+                showMissing: _showMissing,
+                onChanged: () => setState(() {}),
+              ),
               const SizedBox(height: AppShape.cardGap),
               Row(
                 children: [
@@ -619,6 +623,9 @@ class _EditProductSheetState extends State<_EditProductSheet> {
   bool _showMissing = false;
   bool _saving = false;
 
+  /// A question is open over the sheet, and nothing is being saved yet.
+  bool _asking = false;
+
   @override
   void dispose() {
     _naming.dispose();
@@ -629,7 +636,7 @@ class _EditProductSheetState extends State<_EditProductSheet> {
   }
 
   Future<void> _submit() async {
-    if (_saving) return;
+    if (_saving || _asking) return;
     final (name, unit) = (_naming.fullName, _naming.unit);
     final buy = parseAmount(_buyPrice.text);
     final sell = parseAmount(_sellPrice.text);
@@ -644,17 +651,21 @@ class _EditProductSheetState extends State<_EditProductSheet> {
     final newBuy = buy == widget.product.buyPrice ? null : buy;
     final newSell = sell == widget.product.sellPrice ? null : sell;
     final priceChanged = newBuy != null || newSell != null;
-    if (priceChanged && !await requireManager(context)) return;
-    if (!mounted || _saving) return;
-    setState(() => _saving = true);
-    final meant =
-        name == widget.product.name ||
-        await confirmSameName(context, name, except: widget.product);
-    if (!mounted) return;
-    if (!meant) {
-      setState(() => _saving = false);
-      return;
+    var allowed = false;
+    _asking = true;
+    try {
+      // The PIN comes last, so that an unlock can't run out while the question
+      // about the name is open.
+      allowed =
+          (name == widget.product.name ||
+              await confirmSameName(context, name, except: widget.product)) &&
+          mounted &&
+          (!priceChanged || await requireManager(context));
+    } finally {
+      _asking = false;
     }
+    if (!allowed || !mounted) return;
+    setState(() => _saving = true);
     final navigator = Navigator.of(context);
     try {
       await widget.onSave(name, unit, newBuy, newSell, threshold);
@@ -716,7 +727,11 @@ class _EditProductSheetState extends State<_EditProductSheet> {
                 style: AppText.cardMeta,
               ),
               const SizedBox(height: AppShape.gapLg),
-              ProductNameFields(form: _naming, showMissing: _showMissing),
+              ProductNameFields(
+                form: _naming,
+                showMissing: _showMissing,
+                onChanged: () => setState(() {}),
+              ),
               const SizedBox(height: AppShape.cardGap),
               Row(
                 children: [

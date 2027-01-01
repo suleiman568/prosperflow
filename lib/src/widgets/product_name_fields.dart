@@ -141,10 +141,14 @@ class ProductNameFields extends StatefulWidget {
   const ProductNameFields({
     super.key,
     required this.form,
+    required this.onChanged,
     this.showMissing = false,
   });
 
   final ProductNameForm form;
+
+  /// Anything here changed: the sheet says by its save button what is missing.
+  final VoidCallback onChanged;
 
   /// Says which of these fields still has to be filled in.
   final bool showMissing;
@@ -154,6 +158,11 @@ class ProductNameFields extends StatefulWidget {
 }
 
 class _ProductNameFieldsState extends State<ProductNameFields> {
+  void _update(VoidCallback change) {
+    setState(change);
+    widget.onChanged();
+  }
+
   Widget _label(String text) => Padding(
     padding: const EdgeInsets.only(bottom: 6),
     child: Text(text, style: AppText.fieldLabel),
@@ -178,7 +187,7 @@ class _ProductNameFieldsState extends State<ProductNameFields> {
           hint: 'Palm Oil',
           controller: form.name,
           textInputAction: TextInputAction.next,
-          onChanged: (_) => setState(() {}),
+          onChanged: (_) => _update(() {}),
         ),
         if (widget.showMissing && form.name.text.trim().isEmpty)
           _note('⚠ Type the name', AppColors.negative),
@@ -189,7 +198,7 @@ class _ProductNameFieldsState extends State<ProductNameFields> {
           hint: '25L, 35cl, Berries',
           controller: form.size,
           textInputAction: TextInputAction.done,
-          onChanged: (_) => setState(() {}),
+          onChanged: (_) => _update(() {}),
         ),
         if (moved && size.isNotEmpty && size == form._suggestedSize)
           _note(
@@ -221,7 +230,7 @@ class _ProductNameFieldsState extends State<ProductNameFields> {
               ChoicePill(
                 label: label,
                 selected: form._choice == choice,
-                onTap: () => setState(() => form._choose(choice)),
+                onTap: () => _update(() => form._choose(choice)),
               ),
           ],
         ),
@@ -232,7 +241,7 @@ class _ProductNameFieldsState extends State<ProductNameFields> {
             hint: 'bags, crates, jarka',
             controller: form.otherUnit,
             textInputAction: TextInputAction.next,
-            onChanged: (_) => setState(() {}),
+            onChanged: (_) => _update(() {}),
           ),
         ],
         if (form.unitIsSize) ...[
@@ -249,12 +258,12 @@ class _ProductNameFieldsState extends State<ProductNameFields> {
               ChoicePill(
                 label: 'Move it to Size or type',
                 selected: false,
-                onTap: () => setState(form._moveToSize),
+                onTap: () => _update(form._moveToSize),
               ),
               ChoicePill(
                 label: 'No, I count it this way',
                 selected: false,
-                onTap: () => setState(
+                onTap: () => _update(
                   () => form._confirmedUnit = form.otherUnit.text.trim(),
                 ),
               ),
