@@ -102,13 +102,12 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.enterText(
-        find.widgetWithText(TextField, 'Palm Oil (25L)'),
+        find.byKey(const Key('product-name')),
         'Generator',
       );
-      await tester.enterText(
-        find.widgetWithText(TextField, 'bottles'),
-        'units',
-      );
+      await tester.tap(find.text('Other'));
+      await tester.pump();
+      await tester.enterText(find.byKey(const Key('product-unit')), 'units');
       await tester.enterText(find.widgetWithText(TextField, '6,800'), '850000');
       await tester.enterText(
         find.widgetWithText(TextField, '9,200'),

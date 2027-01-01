@@ -15,15 +15,21 @@ void main() {
     );
 
     test('many units keep the unit noun', () {
-      expect(stocked(3).lowStockLine, 'Vegetable Oil — 3 bottles left');
-      expect(stocked(0).lowStockLine, 'Vegetable Oil — 0 bottles left');
+      expect(stocked(3).lowStockLine, 'Vegetable Oil (20L) — 3 bottles left');
+      expect(stocked(0).lowStockLine, 'Vegetable Oil (20L) — 0 bottles left');
     });
 
     test('a single unit drops the unit instead of reading "1 bottles"', () {
-      expect(stocked(1).lowStockLine, 'Vegetable Oil — 1 left');
+      expect(stocked(1).lowStockLine, 'Vegetable Oil (20L) — 1 left');
       // Also right for units no naive singularizer could handle.
-      expect(stocked(1, unit: 'glass').lowStockLine, 'Vegetable Oil — 1 left');
-      expect(stocked(1, unit: 'boxes').lowStockLine, 'Vegetable Oil — 1 left');
+      expect(
+        stocked(1, unit: 'glass').lowStockLine,
+        'Vegetable Oil (20L) — 1 left',
+      );
+      expect(
+        stocked(1, unit: 'boxes').lowStockLine,
+        'Vegetable Oil (20L) — 1 left',
+      );
     });
   });
 

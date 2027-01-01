@@ -160,13 +160,15 @@ void main() {
 
         // A valid but below-cost product, so the warning is on screen.
         await tester.enterText(
-          find.widgetWithText(TextField, 'Palm Oil (25L)'),
+          find.byKey(const Key('product-name')),
           'Garri (paint)',
         );
-        await tester.enterText(
-          find.widgetWithText(TextField, 'bottles'),
-          'paints',
-        );
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Other'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Other'));
+        await tester.pump();
+        await tester.enterText(find.byKey(const Key('product-unit')), 'paints');
         await tester.enterText(find.widgetWithText(TextField, '6,800'), '6800');
         await tester.enterText(find.widgetWithText(TextField, '9,200'), '6000');
         await tester.enterText(find.widgetWithText(TextField, '42'), '5');
