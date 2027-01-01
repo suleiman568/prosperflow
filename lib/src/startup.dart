@@ -119,6 +119,7 @@ Stream<bool> onlineChanges(
   late final StreamController<bool> online;
   StreamSubscription<List<ConnectivityResult>>? changing;
   AppLifecycleListener? lifecycle;
+  var news = 0;
   void add(List<ConnectivityResult> results) {
     if (!online.isClosed) {
       online.add(!results.contains(ConnectivityResult.none));
@@ -127,11 +128,17 @@ Stream<bool> onlineChanges(
 
   online = StreamController<bool>(
     onListen: () {
-      changing = changes.listen(add, onError: online.addError);
+      changing = changes.listen((results) {
+        news++;
+        add(results);
+      }, onError: online.addError);
       lifecycle = AppLifecycleListener(
         onResume: () async {
+          final before = news;
           try {
-            add(await check());
+            final results = await check();
+            // Android said something newer meanwhile.
+            if (news == before) add(results);
           } catch (_) {
             // The last known answer stands.
           }

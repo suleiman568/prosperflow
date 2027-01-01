@@ -260,6 +260,27 @@ void main() {
     unawaited(sub.cancel());
   });
 
+  testWidgets('a late answer never replaces a newer change', (tester) async {
+    final heard = <bool>[];
+    final changes = StreamController<List<ConnectivityResult>>(sync: true);
+    final answer = Completer<List<ConnectivityResult>>();
+    final sub = onlineChanges(
+      changes.stream,
+      check: () => answer.future,
+    ).listen(heard.add);
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    changes.add([ConnectivityResult.mobile]);
+    answer.complete([ConnectivityResult.none]);
+    await tester.pump();
+    expect(heard, [true]);
+    unawaited(sub.cancel());
+  });
+
   group('the totals notice', () {
     final customer = CustomerAccount([fixtureCredits.first]);
     final screens = <String, Widget>{
