@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:math';
 
+import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -567,26 +569,40 @@ void main() {
     expect(buildReportCsv(whole), isNot(contains('still arriving')));
   });
 
-  test('a change landing while an export or a receipt is read never mixes '
-      'with it', () async {
-    final basket = _Basket([
-      _line(1, 1000, paidNow: 500),
-      _line(1, 1000),
-    ], method: PaymentMethod.credit);
-    await _stores([basket]);
-    final reads = [
-      for (var i = 0; i < 3; i++) _drift.exportBundle(ReportPeriod.week),
-    ];
-    final receipt = _drift.receipt('r1');
-    final change = _pull('sale', [basket.sale(0, deleted: true)]);
-    for (final read in reads) {
-      final bundle = await read;
-      expect(bundle.report.fromCredit, {
-        PaymentMethod.cash: 500,
-      }, reason: '${bundle.sales.length} products');
-    }
-    expect((await receipt)!.amountPaid, 500);
-    await change;
+  group('a sync landing in the middle of', () {
+    late _Landing landing;
+    setUp(() async {
+      await _db.close();
+      landing = _Landing();
+      _db = AppDatabase(NativeDatabase.memory().interceptWith(landing));
+      _drift = DriftStore(_db);
+    });
+
+    test('an export counts "Paid now" once', () async {
+      final basket = _Basket([
+        _line(1, 1000, paidNow: 500),
+        _line(1, 3000),
+      ], method: PaymentMethod.credit);
+      await _stores([basket]);
+      landing.change = () => _pull('sale', [basket.sale(0, deleted: true)]);
+      final bundle = await _drift.exportBundle(ReportPeriod.week);
+      expect(bundle.report.fromCredit, {PaymentMethod.cash: 500});
+      await landing.landed;
+      expect((await _drift.watchCredits().first).single.saleIds, [_id(1)]);
+    });
+
+    test('a receipt never makes a short one look whole', () async {
+      final basket = _Basket([for (var i = 0; i < 3; i++) _line(1, 1000)]);
+      await _products(3);
+      await _pull('receipt', [basket.receipt]);
+      await _pull('sale', [basket.sale(0), basket.sale(1)]);
+      landing.change = () => _pull('sale', [basket.sale(2)]);
+      final short = (await _drift.receipt('r1'))!;
+      expect((short.total, short.arriving), (2000, (here: 2, of: 3)));
+      await landing.landed;
+      final whole = (await _drift.receipt('r1'))!;
+      expect((whole.total, whole.arriving), (3000, null));
+    });
   });
 
   test('the ways two phones can change a basket always add up', () async {
@@ -808,6 +824,31 @@ void main() {
 final _creditBasket = _Basket([
   for (var i = 0; i < 3; i++) _line(1, 1000),
 ], method: PaymentMethod.credit);
+
+/// Starts [change] as soon as sales have been read, as a sync would: on its
+/// own, outside whatever is being read.
+class _Landing extends QueryInterceptor {
+  final _outside = Zone.current;
+  Future<void> Function()? change;
+  late Future<void> landed;
+
+  @override
+  Future<List<Map<String, Object?>>> runSelect(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) async {
+    final rows = await executor.runSelect(statement, args);
+    final change = this.change;
+    if (change != null && statement.contains('FROM "sales"')) {
+      this.change = null;
+      landed = _outside.run(change);
+      // Long enough to land now, if nothing holds it back.
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    return rows;
+  }
+}
 
 /// Holds a basket with four products still to come.
 class _ArrivingStore extends MemoryStore {
