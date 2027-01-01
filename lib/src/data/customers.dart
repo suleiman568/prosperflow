@@ -96,6 +96,31 @@ List<CustomerAccount> suggestCustomers(
   return customers.where(matches).take(limit).toList();
 }
 
+/// Customers who owe and could be the one typed: the same number, or the same
+/// name where one of the two has no number.
+List<CustomerAccount> owingCustomers(
+  List<CustomerAccount> customers, {
+  required String name,
+  required String phone,
+}) {
+  final typedName = nameKey(name);
+  final typedPhone = normalPhone(phone);
+  return [
+    for (final customer in customers)
+      if (customer.owed > 0 &&
+          ((typedPhone != null &&
+                  customer.credits.any(
+                    (c) => normalPhone(c.customerPhone) == typedPhone,
+                  )) ||
+              (typedName.isNotEmpty &&
+                  (typedPhone == null || customer.phone == null) &&
+                  customer.credits.any(
+                    (c) => nameKey(c.customerName) == typedName,
+                  ))))
+        customer,
+  ];
+}
+
 /// Whether [typed], a whole number or part of one, is in [phone], with or
 /// without the country code on either.
 bool _phoneContains(String? phone, String typed) {

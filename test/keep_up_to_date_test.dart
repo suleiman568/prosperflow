@@ -260,6 +260,25 @@ void main() {
     unawaited(sub.cancel());
   });
 
+  testWidgets('no network for a moment on waking up does not stop backups', (
+    tester,
+  ) async {
+    final heard = <bool>[];
+    final sub = onlineChanges(
+      const Stream.empty(),
+      check: () async => [ConnectivityResult.none],
+    ).listen(heard.add);
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pump();
+    expect(heard, isEmpty);
+    unawaited(sub.cancel());
+  });
+
   testWidgets('a late answer never replaces a newer change', (tester) async {
     final heard = <bool>[];
     final changes = StreamController<List<ConnectivityResult>>(sync: true);
@@ -274,10 +293,10 @@ void main() {
     ]) {
       tester.binding.handleAppLifecycleStateChanged(state);
     }
-    changes.add([ConnectivityResult.mobile]);
-    answer.complete([ConnectivityResult.none]);
+    changes.add([ConnectivityResult.none]);
+    answer.complete([ConnectivityResult.mobile]);
     await tester.pump();
-    expect(heard, [true]);
+    expect(heard, [false]);
     unawaited(sub.cancel());
   });
 
@@ -386,7 +405,10 @@ void main() {
       await tester.pump();
       await tester.tap(find.text('Record Sale').last);
       await tester.pumpAndSettle();
-      await store.deleteProduct(palm.id);
+      // The only product there is, or one of many: the same.
+      for (final product in await store.watchProducts().first) {
+        await store.deleteProduct(product.id);
+      }
       await tester.pumpAndSettle();
       final before = (await store.watchTodayStats().first).count;
       await tester.tap(find.text('Yes, sell'));

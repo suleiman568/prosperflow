@@ -18,10 +18,18 @@ import '../../widgets/primary_button.dart';
 /// Takes a payment, in full or in part, on [debts] of one customer: the
 /// oldest is paid off first. Works offline and needs no PIN, because whoever
 /// is in the shop has to be able to take the money.
-Future<void> showRecordPayment(
+///
+/// [amount] and [method] fill in what is already known, and [note] is added to
+/// the message once it is saved.
+///
+/// True once it is saved, false when closed without saving.
+Future<bool> showRecordPayment(
   BuildContext context, {
   required String customer,
   required List<Credit> debts,
+  int amount = 0,
+  PaymentMethod method = PaymentMethod.cash,
+  String? note,
 }) async {
   final store = AppScope.of(context);
   final ids = {for (final c in debts) c.saleId};
@@ -37,6 +45,8 @@ Future<void> showRecordPayment(
       figureLabel: 'Owes',
       figure: owed,
       most: owed,
+      typed: amount > 0 ? amount : null,
+      initialMethod: method,
       saveLabel: 'Save payment',
       onSave: (_, amount, method) async {
         await store.recordPayment(ids.toList(), amount, method: method);
@@ -44,20 +54,32 @@ Future<void> showRecordPayment(
       },
     ),
   );
-  if (paid == null) return;
-  final (amount, method) = paid;
+  if (paid == null) return false;
+  final (received, by) = paid;
   // Read again: another phone's payment may have arrived meanwhile.
-  final left = (await store.watchOwedCredits().first)
-      .where((c) => ids.contains(c.saleId))
-      .fold(0, (sum, c) => sum + c.balance);
-  if (!context.mounted) return;
+  // It is saved whether or not this can be read.
+  int? left;
+  try {
+    left = (await store.watchOwedCredits().first)
+        .where((c) => ids.contains(c.saleId))
+        .fold<int>(0, (sum, c) => sum + c.balance);
+  } catch (_) {
+    left = null;
+  }
+  if (!context.mounted) return true;
   AppHaptics.success();
   showAppToast(
     context,
-    '✅ ${formatNaira(amount)} received from $customer'
-    '${method == PaymentMethod.cash ? '' : ' by ${paymentMethodLabel(method)}'}. '
-    '${left > 0 ? '${formatNaira(left)} left' : 'Fully paid'}',
+    '✅ ${formatNaira(received)} received from $customer'
+    '${by == PaymentMethod.cash ? '' : ' by ${paymentMethodLabel(by)}'}'
+    '${left == null
+        ? ''
+        : left > 0
+        ? '. ${formatNaira(left)} left'
+        : '. Fully paid'}'
+    '${note == null ? '' : '. $note'}',
   );
+  return true;
 }
 
 /// Corrects the amount or method of [payment] on [credit], after the manager PIN.
@@ -122,6 +144,7 @@ class _PaymentSheet extends StatefulWidget {
     required this.figure,
     required this.most,
     this.initial,
+    this.typed,
     this.initialMethod = PaymentMethod.cash,
     required this.saveLabel,
     required this.onSave,
@@ -139,6 +162,9 @@ class _PaymentSheet extends StatefulWidget {
   final int most;
 
   final int? initial;
+
+  /// An amount staff typed before getting here, not saved anywhere yet.
+  final int? typed;
   final PaymentMethod initialMethod;
   final String saveLabel;
 
@@ -156,7 +182,10 @@ class _PaymentSheet extends StatefulWidget {
 
 class _PaymentSheetState extends State<_PaymentSheet> {
   late final _amount = TextEditingController(
-    text: widget.initial == null ? '' : groupDigits('${widget.initial}'),
+    text: switch (widget.typed ?? widget.initial) {
+      null => '',
+      final amount => groupDigits('$amount'),
+    },
   );
   late PaymentMethod _method = widget.initialMethod;
   bool _saving = false;

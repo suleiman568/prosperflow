@@ -137,8 +137,12 @@ Stream<bool> onlineChanges(
           final before = news;
           try {
             final results = await check();
-            // Android said something newer meanwhile.
-            if (news == before) add(results);
+            // Only good news, and only if Android said nothing newer: waking
+            // up, a phone can have no network for a moment, and believing that
+            // would stop backups until the next change.
+            if (news == before && !results.contains(ConnectivityResult.none)) {
+              add(results);
+            }
           } catch (_) {
             // The last known answer stands.
           }
