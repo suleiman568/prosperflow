@@ -188,6 +188,8 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
     final who = {for (final c in asked) c.credits.first.saleId};
     if (_newSaleFor.containsAll(who)) return true;
 
+    // With the keyboard up, "No" would be out of sight on a small phone.
+    FocusScope.of(context).unfocus();
     final onCredit = _method == PaymentMethod.credit;
     final answer = await askIfPayment(context, asked, onCredit: onCredit);
     if (answer == PaymentAnswer.newSale) {
@@ -400,6 +402,7 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
                     return const Center(child: CircularProgressIndicator());
                   }
                   if (products.isEmpty) {
+                    _productDeleted = true;
                     // A brand-new install has no products yet — never show
                     // a spinner that can't resolve; point at the fix.
                     return const _NoProductsState();
