@@ -212,6 +212,19 @@ void main() {
     expect(find.byKey(const Key('payment-amount')), findsOneWidget);
   });
 
+  testWidgets('closing the question right after Yes keeps the sale form', (
+    tester,
+  ) async {
+    await open(tester);
+    await tester.tap(find.text('Yes, a payment'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.pumpAndSettle();
+    expect(find.text(question), findsNothing);
+    expect(find.text('chioma  OJO'), findsOneWidget);
+  });
+
   testWidgets('a payment arriving from another phone is counted', (
     tester,
   ) async {

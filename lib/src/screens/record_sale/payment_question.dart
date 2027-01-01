@@ -38,7 +38,10 @@ class _PaymentQuestionState extends State<_PaymentQuestion> {
   Future<void> _payment() async {
     setState(() => _closing = true);
     await Future<void>.delayed(const Duration(milliseconds: 350));
-    if (mounted) Navigator.of(context).pop(PaymentAnswer.payment);
+    // Closed meanwhile, it is still here while it fades: popping again would
+    // take the sale form away.
+    if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
+    Navigator.of(context).pop(PaymentAnswer.payment);
   }
 
   @override
