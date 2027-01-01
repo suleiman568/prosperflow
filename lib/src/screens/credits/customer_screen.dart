@@ -44,7 +44,7 @@ class _CustomerScreenState extends State<CustomerScreen> {
   /// The credits this screen was last seen showing. They find the customer
   /// again after a change, which can alter the name or number they go by.
   late Set<String> _saleIds = {
-    for (final c in widget.customer.credits) c.saleId,
+    for (final c in widget.customer.credits) ...c.saleIds,
   };
 
   @override
@@ -58,11 +58,12 @@ class _CustomerScreenState extends State<CustomerScreen> {
             ? widget.customer
             : groupCustomers(credits)
                   .where(
-                    (a) => a.credits.any((c) => _saleIds.contains(c.saleId)),
+                    (a) =>
+                        a.credits.any((c) => c.saleIds.any(_saleIds.contains)),
                   )
                   .firstOrNull;
         if (customer != null) {
-          _saleIds = {for (final c in customer.credits) c.saleId};
+          _saleIds = {for (final c in customer.credits) ...c.saleIds};
         }
         return Scaffold(
           backgroundColor: AppColors.appBg,
@@ -161,7 +162,12 @@ class _Account extends StatelessWidget {
         _OwedCard(customer),
         if (customer.overpaid > 0) ...[
           const SizedBox(height: AppShape.cardGap),
-          OverpaidNote(customer.overpaid),
+          OverpaidNote(
+            customer.overpaid,
+            onBasket: customer.credits.any(
+              (c) => c.overpaid > 0 && !_changeable(c),
+            ),
+          ),
         ],
         const SizedBox(height: 22),
         Text('On credit', style: AppText.sectionHeading),
@@ -263,12 +269,21 @@ class _OwedCard extends StatelessWidget {
   }
 }
 
+/// Whether the payments on [credit] are all rows of its one sale.
+bool _changeable(Credit credit) =>
+    credit.saleIds.length == 1 &&
+    credit.payments.every((p) => p.saleId == credit.saleId);
+
 /// Two phones each took a payment while offline, or the sale was corrected
 /// meanwhile. The money is real, so nothing is dropped; someone has to look.
 class OverpaidNote extends StatelessWidget {
-  const OverpaidNote(this.amount, {super.key});
+  const OverpaidNote(this.amount, {super.key, this.onBasket = false});
 
   final int amount;
+
+  /// A product taken off a paid basket is the likely cause there, and its
+  /// payments can't be deleted one by one.
+  final bool onBasket;
 
   @override
   Widget build(BuildContext context) {
@@ -276,8 +291,12 @@ class OverpaidNote extends StatelessWidget {
       color: AppColors.negativeTint,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       child: Text(
-        '⚠ Paid ${formatNaira(amount)} too much. Two phones may have recorded '
-        'the same payment. Delete the extra one, or give the money back.',
+        onBasket
+            ? '⚠ Paid ${formatNaira(amount)} more than the goods cost now. '
+                  'Give the money back, or agree with the customer.'
+            : '⚠ Paid ${formatNaira(amount)} too much. Two phones may have '
+                  'recorded the same payment. Delete the extra one, or give '
+                  'the money back.',
         style: AppText.style(FontWeight.w700, 12, AppColors.negative),
       ),
     );
@@ -364,6 +383,12 @@ class _PaymentRow extends StatelessWidget {
   final CreditPayment? payment;
   final DateTime at;
 
+  /// A payment on a basket is a row per product, which have to change together.
+  bool _canChange(CreditPayment payment) =>
+      payment.parts.isEmpty &&
+      credit.saleIds.length == 1 &&
+      credit.saleId == payment.saleId;
+
   @override
   Widget build(BuildContext context) {
     final payment = this.payment;
@@ -373,7 +398,12 @@ class _PaymentRow extends StatelessWidget {
         ? 'Phone not recorded'
         : payment.phone;
     return AppCard(
-      padding: EdgeInsets.fromLTRB(14, 10, payment == null ? 14 : 2, 10),
+      padding: EdgeInsets.fromLTRB(
+        14,
+        10,
+        payment == null || !_canChange(payment) ? 14 : 2,
+        10,
+      ),
       child: Row(
         children: [
           Expanded(
@@ -391,7 +421,7 @@ class _PaymentRow extends StatelessWidget {
                     children: [
                       TextSpan(
                         text:
-                            '  ${paymentMethodLabel(payment?.method ?? credit.paidNowMethod)}',
+                            '  ${payment == null ? paymentMethodsLabel(credit.paidNowBy.keys) : paymentMethodLabel(payment.method)}',
                         style: AppText.cardMeta,
                       ),
                     ],
@@ -407,7 +437,7 @@ class _PaymentRow extends StatelessWidget {
               ],
             ),
           ),
-          if (payment != null)
+          if (payment != null && _canChange(payment))
             CardOverflowMenu(
               title: 'Delete this payment?',
               message:

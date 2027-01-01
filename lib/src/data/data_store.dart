@@ -2,7 +2,9 @@ import 'dart:typed_data';
 
 import '../utils/dates.dart';
 import '../utils/naira.dart';
+import '../utils/plural.dart';
 import '../utils/qty.dart';
+import 'baskets.dart';
 import 'models.dart';
 
 enum ReportPeriod { week, month, all }
@@ -45,8 +47,14 @@ class DayHistory {
 /// deleted before the app kept that time.
 typedef DeletedSale = ({Sale sale, DateTime? deletedAt});
 
-/// A sale on credit, who owes it, and what is left to pay now.
-typedef CreditSale = ({Sale sale, String customer, int owed});
+/// A sale on credit with everything on it, who owes it, what was put on credit,
+/// and what is left to pay now.
+typedef CreditSale = ({
+  List<Sale> products,
+  String customer,
+  int onCredit,
+  int owed,
+});
 
 /// Everything the day report PDF prints, read in one go so that its figures
 /// and its lists are from the same moment.
@@ -56,6 +64,7 @@ class DayReport {
     required this.createdAt,
     required this.business,
     required this.backedUp,
+    this.arriving = 0,
     required this.expenses,
     required this.creditSales,
     required this.creditPayments,
@@ -74,6 +83,9 @@ class DayReport {
   /// was refused by it. Says nothing about the trader's other phones.
   final bool backedUp;
 
+  /// How many baskets were only partly here; see [DataStore.watchArriving].
+  final int arriving;
+
   // The lists are oldest first, as the day went.
 
   final List<Expense> expenses;
@@ -90,13 +102,13 @@ class DayReport {
 /// A day's totals for a heading or a list row.
 class DayTotals {
   int _sales = 0;
-  int _salesCount = 0;
+  final _saleKeys = <String>{};
   int? _profit;
   int _missingCostCount = 0;
   int _paidBack = 0;
 
   int get sales => _sales;
-  int get salesCount => _salesCount;
+  int get salesCount => _saleKeys.length;
 
   /// Margin over the sales with a recorded cost, like [TodayHistory.profit];
   /// null when there are none.
@@ -108,8 +120,9 @@ class DayTotals {
 }
 
 /// The little that [buildDayTotals] needs of a sale, so that adding up years
-/// of days doesn't mean reading every column of every sale.
-typedef DaySale = ({DateTime soldAt, int total, int? profit});
+/// of days doesn't mean reading every column of every sale. [key] is its
+/// [saleKey].
+typedef DaySale = ({String key, DateTime soldAt, int total, int? profit});
 
 /// Everything a report export (PDF/CSV) needs for one period: raw rows plus
 /// the aggregates the Reports screen shows. Read-only — building an export
@@ -120,7 +133,9 @@ class ExportBundle {
     required this.generatedAt,
     required this.sales,
     required this.expenses,
-    required this.credits,
+    required this.owed,
+    required this.unpaid,
+    this.arriving = 0,
     required this.creditPayments,
     required this.report,
   });
@@ -134,15 +149,26 @@ class ExportBundle {
   /// Newest first, soft-deleted expenses excluded.
   final List<Expense> expenses;
 
-  /// The credits behind [sales], by sale id.
-  final Map<String, Credit> credits;
+  /// What is left to pay on each credit sale in [sales]; see [owedBySale].
+  final Map<String, int> owed;
+
+  /// See [unpaidSales].
+  final Set<String> unpaid;
+
+  /// How many baskets were only partly here; see [DataStore.watchArriving].
+  final int arriving;
 
   /// Payments made in the period, newest first, whenever the sale was.
   final List<CreditPaymentEntry> creditPayments;
 
   /// Still owed on [sale] now; zero unless it was on credit.
-  int owedOn(Sale sale) =>
-      sale.method == PaymentMethod.credit ? _owedOn(sale, credits[sale.id]) : 0;
+  int owedOn(Sale sale) => owed[sale.id] ?? 0;
+
+  /// Whether the debt [sale] is on was paid off.
+  bool collected(Sale sale) =>
+      sale.method == PaymentMethod.credit &&
+      owedOn(sale) == 0 &&
+      !unpaid.contains(sale.id);
 
   /// The same aggregates the Reports screen shows for [period].
   final ReportData report;
@@ -158,7 +184,7 @@ class ExportBundle {
   }
 
   /// Sales recorded before cost tracking — excluded from [marginProfit].
-  int get missingCostCount => sales.where((s) => s.unitCost == null).length;
+  int get missingCostCount => report.missingCostCount;
 
   String get periodLabel => switch (period) {
     ReportPeriod.week => 'This Week',
@@ -177,6 +203,7 @@ class ReportData {
     required this.costedSalesTotal,
     required this.goodsCost,
     required this.missingCostCount,
+    required this.costKnown,
     required this.topProducts,
     required this.paymentBuckets,
     required this.fromCredit,
@@ -200,6 +227,9 @@ class ReportData {
   /// Sales with no recorded buying cost, which [profit] leaves out.
   final int missingCostCount;
 
+  /// Whether anything sold has a recorded buying cost, or nothing was sold.
+  final bool costKnown;
+
   final List<TopProduct> topProducts;
 
   /// Money by how it came in, [fromCredit] included, on the day it was paid.
@@ -218,9 +248,8 @@ class ReportData {
 
   /// Sales − cost of the goods sold − running expenses. Null when there are
   /// sales but no buying cost for any of them, so profit can't be known.
-  int? get profit => salesCount > 0 && missingCostCount == salesCount
-      ? null
-      : costedSalesTotal - goodsCost - runningExpenses;
+  int? get profit =>
+      costKnown ? costedSalesTotal - goodsCost - runningExpenses : null;
 }
 
 /// What one trader still has to back up from this phone.
@@ -475,8 +504,13 @@ abstract class DataStore {
   /// and the amount leaves every total and report.
   Future<void> deleteExpense(String id);
 
+  /// How many baskets have some of their products here and the rest still to
+  /// arrive from another phone. Until it is zero, totals can be too low.
+  Stream<int> watchArriving();
+
   /// Every credit, paid or not, newest sale first, with its payments. A sale
-  /// that was deleted or is no longer on credit has none.
+  /// that was deleted or is no longer on credit has none. A basket has one for
+  /// everything on it.
   Stream<List<Credit>> watchCredits();
 
   /// The credits still owed, newest sale first.
@@ -690,6 +724,7 @@ ExportBundle buildExportBundle({
   required List<Sale> sales,
   required List<Expense> expenses,
   required List<Credit> credits,
+  int arriving = 0,
   required DateTime now,
 }) {
   final since = periodStart(period, now);
@@ -709,7 +744,9 @@ ExportBundle buildExportBundle({
     generatedAt: now,
     sales: periodSales,
     expenses: periodExpenses,
-    credits: {for (final c in credits) c.saleId: c},
+    owed: owedBySale(periodSales, credits),
+    unpaid: unpaidSales(credits),
+    arriving: arriving,
     creditPayments: creditPaymentsAfter(credits, since),
     report: buildReport(
       sales: periodSales,
@@ -774,10 +811,31 @@ DayHistory buildDayHistory({
       expenses: expenses.where((e) => within(e.spentOn)).toList(),
       credits: credits,
     ),
-    soldOnCredit: daySales
-        .where((s) => s.method == PaymentMethod.credit)
-        .fold(0, (sum, s) => sum + s.total - s.paidNow),
+    soldOnCredit: _onOneReceipt(
+      daySales.where((s) => s.method == PaymentMethod.credit),
+    ).fold(0, (sum, products) => sum + _putOnCredit(products)),
   );
+}
+
+/// [sales] by receipt, in the order they came.
+Iterable<List<Sale>> _onOneReceipt(Iterable<Sale> sales) {
+  final groups = <String, List<Sale>>{};
+  for (final sale in sales) {
+    groups
+        .putIfAbsent(
+          saleKey(saleId: sale.id, receiptId: sale.receiptId),
+          () => [],
+        )
+        .add(sale);
+  }
+  return groups.values;
+}
+
+/// What [products], sold on one receipt, put on credit. Never negative: what is
+/// left of a basket can cost less than was paid for the whole of it.
+int _putOnCredit(List<Sale> products) {
+  final amount = products.fold(0, (sum, s) => sum + s.total - s.paidNow);
+  return amount < 0 ? 0 : amount;
 }
 
 /// Shared day report assembly. The arguments may span any range, like those of
@@ -787,6 +845,7 @@ DayReport buildDayReport({
   required DateTime now,
   required BusinessProfile? business,
   required bool backedUp,
+  int arriving = 0,
   required List<Sale> sales,
   required List<Expense> expenses,
   required List<Credit> credits,
@@ -797,7 +856,14 @@ DayReport buildDayReport({
   final end = startOfNextDay(day);
   bool within(DateTime? at) =>
       at != null && !at.isBefore(start) && at.isBefore(end);
-  final credit = {for (final c in credits) c.saleId: c};
+  final customers = {
+    for (final credit in credits)
+      for (final id in credit.saleIds) id: credit.customerName,
+  };
+  final creditSales = sales
+      .where((s) => s.method == PaymentMethod.credit && within(s.soldAt))
+      .toList();
+  final owed = owedBySale(creditSales, credits);
   return DayReport(
     history: buildDayHistory(
       day: day,
@@ -808,18 +874,24 @@ DayReport buildDayReport({
     createdAt: now,
     business: business,
     backedUp: backedUp,
+    arriving: arriving,
     expenses: expenses.where((e) => within(e.spentOn)).toList()
       ..sort((a, b) => a.spentOn.compareTo(b.spentOn)),
-    creditSales: [
-      for (final sale in sales)
-        if (sale.method == PaymentMethod.credit && within(sale.soldAt))
-          (
-            sale: sale,
-            customer:
-                credit[sale.id]?.customerName ?? sale.customerName ?? 'No name',
-            owed: _owedOn(sale, credit[sale.id]),
-          ),
-    ]..sort((a, b) => a.sale.soldAt.compareTo(b.sale.soldAt)),
+    creditSales:
+        [
+          for (final products in _onOneReceipt(creditSales))
+            (
+              products: products,
+              customer:
+                  customers[products.first.id] ??
+                  products.first.customerName ??
+                  'No name',
+              onCredit: _putOnCredit(products),
+              owed: products.fold(0, (sum, s) => sum + owed[s.id]!),
+            ),
+        ]..sort(
+          (a, b) => a.products.first.soldAt.compareTo(b.products.first.soldAt),
+        ),
     creditPayments: creditPaymentsAfter(
       credits,
       _justBefore(start),
@@ -835,11 +907,6 @@ DayReport buildDayReport({
   );
 }
 
-/// What is left to pay on [sale], a credit sale. Its [credit] can be missing
-/// for a moment, while another phone's records arrive.
-int _owedOn(Sale sale, Credit? credit) =>
-    credit?.balance ?? sale.total - sale.paidNow;
-
 /// Shared totals per day. A payment counts on the day it was made, whenever
 /// the sale was.
 Map<DateTime, DayTotals> buildDayTotals({
@@ -853,7 +920,7 @@ Map<DateTime, DayTotals> buildDayTotals({
   for (final sale in sales) {
     final day = on(sale.soldAt);
     day._sales += sale.total;
-    day._salesCount++;
+    day._saleKeys.add(sale.key);
     final profit = sale.profit;
     if (profit == null) {
       day._missingCostCount++;
@@ -875,7 +942,8 @@ TodayHistory _salesHistory({
   required List<Credit> credits,
   required List<CreditPaymentEntry> payments,
 }) {
-  final credit = {for (final c in credits) c.saleId: c};
+  final owed = owedBySale(sales, credits);
+  final unpaid = unpaidSales(credits);
   final sorted = sales.toList()..sort((a, b) => b.soldAt.compareTo(a.soldAt));
 
   final byProduct = <String, List<Sale>>{};
@@ -910,10 +978,10 @@ TodayHistory _salesHistory({
               listPrice: sale.discounted ? sale.listPrice : null,
               profit: sale.profit,
               soldAt: sale.soldAt,
-              method: sale.method,
-              owed: sale.method == PaymentMethod.credit
-                  ? _owedOn(sale, credit[sale.id])
-                  : 0,
+              method: sale.paidBy.keys.firstOrNull ?? sale.method,
+              secondMethod: sale.paidBy.keys.skip(1).firstOrNull,
+              owed: owed[sale.id] ?? 0,
+              basketOwed: unpaid.contains(sale.id),
             ),
         ],
       ),
@@ -922,7 +990,7 @@ TodayHistory _salesHistory({
   return TodayHistory(
     revenue: sorted.fold(0, (sum, s) => sum + s.total),
     profit: sumProfit(sorted),
-    missingCostCount: sorted.where((s) => s.unitCost == null).length,
+    missingCostCount: countOfSales(sorted.where((s) => s.unitCost == null)),
     groups: groups,
     creditPayments: payments.length,
     creditPaid: _byMethod(
@@ -938,6 +1006,11 @@ Map<PaymentMethod, int> _byMethod(Iterable<(PaymentMethod, int)> amounts) {
   }
   return sums;
 }
+
+/// Goes on anything shared while [baskets] sales are only partly here.
+String arrivingNote(int baskets) =>
+    '${countNoun(baskets, 'sale')} still arriving from another phone. '
+    'These totals may be too low.';
 
 /// "₦20,000 cash", "₦9,000 transfer".
 List<String> describeByMethod(Map<PaymentMethod, int> sums) => [
@@ -989,11 +1062,11 @@ ReportData buildReport({
 
   var costedSalesTotal = 0;
   var goodsCost = 0;
-  var missingCostCount = 0;
+  final missingCost = <Sale>[];
   for (final sale in sales) {
     final profit = sale.profit;
     if (profit == null) {
-      missingCostCount++;
+      missingCost.add(sale);
       continue;
     }
     costedSalesTotal += sale.total;
@@ -1005,7 +1078,7 @@ ReportData buildReport({
   final byMethod = {for (final m in PaymentMethod.values) m: 0};
   void add(PaymentMethod method, int amount) =>
       byMethod[method] = byMethod[method]! + amount;
-  final credit = {for (final c in credits) c.saleId: c};
+  final owed = owedBySale(sales, credits);
   final fromCredit = _byMethod([
     for (final (credit: _, :payment) in creditPaymentsAfter(
       credits,
@@ -1015,14 +1088,12 @@ ReportData buildReport({
       (payment.method, payment.amount),
     for (final sale in sales)
       if (sale.method == PaymentMethod.credit && sale.paidNow > 0)
-        (sale.paidNowMethod, sale.paidNow),
+        for (final MapEntry(:key, :value) in sale.paidNowBy.entries)
+          (key, value),
   ]);
   for (final sale in sales) {
-    if (sale.method == PaymentMethod.credit) {
-      add(PaymentMethod.credit, _owedOn(sale, credit[sale.id]));
-    } else {
-      add(sale.method, sale.total);
-    }
+    add(PaymentMethod.credit, owed[sale.id] ?? 0);
+    sale.paidBy.forEach(add);
   }
   fromCredit.forEach(add);
 
@@ -1043,7 +1114,7 @@ ReportData buildReport({
 
   return ReportData(
     salesTotal: salesTotal,
-    salesCount: sales.length,
+    salesCount: countOfSales(sales),
     expensesTotal: expenses.fold(0, (sum, e) => sum + e.amount),
     expensesCount: expenses.length,
     stockExpensesTotal: expenses
@@ -1051,7 +1122,8 @@ ReportData buildReport({
         .fold(0, (sum, e) => sum + e.amount),
     costedSalesTotal: costedSalesTotal,
     goodsCost: goodsCost,
-    missingCostCount: missingCostCount,
+    missingCostCount: countOfSales(missingCost),
+    costKnown: sales.isEmpty || missingCost.length < sales.length,
     topProducts: topProducts,
     paymentBuckets: [
       for (final method in PaymentMethod.values)

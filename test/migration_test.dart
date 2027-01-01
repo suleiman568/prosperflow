@@ -610,6 +610,90 @@ void main() {
     expect(half.total, 800);
   });
 
+  test('v14 → v15 keeps every sale and unsent change, and fetches sales and '
+      'receipts again, for a signed-out account too', () async {
+    final dir = await Directory.systemTemp.createTemp('prosperflow_v14');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}/app.db');
+    final old = AppDatabase(NativeDatabase(file));
+    final before = DriftStore(old);
+    // One account leaves a sale behind, another is signed in.
+    for (final trader in ['trader-a', 'trader-b']) {
+      await before.bindToTrader(trader);
+      await before.addProduct(
+        name: 'SOSA 35cl',
+        unit: 'bottles',
+        stock: 10,
+        buyPrice: 300,
+        sellPrice: 500,
+      );
+      await before.recordSale(
+        productId: (await old.select(old.products).getSingle()).id,
+        qty: 0.5,
+        method: PaymentMethod.credit,
+        fulfilment: Fulfilment.walkIn,
+        customerName: 'Musa',
+        paidNow: 50,
+      );
+      for (final entity in ['product', 'sale', 'receipt']) {
+        await old
+            .into(old.meta)
+            .insert(
+              MetaCompanion.insert(key: 'cursor:$trader:$entity', value: 'x'),
+            );
+      }
+    }
+    await old.close();
+
+    final raw = sqlite.sqlite3.open(file.path);
+    raw.execute('''
+      ALTER TABLE sales DROP COLUMN second_method;
+      ALTER TABLE sales DROP COLUMN second_amount;
+      ALTER TABLE receipts DROP COLUMN item_count;
+      PRAGMA user_version = 14;
+    ''');
+    // What the old build set aside has none of the new columns either.
+    final held = jsonDecode(
+      raw
+              .select("SELECT value FROM meta WHERE key = 'held:trader-a'")
+              .single['value']
+          as String,
+    );
+    for (final row in held['tables']['sales'] as List) {
+      (row as Map)
+        ..remove('second_method')
+        ..remove('second_amount');
+    }
+    for (final row in held['tables']['receipts'] as List) {
+      (row as Map).remove('item_count');
+    }
+    raw.execute("UPDATE meta SET value = ? WHERE key = 'held:trader-a'", [
+      jsonEncode(held),
+    ]);
+    raw.dispose();
+
+    final db = AppDatabase(NativeDatabase(file));
+    addTearDown(db.close);
+    final store = DriftStore(db);
+    for (final trader in ['trader-b', 'trader-a']) {
+      await store.bindToTrader(trader);
+      final sale = await db.select(db.sales).getSingle();
+      expect((sale.qty, sale.total, sale.paidNow), (0.5, 250, 50));
+      expect((sale.secondMethod, sale.secondAmount), (null, null));
+      expect((await db.select(db.receipts).getSingle()).itemCount, isNull);
+      expect((await store.watchOwedCredits().first).single.balance, 200);
+      expect(
+        (await db.select(db.outbox).get()).map((o) => o.entity),
+        containsAll(['product', 'receipt', 'sale', 'credit']),
+      );
+      final cursors = await (db.select(
+        db.meta,
+      )..where((m) => m.key.like('cursor:%'))).get();
+      expect(cursors.map((m) => m.key), ['cursor:$trader:product']);
+      expect(await store.watchArriving().first, 0);
+    }
+  });
+
   group('an upgrade that stopped half way', () {
     /// A phone on v12 with a sale, a debt and unsent changes. Built by taking
     /// today's schema back to what v12 had.
@@ -677,7 +761,7 @@ void main() {
         db.meta,
       )..where((m) => m.key.like('cursor:%'))).get();
       expect(cursors, isEmpty);
-      expect(versionOf(file), 14);
+      expect(versionOf(file), 15);
     }
 
     // What the 27 Dec build ran from v12, in its order, each step kept as soon
@@ -722,6 +806,23 @@ void main() {
       addTearDown(db.close);
       expect((await db.select(db.sales).getSingle()).paidNow, 5000);
     });
+
+    for (final version in [7, 8, 9]) {
+      test('a receipts table left behind gains its product count, from '
+          'v$version', () async {
+        final file = await v12Phone();
+        final raw = sqlite.sqlite3.open(file.path);
+        raw.execute('''
+          ALTER TABLE receipts DROP COLUMN item_count;
+          PRAGMA user_version = $version;
+        ''');
+        raw.dispose();
+
+        final db = AppDatabase(NativeDatabase(file));
+        addTearDown(db.close);
+        expect((await db.select(db.receipts).getSingle()).itemCount, isNull);
+      });
+    }
 
     test('a v13 payments table left behind gains its method', () async {
       final file = await v12Phone();

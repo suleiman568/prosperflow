@@ -2,6 +2,7 @@
 /// web preview print identical receipts.
 library;
 
+import '../data/baskets.dart';
 import '../data/models.dart';
 import 'receipt_number.dart';
 
@@ -14,6 +15,8 @@ import 'receipt_number.dart';
 /// [paidLater] is what credit payments since the sale come to, so a receipt
 /// sent again shows what is owed now.
 ///
+/// [arriving] is set when some of a basket's products are not here yet.
+///
 /// Payment method, customer and time come from the first sale: every sale on
 /// one receipt is recorded together, so they share them.
 Receipt receiptFromSales({
@@ -21,6 +24,7 @@ Receipt receiptFromSales({
   required String number,
   required List<Sale> sales,
   int paidLater = 0,
+  ({int here, int of})? arriving,
 }) {
   final ordered = List.of(sales)
     ..sort((a, b) {
@@ -28,15 +32,21 @@ Receipt receiptFromSales({
       return byTime != 0 ? byTime : a.id.compareTo(b.id);
     });
   final first = ordered.first;
+  // An older phone can have changed how one product of a basket was paid. While
+  // any is on credit, the receipt has to say what is owed.
+  final onCredit = ordered
+      .where((s) => s.method == PaymentMethod.credit)
+      .firstOrNull;
   return Receipt(
     id: id,
     number: number,
     soldAt: first.soldAt,
-    method: first.method,
-    customerName: first.customerName,
+    method: (onCredit ?? first).method,
+    customerName: (onCredit ?? first).customerName,
     amountPaid: ordered.fold(0, (sum, sale) => sum + _paidOn(sale)),
-    paidNowMethod: first.paidNowMethod,
     paidLater: paidLater,
+    paidBy: addByMethod(ordered.map(_paidByOn)),
+    arriving: arriving,
     lines: [for (final sale in ordered) lineOf(sale)],
   );
 }
@@ -53,10 +63,13 @@ Receipt legacyReceipt(Sale sale, {int paidLater = 0}) => Receipt(
   method: sale.method,
   customerName: sale.customerName,
   amountPaid: _paidOn(sale),
-  paidNowMethod: sale.paidNowMethod,
   paidLater: paidLater,
+  paidBy: _paidByOn(sale),
   lines: [lineOf(sale)],
 );
+
+Map<PaymentMethod, int> _paidByOn(Sale sale) =>
+    sale.method == PaymentMethod.credit ? sale.paidNowBy : sale.paidBy;
 
 /// What was paid when the sale was made.
 int _paidOn(Sale sale) =>

@@ -30,7 +30,7 @@ class SaleMenu extends StatelessWidget {
 
   Future<Credit?> _credit(DataStore store) async =>
       (await store.watchCredits().first)
-          .where((c) => c.saleId == saleId)
+          .where((c) => c.saleIds.contains(saleId))
           .firstOrNull;
 
   void _viewReceipt(BuildContext context) =>
@@ -65,19 +65,27 @@ class SaleMenu extends StatelessWidget {
     // Held now: once the sale is gone, so is the row this menu sits on.
     final host = Navigator.of(context).context;
     final sale = await store.sale(saleId);
+    final credit = await _credit(store);
+    final onBasket =
+        ((await store.receiptForSale(saleId))?.lines.length ?? 1) > 1;
     final paid = sale == null || sale.method != PaymentMethod.credit
         ? 0
-        : sale.paidNow + ((await _credit(store))?.paid ?? 0);
+        : (credit?.paidNow ?? sale.paidNow) + (credit?.paid ?? 0);
     if (sale == null || !context.mounted) return;
     final confirmed = await showDeleteConfirmDialog(
       context,
-      title: 'Delete this sale?',
+      title: onBasket ? 'Delete this product?' : 'Delete this sale?',
       message:
           '${sale.productName} × ${formatQty(sale.qty)}, '
-          '${formatNaira(sale.total)}. The stock goes back, and the sale '
-          'leaves your reports'
+          '${formatNaira(sale.total)}. The stock goes back, and '
+          '${onBasket ? 'it leaves the sale, ' : 'the sale leaves '}'
+          'your reports'
           '${sale.method == PaymentMethod.credit ? ' and credits' : ''}. '
-          '${paid > 0 ? 'The ${formatNaira(paid)} already paid on it goes too. ' : ''}'
+          '${paid == 0
+              ? ''
+              : onBasket
+              ? 'The ${formatNaira(paid)} already paid stays, for the rest of the sale. '
+              : 'The ${formatNaira(paid)} already paid on it goes too. '}'
           'Stock history will show it was deleted.',
     );
     if (confirmed != true || !context.mounted) return;
@@ -86,7 +94,7 @@ class SaleMenu extends StatelessWidget {
       await store.deleteSale(saleId);
       AppHaptics.warning();
       if (host.mounted) {
-        showAppToast(host, '✅ Sale deleted');
+        showAppToast(host, onBasket ? '✅ Product deleted' : '✅ Sale deleted');
       }
     } catch (_) {
       if (host.mounted) {

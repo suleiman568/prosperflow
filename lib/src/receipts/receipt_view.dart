@@ -82,7 +82,7 @@ class ReceiptView extends StatelessWidget {
               if (r.isCredit) ...[
                 _SumRow(
                   label: r.amountPaid > 0
-                      ? 'Paid now · ${paymentMethodLabel(r.paidNowMethod)}'
+                      ? 'Paid now · ${paymentMethodsLabel(r.paidBy.keys)}'
                       : 'Paid now',
                   amount: formatNaira(r.amountPaid),
                 ),
@@ -93,11 +93,14 @@ class ReceiptView extends StatelessWidget {
                   ),
                 const _Gap(8),
                 _BalanceBox(balance: r.balance),
-              ] else if (r.amountPaid > 0)
-                _SumRow(
-                  label: 'Paid · ${paymentMethodLabel(r.method)}',
-                  amount: formatNaira(r.amountPaid),
-                ),
+              ] else
+                for (final MapEntry(key: method, value: amount)
+                    in r.paidBy.entries)
+                  if (amount > 0)
+                    _SumRow(
+                      label: 'Paid · ${paymentMethodLabel(method)}',
+                      amount: formatNaira(amount),
+                    ),
               const _Gap(18),
               const DashedRule(),
               const _Gap(14),

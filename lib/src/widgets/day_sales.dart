@@ -16,9 +16,15 @@ import 'sale_menu.dart';
 // The pieces of one day's sales, shared by Reports (today) and the day page.
 
 String _methodLabel(SaleHistoryEntry entry) {
+  if (entry.secondMethod case final second?) {
+    return '${paymentMethodLabel(entry.method)} + '
+        '${paymentMethodLabel(second)}';
+  }
   if (entry.method == PaymentMethod.credit) {
     return entry.collected
         ? 'Credit → Collected'
+        : entry.owed == 0
+        ? 'Credit, still owed'
         : 'Credit, ${formatNaira(entry.owed)} owed';
   }
   return switch (entry.method) {

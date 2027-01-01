@@ -5,7 +5,7 @@ import 'package:uuid/uuid.dart';
 
 import '../utils/qty.dart';
 import '../utils/streams.dart';
-import 'customers.dart';
+import 'baskets.dart';
 import 'data_store.dart';
 import 'models.dart';
 import '../receipts/receipt_builder.dart';
@@ -63,6 +63,7 @@ class MemoryStore implements DataStore {
       _money.clear();
       _saleChanges.clear();
       _deletedSales.clear();
+      _deletedCredits.clear();
       _managerPinHash = null;
       _pinAttempts = PinAttempts.none;
     }
@@ -100,12 +101,44 @@ class MemoryStore implements DataStore {
       receiptId: sale.receiptId,
       paidNow: sale.paidNow,
       paidNowMethod: sale.paidNowMethod,
+      secondMethod: sale.secondMethod,
+      secondAmount: sale.secondAmount,
     );
   }
 
-  List<Sale> get _salesWithCurrentNames => [
+  /// The sales as they are shown and added up.
+  List<Sale> get _salesWithCurrentNames => keepPaidNow([
     for (final sale in _sales) _withCurrentName(sale),
+  ], _deletedCreditSales);
+
+  List<Sale> get _deletedCreditSales => [
+    for (final sale in _deletedSales)
+      if (sale.method == PaymentMethod.credit) sale,
   ];
+
+  /// What customers owe, a basket being one debt. The rules are DriftStore's.
+  List<Credit> _debts() => joinBaskets(
+    _liveCredits(),
+    sales: {for (final s in keepPaidNow(_sales, _deletedCreditSales)) s.id: s},
+    deleted: [
+      for (final sale in _deletedCreditSales)
+        (
+          sale: sale,
+          payments:
+              _deletedCredits[sale.id]
+                  ?.copyWith(
+                    amount: sale.total - sale.paidNow,
+                    recorded: _paymentsOn(sale.id),
+                  )
+                  .payments ??
+              _paymentsOn(sale.id),
+        ),
+    ],
+  );
+
+  /// Nothing ever arrives here from another phone.
+  @override
+  Stream<int> watchArriving() => _watch(() => 0);
 
   /// Emits the current value immediately, then again on every change.
   /// Multi-listen safe: each listener runs its own generator, so re-listening
@@ -218,15 +251,11 @@ class MemoryStore implements DataStore {
   }
 
   SalesStats _statsSince(DateTime since) {
-    var total = 0;
-    var count = 0;
-    for (final sale in _sales) {
-      if (!sale.soldAt.isBefore(since)) {
-        total += sale.total;
-        count++;
-      }
-    }
-    return SalesStats(total: total, count: count);
+    final sales = _sales.where((s) => !s.soldAt.isBefore(since));
+    return SalesStats(
+      total: sales.fold(0, (sum, s) => sum + s.total),
+      count: countOfSales(sales),
+    );
   }
 
   @override
@@ -318,6 +347,9 @@ class MemoryStore implements DataStore {
   /// history.
   final _deletedSales = <Sale>[];
 
+  /// Their credits by sale id: an old "Mark as Paid" is only on those.
+  final _deletedCredits = <String, Credit>{};
+
   void _moveStock(String productId, double delta) {
     final index = _products.indexWhere((p) => p.id == productId);
     if (index == -1) return;
@@ -360,7 +392,7 @@ class MemoryStore implements DataStore {
 
   @override
   Future<Sale?> sale(String saleId) async =>
-      _salesWithCurrentNames.where((s) => s.id == saleId).firstOrNull;
+      _sales.where((s) => s.id == saleId).map(_withCurrentName).firstOrNull;
 
   @override
   Future<void> updateSale({
@@ -420,6 +452,8 @@ class MemoryStore implements DataStore {
       receiptId: before.receiptId,
       paidNow: upFront,
       paidNowMethod: upFront > 0 ? upFrontBy : PaymentMethod.cash,
+      secondMethod: before.secondMethod,
+      secondAmount: before.secondAmount,
     );
     _saleChanges[saleId] = DateTime.now();
     _moveStock(before.productId, before.qty - qty);
@@ -452,7 +486,9 @@ class MemoryStore implements DataStore {
     final sale = _sales.removeAt(index);
     _deletedSales.add(sale);
     _saleChanges[saleId] = DateTime.now();
-    _credits.removeWhere((c) => c.saleId == saleId);
+    final credit = _credits.where((c) => c.saleId == saleId).firstOrNull;
+    if (credit != null) _deletedCredits[saleId] = credit;
+    _credits.remove(credit);
     _moveStock(sale.productId, sale.qty);
     _notify();
   }
@@ -561,7 +597,9 @@ class MemoryStore implements DataStore {
       id: receiptId,
       number: number,
       sales: sales,
-      paidLater: sales.fold(0, (sum, s) => sum + _paidLater(s.id)),
+      paidLater: _debts()
+          .where((c) => sales.any((s) => s.id == c.saleId))
+          .fold(0, (sum, c) => sum + c.paid),
     );
   }
 
@@ -671,11 +709,11 @@ class MemoryStore implements DataStore {
       _liveCredit(saleId) ?? (throw StateError('No credit $saleId'));
 
   @override
-  Stream<List<Credit>> watchCredits() => _watch(_liveCredits);
+  Stream<List<Credit>> watchCredits() => _watch(_debts);
 
   @override
   Stream<List<Credit>> watchOwedCredits() =>
-      _watch(() => _liveCredits().where((c) => !c.isPaid).toList());
+      _watch(() => _debts().where((c) => !c.isPaid).toList());
 
   @override
   Future<void> recordPayment(
@@ -684,23 +722,29 @@ class MemoryStore implements DataStore {
     PaymentMethod method = PaymentMethod.cash,
   }) async {
     checkPaidBy(method);
-    final debts = oldestFirst([
-      for (final id in saleIds.toSet()) _creditOf(id),
-    ]);
+    final debts = debtsOn(_debts(), saleIds.toSet());
     checkPayment(amount, debts.fold(0, (sum, c) => sum + c.balance));
     final now = DateTime.now();
-    for (final (credit, share) in spreadPayment(debts, amount)) {
-      _payments.add(
-        CreditPayment(
-          id: _uuid.v4(),
-          saleId: credit.saleId,
-          amount: share,
-          method: method,
-          phone: _phoneName,
-          paidAt: now,
-        ),
-      );
-      _logMoney(MoneyEventKind.creditPaid, share, credit.customerName, now);
+    for (final (debt, lines) in spreadOverProducts(
+      debts,
+      _liveCredits(),
+      amount,
+    )) {
+      var received = 0;
+      for (final (credit, share) in lines) {
+        _payments.add(
+          CreditPayment(
+            id: _uuid.v4(),
+            saleId: credit.saleId,
+            amount: share,
+            method: method,
+            phone: _phoneName,
+            paidAt: now,
+          ),
+        );
+        received += share;
+      }
+      _logMoney(MoneyEventKind.creditPaid, received, debt.customerName, now);
     }
     _notify();
   }
@@ -795,7 +839,7 @@ class MemoryStore implements DataStore {
   Stream<TodayHistory> watchTodayHistory() => _watch(
     () => buildTodayHistory(
       sales: _salesWithCurrentNames,
-      credits: _liveCredits(),
+      credits: _debts(),
       now: DateTime.now(),
     ),
   );
@@ -806,7 +850,7 @@ class MemoryStore implements DataStore {
       day: day,
       sales: _salesWithCurrentNames,
       expenses: _expenses,
-      credits: _liveCredits(),
+      credits: _debts(),
     ),
   );
 
@@ -818,7 +862,7 @@ class MemoryStore implements DataStore {
     backedUp: true,
     sales: _salesWithCurrentNames,
     expenses: _expenses,
-    credits: _liveCredits(),
+    credits: _debts(),
     stockChanges: [for (final a in _adjustments) _adjustmentEvent(a)],
     deletedSales: [
       for (final sale in _deletedSales)
@@ -830,9 +874,14 @@ class MemoryStore implements DataStore {
   Stream<Map<DateTime, DayTotals>> watchDayTotals() => _watch(
     () => buildDayTotals(
       sales: _sales.map(
-        (s) => (soldAt: s.soldAt, total: s.total, profit: s.profit),
+        (s) => (
+          key: saleKey(saleId: s.id, receiptId: s.receiptId),
+          soldAt: s.soldAt,
+          total: s.total,
+          profit: s.profit,
+        ),
       ),
-      credits: _liveCredits(),
+      credits: _debts(),
     ),
   );
 
@@ -842,7 +891,7 @@ class MemoryStore implements DataStore {
         period: period,
         sales: _salesWithCurrentNames,
         expenses: List.of(_expenses),
-        credits: _liveCredits(),
+        credits: _debts(),
         now: DateTime.now(),
       );
 
@@ -859,7 +908,7 @@ class MemoryStore implements DataStore {
     return buildReport(
       sales: sales,
       expenses: expenses,
-      credits: _liveCredits(),
+      credits: _debts(),
       since: since,
     );
   });

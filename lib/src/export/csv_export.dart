@@ -51,6 +51,7 @@ String buildReportCsv(ExportBundle bundle) {
       'Margin on costed sales (₦, (sell − cost) × qty)',
       bundle.marginProfit ?? '',
     ],
+    if (bundle.arriving > 0) ['Note', arrivingNote(bundle.arriving)],
     if (bundle.missingCostCount > 0)
       [
         'Note',
@@ -78,6 +79,9 @@ String buildReportCsv(ExportBundle bundle) {
       'paid_when_sold',
       'paid_when_sold_by',
       'still_owed',
+      'second_method',
+      'second_amount',
+      'receipt',
     ],
     for (final sale in bundle.sales)
       [
@@ -91,17 +95,21 @@ String buildReportCsv(ExportBundle bundle) {
         sale.unitCost ?? '',
         sale.total,
         sale.profit ?? '',
-        sale.method.name,
+        (sale.paidBy.keys.firstOrNull ?? sale.method).name,
         if (sale.method == PaymentMethod.credit)
-          bundle.owedOn(sale) == 0 ? 'yes' : 'no'
+          bundle.collected(sale) ? 'yes' : 'no'
         else
           '',
         sale.customerName ?? '',
         sale.fulfilment.name,
         sale.location ?? '',
         if (sale.method == PaymentMethod.credit) sale.paidNow else '',
-        if (sale.paidNow > 0) sale.paidNowMethod.name else '',
+        sale.paidNowBy.keys.map((m) => m.name).join(' + '),
         if (sale.method == PaymentMethod.credit) bundle.owedOn(sale) else '',
+        if (sale.paidBy.length > 1) sale.paidBy.keys.last.name else '',
+        if (sale.paidBy.length > 1) sale.secondPaid else '',
+        // The same on every product of one sale, so a sheet can group them.
+        sale.receiptId ?? '',
       ],
     [],
     ['CREDIT PAYMENTS'],

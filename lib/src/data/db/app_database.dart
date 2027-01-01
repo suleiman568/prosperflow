@@ -90,6 +90,11 @@ class Sales extends Table {
   /// and on credits with nothing paid up front.
   IntColumn get paidNow => integer().nullable()();
 
+  /// The second way a sale was paid, and how much of [total] that was (v15).
+  /// The rest was by [method]. Both null on a sale paid one way.
+  TextColumn get secondMethod => textEnum<PaymentMethod>().nullable()();
+  IntColumn get secondAmount => integer().nullable()();
+
   /// How [paidNow] was paid (v14). Null when nothing was.
   TextColumn get paidNowMethod => textEnum<PaymentMethod>().nullable()();
 
@@ -121,6 +126,11 @@ class Receipts extends Table {
   /// Whole Naira taken at the till; 0 on a credit sale. As first recorded: a
   /// printed receipt works it out from the sales, which can be edited.
   IntColumn get amountPaid => integer()();
+
+  /// How many products were sold on it (v15), so that another phone can tell
+  /// when some of them have not arrived yet. Null when the phone that made it
+  /// did not say.
+  IntColumn get itemCount => integer().nullable()();
 
   DateTimeColumn get soldAt => dateTime()();
   BoolColumn get synced => boolean().withDefault(const Constant(false))();
@@ -367,7 +377,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
   @override
-  int get schemaVersion => 14;
+  int get schemaVersion => 15;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -472,6 +482,8 @@ class AppDatabase extends _$AppDatabase {
               sales.receiptId,
               sales.paidNow,
               sales.paidNowMethod,
+              sales.secondMethod,
+              sales.secondAmount,
               sales.deleted,
               sales.updatedAt,
             ],
@@ -536,11 +548,44 @@ class AppDatabase extends _$AppDatabase {
           );
         }
       }
+      if (from < 15) {
+        // v15: many products on one receipt, and two ways of paying.
+        // From below v8 the rebuild above already added these two.
+        if (from >= 8) {
+          await _addColumnIfMissing(m, sales, sales.secondMethod);
+          await _addColumnIfMissing(m, sales, sales.secondAmount);
+        }
+        // Whatever the version: v9 leaves alone a receipts table that a newer
+        // build, or an upgrade cut short, had already made without this.
+        await _addColumnIfMissing(m, receipts, receipts.itemCount);
+        // Fetch sales and receipts from the beginning once, as for v13.
+        await customStatement(
+          "DELETE FROM meta WHERE key LIKE 'cursor:%:sale' "
+          "OR key LIKE 'cursor:%:receipt'",
+        );
+        await _forgetHeldCursors(const {'sale', 'receipt'});
+      }
       // Drift writes this too, but only after the transaction. Written here,
       // the version can never disagree with the tables.
       await customStatement('PRAGMA user_version = $to');
     }),
   );
+
+  /// Drops the pull cursors of [entities] from every ledger set aside for a
+  /// trader who is signed out (see DriftStore), which come back as they were.
+  Future<void> _forgetHeldCursors(Set<String> entities) async {
+    final held = await (select(meta)..where((m) => m.key.like('held:%'))).get();
+    for (final row in held) {
+      final ledger = jsonDecode(row.value) as Map<String, dynamic>;
+      (ledger['meta'] as Map<String, dynamic>).removeWhere(
+        (key, _) =>
+            key.startsWith('cursor:') && entities.contains(key.split(':').last),
+      );
+      await (update(meta)..where((m) => m.key.equals(row.key))).write(
+        MetaCompanion(value: Value(jsonEncode(ledger))),
+      );
+    }
+  }
 
   /// Adds [column] unless the table already has it.
   ///

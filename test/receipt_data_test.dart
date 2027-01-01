@@ -104,6 +104,7 @@ void main() {
       soldAt: lagosMoment(2026, 12, 19, 16, 12),
       method: PaymentMethod.cash,
       amountPaid: paid,
+      paidBy: {PaymentMethod.cash: paid},
       lines: lines,
     );
 

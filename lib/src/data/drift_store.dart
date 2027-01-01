@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
-import 'customers.dart';
+import 'baskets.dart';
 import 'data_store.dart';
 import 'db/app_database.dart';
 import 'models.dart';
@@ -372,6 +372,8 @@ class DriftStore implements DataStore {
     receiptId: row.receiptId,
     paidNow: row.method == PaymentMethod.credit ? row.paidNow ?? 0 : 0,
     paidNowMethod: row.paidNowMethod ?? PaymentMethod.cash,
+    secondMethod: row.secondMethod,
+    secondAmount: row.secondAmount ?? 0,
   );
 
   Expense _expense(ExpenseRow row) => Expense(
@@ -593,14 +595,14 @@ class DriftStore implements DataStore {
     return query.watch().map((rows) {
       final since = start();
       var total = 0;
-      var count = 0;
+      final sales = <String>{};
       for (final row in rows) {
         if (!row.soldAt.isBefore(since)) {
           total += row.total;
-          count++;
+          sales.add(saleKey(saleId: row.id, receiptId: row.receiptId));
         }
       }
-      return SalesStats(total: total, count: count);
+      return SalesStats(total: total, count: sales.length);
     });
   }
 
@@ -1238,7 +1240,7 @@ class DriftStore implements DataStore {
   }
 
   @override
-  Future<Receipt?> receipt(String receiptId) async {
+  Future<Receipt?> receipt(String receiptId) => db.transaction(() async {
     final row = await (db.select(
       db.receipts,
     )..where((r) => r.id.equals(receiptId))).getSingleOrNull();
@@ -1246,13 +1248,16 @@ class DriftStore implements DataStore {
     // A receipt pulled ahead of its sales has nothing to print yet.
     final sales = await _salesOn(receiptId);
     if (sales.isEmpty) return null;
+    final debts = await _loadDebts(receiptId: receiptId);
+    final arriving = await _arriving(receiptId: receiptId);
     return receiptFromSales(
       id: row.id,
       number: row.receiptNo,
-      sales: sales,
-      paidLater: await _paidLater(sales.map((s) => s.id)),
+      sales: keepPaidNow(sales, debts.deleted),
+      paidLater: debts.credits.fold(0, (sum, c) => sum + c.paid),
+      arriving: arriving.firstOrNull,
     );
-  }
+  });
 
   @override
   Future<Receipt?> receiptForSale(String saleId) async {
@@ -1265,17 +1270,47 @@ class DriftStore implements DataStore {
     if (receiptId != null) return receipt(receiptId);
     return legacyReceipt(
       (await _named([row])).single,
-      paidLater: await _paidLater([saleId]),
+      paidLater: (await _loadCredits(saleId: saleId)).firstOrNull?.paid ?? 0,
     );
   }
 
-  /// Credit payments made on these sales since they were sold.
-  Future<int> _paidLater(Iterable<String> saleIds) async {
-    var paid = 0;
-    for (final id in saleIds) {
-      paid += (await _loadCredits(saleId: id)).firstOrNull?.paid ?? 0;
-    }
-    return paid;
+  @override
+  Stream<int> watchArriving() => db
+      .customSelect('SELECT 1', readsFrom: {db.receipts, db.sales, db.credits})
+      .watch()
+      .asyncMap((_) async => (await _arriving()).length)
+      .distinct();
+
+  /// Baskets that are not all here, or just [receiptId] if it is one.
+  ///
+  /// A product counts as here once its sale is, and on credit its debt too. A
+  /// deleted one counts: it stays as a row, so a basket can't look unfinished
+  /// for good because something was taken off it.
+  Future<List<ArrivingBasket>> _arriving({String? receiptId}) async {
+    final rows = await db
+        .customSelect(
+          'WITH lines AS ('
+          ' SELECT receipt_id AS id, COUNT(*) AS n,'
+          " SUM(deleted = 0 AND method = 'credit' AND NOT EXISTS"
+          ' (SELECT 1 FROM credits WHERE credits.sale_id = sales.id)) AS short'
+          ' FROM sales WHERE receipt_id IS NOT NULL'
+          '${receiptId == null ? '' : ' AND receipt_id = ?1'}'
+          ' GROUP BY receipt_id)'
+          ' SELECT COALESCE(l.n - l.short, 0) AS here, r.item_count AS total'
+          ' FROM receipts r LEFT JOIN lines l ON l.id = r.id'
+          ' WHERE r.item_count > 1'
+          '${receiptId == null ? '' : ' AND r.id = ?1'}'
+          ' AND COALESCE(l.n - l.short, 0) < r.item_count'
+          ' UNION ALL'
+          ' SELECT l.n - l.short, l.n FROM lines l WHERE l.n > 1'
+          ' AND NOT EXISTS (SELECT 1 FROM receipts r WHERE r.id = l.id)',
+          variables: [if (receiptId != null) Variable<String>(receiptId)],
+        )
+        .get();
+    return [
+      for (final row in rows)
+        (here: row.read<int>('here'), of: row.read<int>('total')),
+    ];
   }
 
   // -------------------------------------------------------------- expenses
@@ -1444,19 +1479,99 @@ class DriftStore implements DataStore {
         readsFrom: {db.credits, db.creditPayments, db.sales},
       )
       .watch()
-      .asyncMap((_) => _loadCredits());
+      .asyncMap((_) async => (await _loadDebts()).credits);
 
   @override
   Stream<List<Credit>> watchOwedCredits() =>
       watchCredits().map((credits) => credits.where((c) => !c.isPaid).toList());
 
-  /// Every live credit, or just [saleId]'s, newest sale first.
+  // What is read in several steps is read in one transaction: a pull landing
+  // between two of them would count a sale twice, or not at all.
+
+  /// What customers owe, a basket being one debt, newest sale first; and the
+  /// deleted credit sales, for [keepPaidNow]. Only [receiptId]'s when given.
+  ///
+  /// For showing and adding up. Writing goes by [_loadCredits], as each product
+  /// has a credit row of its own.
+  Future<({List<Credit> credits, List<Sale> deleted})> _loadDebts({
+    String? receiptId,
+  }) => db.transaction(() async {
+    final recorded = await _recordedPayments();
+    final query =
+        db.select(db.sales).join([
+          leftOuterJoin(db.credits, db.credits.saleId.equalsExp(db.sales.id)),
+        ])..where(
+          db.sales.deleted.equals(true) &
+              db.sales.method.equalsValue(PaymentMethod.credit) &
+              db.sales.receiptId.isNotNull(),
+        );
+    if (receiptId != null) query.where(db.sales.receiptId.equals(receiptId));
+    final deleted = <DeletedCredit>[];
+    for (final row in await query.get()) {
+      final sale = row.readTable(db.sales);
+      final credit = row.readTableOrNull(db.credits);
+      final payments = recorded[sale.id] ?? const <CreditPayment>[];
+      deleted.add((
+        // Without its product's name, which is not used here.
+        sale: _sale(sale, const {}),
+        // Through the credit, for an older build's "Mark as Paid".
+        payments: credit == null
+            ? payments
+            : _credit(credit, sale, payments).payments,
+      ));
+    }
+    final deletedSales = [for (final one in deleted) one.sale];
+    final rows = await _creditRows(recorded, receiptId: receiptId);
+    final credits = [for (final (credit, _) in rows) credit];
+    final live = [
+      for (final (_, sale) in rows)
+        if (sale != null) _sale(sale, const {}),
+    ];
+    return (
+      credits: joinBaskets(
+        credits,
+        sales: {for (final s in keepPaidNow(live, deletedSales)) s.id: s},
+        deleted: deleted,
+      ),
+      deleted: deletedSales,
+    );
+  });
+
+  /// Payments by sale, those on a deleted sale included.
+  Future<Map<String, List<CreditPayment>>> _recordedPayments({
+    String? saleId,
+  }) async {
+    final payments = db.select(db.creditPayments)
+      ..where((p) => p.deleted.equals(false));
+    if (saleId != null) payments.where((p) => p.saleId.equals(saleId));
+    final recorded = <String, List<CreditPayment>>{};
+    for (final row in await payments.get()) {
+      recorded.putIfAbsent(row.saleId, () => []).add(_payment(row));
+    }
+    return recorded;
+  }
+
+  /// Every live credit, one per sale row, or just [saleId]'s, newest sale
+  /// first.
   ///
   /// A credit lives and dies with its sale: once the sale is deleted or edited
   /// to another payment method, nothing is owed. That and the amount are read
   /// from the sale rather than from the credit's own copy, so two phones can
   /// never disagree about them.
   Future<List<Credit>> _loadCredits({String? saleId}) async {
+    final recorded = await _recordedPayments(saleId: saleId);
+    return [
+      for (final (credit, _) in await _creditRows(recorded, saleId: saleId))
+        credit,
+    ];
+  }
+
+  /// The credits behind [_loadCredits], each with its sale.
+  Future<List<(Credit, SaleRow?)>> _creditRows(
+    Map<String, List<CreditPayment>> recorded, {
+    String? saleId,
+    String? receiptId,
+  }) async {
     final query = db.select(db.credits).join([
       leftOuterJoin(db.sales, db.sales.id.equalsExp(db.credits.saleId)),
     ]);
@@ -1466,23 +1581,19 @@ class DriftStore implements DataStore {
               db.sales.method.equalsValue(PaymentMethod.credit)),
     );
     if (saleId != null) query.where(db.credits.saleId.equals(saleId));
+    if (receiptId != null) query.where(db.sales.receiptId.equals(receiptId));
     query.orderBy([OrderingTerm.desc(db.credits.soldAt)]);
-
-    final payments = db.select(db.creditPayments)
-      ..where((p) => p.deleted.equals(false));
-    if (saleId != null) payments.where((p) => p.saleId.equals(saleId));
-    final recorded = <String, List<CreditPayment>>{};
-    for (final row in await payments.get()) {
-      recorded.putIfAbsent(row.saleId, () => []).add(_payment(row));
-    }
 
     return [
       for (final row in await query.get())
-        _credit(
-          row.readTable(db.credits),
+        (
+          _credit(
+            row.readTable(db.credits),
+            row.readTableOrNull(db.sales),
+            List.of(recorded[row.readTable(db.credits).saleId] ?? const [])
+              ..sort(comparePayments),
+          ),
           row.readTableOrNull(db.sales),
-          (recorded[row.readTable(db.credits).saleId] ?? [])
-            ..sort(comparePayments),
         ),
     ];
   }
@@ -1522,26 +1633,33 @@ class DriftStore implements DataStore {
     PaymentMethod method = PaymentMethod.cash,
   }) => db.transaction(() async {
     checkPaidBy(method);
-    final debts = oldestFirst([
-      for (final id in saleIds.toSet()) await _creditOf(id),
-    ]);
+    final debts = debtsOn((await _loadDebts()).credits, saleIds.toSet());
     checkPayment(amount, debts.fold(0, (sum, c) => sum + c.balance));
     final now = DateTime.now();
     final phone = await phoneName();
-    for (final (credit, share) in spreadPayment(debts, amount)) {
-      final id = await _insertPayment(
-        credit.saleId,
-        share,
-        method: method,
-        phone: phone,
-        paidAt: now,
-        now: now,
-      );
-      await _settle(credit.saleId, now);
+    for (final (debt, lines) in spreadOverProducts(
+      debts,
+      await _loadCredits(),
+      amount,
+    )) {
+      var received = 0;
+      late String id;
+      for (final (credit, share) in lines) {
+        id = await _insertPayment(
+          credit.saleId,
+          share,
+          method: method,
+          phone: phone,
+          paidAt: now,
+          now: now,
+        );
+        await _settle(credit.saleId, now);
+        received += share;
+      }
       await _logMoney(
         MoneyEventKind.creditPaid,
-        amount: share,
-        title: credit.customerName,
+        amount: received,
+        title: debt.customerName,
         refId: id,
         now: now,
       );
@@ -1788,7 +1906,7 @@ class DriftStore implements DataStore {
     return tick.watch().asyncMap((_) => _computeTodayHistory());
   }
 
-  Future<TodayHistory> _computeTodayHistory() async {
+  Future<TodayHistory> _computeTodayHistory() => db.transaction(() async {
     // One clock read for both the query window and the aggregation, so a
     // midnight rollover mid-computation can't split "today" in two.
     final now = DateTime.now();
@@ -1806,14 +1924,17 @@ class DriftStore implements DataStore {
             ))
             .get();
 
-    final credits = await _loadCredits();
+    final debts = await _loadDebts();
 
     return buildTodayHistory(
-      sales: saleRows.map((row) => _sale(row, names)).toList(),
-      credits: credits,
+      sales: keepPaidNow(
+        saleRows.map((row) => _sale(row, names)),
+        debts.deleted,
+      ),
+      credits: debts.credits,
       now: now,
     );
-  }
+  });
 
   @override
   Stream<DayHistory> watchDay(DateTime day) => db
@@ -1830,16 +1951,17 @@ class DriftStore implements DataStore {
       .watch()
       .asyncMap((_) => _computeDay(day));
 
-  Future<DayHistory> _computeDay(DateTime day) async {
+  Future<DayHistory> _computeDay(DateTime day) => db.transaction(() async {
     final productRows = await db.select(db.products).get();
     final names = {for (final p in productRows) p.id: p.name};
+    final debts = await _loadDebts();
     return buildDayHistory(
       day: day,
-      sales: await _salesOfDay(day, names),
+      sales: keepPaidNow(await _salesOfDay(day, names), debts.deleted),
       expenses: await _expensesOfDay(day),
-      credits: await _loadCredits(),
+      credits: debts.credits,
     );
-  }
+  });
 
   Future<List<Sale>> _salesOfDay(
     DateTime day,
@@ -1877,14 +1999,16 @@ class DriftStore implements DataStore {
     // Every change stays in the outbox until the server has it, those it
     // refused included.
     final waiting = await (db.select(db.outbox)..limit(1)).get();
+    final debts = await _loadDebts();
     return buildDayReport(
       day: day,
       now: DateTime.now(),
       business: _profile(await db.select(db.businessProfiles).get()),
       backedUp: waiting.isEmpty,
-      sales: await _salesOfDay(day, names),
+      arriving: (await _arriving()).length,
+      sales: keepPaidNow(await _salesOfDay(day, names), debts.deleted),
       expenses: await _expensesOfDay(day),
-      credits: await _loadCredits(),
+      credits: debts.credits,
       stockChanges: [
         for (final a in await adjustments.get())
           _adjustmentEvent(a, products[a.productId]),
@@ -1907,6 +2031,8 @@ class DriftStore implements DataStore {
         final sales = db.sales;
         final query = db.selectOnly(sales)
           ..addColumns([
+            sales.id,
+            sales.receiptId,
             sales.soldAt,
             sales.total,
             sales.unitPrice,
@@ -1918,6 +2044,10 @@ class DriftStore implements DataStore {
         return buildDayTotals(
           sales: rows.map(
             (row) => (
+              key: saleKey(
+                saleId: row.read(sales.id)!,
+                receiptId: row.read(sales.receiptId),
+              ),
               soldAt: row.read(sales.soldAt)!,
               total: row.read(sales.total)!,
               profit: Sale.profitOf(
@@ -1927,77 +2057,87 @@ class DriftStore implements DataStore {
               ),
             ),
           ),
-          credits: await _loadCredits(),
+          credits: (await _loadDebts()).credits,
         );
       });
 
   @override
-  Future<ExportBundle> exportBundle(ReportPeriod period) async {
-    final now = DateTime.now();
-    final since = periodStart(period, now);
+  Future<ExportBundle> exportBundle(ReportPeriod period) =>
+      db.transaction(() async {
+        final now = DateTime.now();
+        final since = periodStart(period, now);
 
-    // Unfiltered product read: exported sales of soft-deleted products
-    // must still resolve their names.
-    final productRows = await db.select(db.products).get();
-    final names = {for (final p in productRows) p.id: p.name};
+        // Unfiltered product read: exported sales of soft-deleted products
+        // must still resolve their names.
+        final productRows = await db.select(db.products).get();
+        final names = {for (final p in productRows) p.id: p.name};
 
-    // Filter in SQL (like _computeReport) so a long sales history isn't
-    // loaded into memory just to be discarded; buildExportBundle applies
-    // the same strict window again, harmlessly, for store parity.
-    var salesQuery = db.select(db.sales)..where((s) => s.deleted.equals(false));
-    if (since != null) {
-      salesQuery = salesQuery..where((s) => s.soldAt.isBiggerThanValue(since));
-    }
-    final saleRows = await salesQuery.get();
+        // Filter in SQL (like _computeReport) so a long sales history isn't
+        // loaded into memory just to be discarded; buildExportBundle applies
+        // the same strict window again, harmlessly, for store parity.
+        var salesQuery = db.select(db.sales)
+          ..where((s) => s.deleted.equals(false));
+        if (since != null) {
+          salesQuery = salesQuery
+            ..where((s) => s.soldAt.isBiggerThanValue(since));
+        }
+        final saleRows = await salesQuery.get();
 
-    var expensesQuery = db.select(db.expenses)
-      ..where((e) => e.deleted.equals(false));
-    if (since != null) {
-      expensesQuery = expensesQuery
-        ..where((e) => e.spentOn.isBiggerThanValue(since));
-    }
-    final expenseRows = await expensesQuery.get();
+        var expensesQuery = db.select(db.expenses)
+          ..where((e) => e.deleted.equals(false));
+        if (since != null) {
+          expensesQuery = expensesQuery
+            ..where((e) => e.spentOn.isBiggerThanValue(since));
+        }
+        final expenseRows = await expensesQuery.get();
 
-    final credits = await _loadCredits();
+        final debts = await _loadDebts();
 
-    return buildExportBundle(
-      period: period,
-      sales: saleRows.map((row) => _sale(row, names)).toList(),
-      expenses: expenseRows.map(_expense).toList(),
-      credits: credits,
-      now: now,
-    );
-  }
+        return buildExportBundle(
+          period: period,
+          sales: keepPaidNow(
+            saleRows.map((row) => _sale(row, names)),
+            debts.deleted,
+          ),
+          expenses: expenseRows.map(_expense).toList(),
+          credits: debts.credits,
+          arriving: (await _arriving()).length,
+          now: now,
+        );
+      });
 
-  Future<ReportData> _computeReport(ReportPeriod period) async {
-    final since = periodStart(period, DateTime.now());
+  Future<ReportData> _computeReport(ReportPeriod period) =>
+      db.transaction(() async {
+        final since = periodStart(period, DateTime.now());
 
-    final productRows = await db.select(db.products).get();
-    final names = {for (final p in productRows) p.id: p.name};
+        final productRows = await db.select(db.products).get();
+        final names = {for (final p in productRows) p.id: p.name};
 
-    var salesQuery = db.select(db.sales)..where((s) => s.deleted.equals(false));
-    if (since != null) {
-      salesQuery = salesQuery..where((s) => s.soldAt.isBiggerThanValue(since));
-    }
-    final sales = (await salesQuery.get())
-        .map((row) => _sale(row, names))
-        .toList();
+        var salesQuery = db.select(db.sales)
+          ..where((s) => s.deleted.equals(false));
+        if (since != null) {
+          salesQuery = salesQuery
+            ..where((s) => s.soldAt.isBiggerThanValue(since));
+        }
+        final sales = (await salesQuery.get())
+            .map((row) => _sale(row, names))
+            .toList();
 
-    var expensesQuery = db.select(db.expenses)
-      ..where((e) => e.deleted.equals(false));
-    if (since != null) {
-      expensesQuery = expensesQuery
-        ..where((e) => e.spentOn.isBiggerThanValue(since));
-    }
-    final expenses = (await expensesQuery.get()).map(_expense).toList();
+        var expensesQuery = db.select(db.expenses)
+          ..where((e) => e.deleted.equals(false));
+        if (since != null) {
+          expensesQuery = expensesQuery
+            ..where((e) => e.spentOn.isBiggerThanValue(since));
+        }
+        final expenses = (await expensesQuery.get()).map(_expense).toList();
 
-    final credits = await _loadCredits();
+        final debts = await _loadDebts();
 
-    return buildReport(
-      sales: sales,
-      expenses: expenses,
-      credits: credits,
-      since: since,
-    );
-  }
+        return buildReport(
+          sales: keepPaidNow(sales, debts.deleted),
+          expenses: expenses,
+          credits: debts.credits,
+          since: since,
+        );
+      });
 }
