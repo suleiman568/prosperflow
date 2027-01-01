@@ -98,7 +98,7 @@ class _CreditsScreenState extends State<CreditsScreen> {
         child: Column(
           children: [
             _Header(),
-            const TotalsNotice(),
+            const TotalsNotice(what: 'sales and payments'),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
               child: Row(

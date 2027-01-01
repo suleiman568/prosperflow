@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -13,16 +14,27 @@ import 'package:prosperflow/src/screens/credits/customer_screen.dart';
 import 'package:prosperflow/src/screens/dashboard/dashboard_screen.dart';
 import 'package:prosperflow/src/screens/day/all_days_screen.dart';
 import 'package:prosperflow/src/screens/day/day_screen.dart';
+import 'package:prosperflow/src/screens/expenses/expenses_screen.dart';
 import 'package:prosperflow/src/screens/products/products_screen.dart';
 import 'package:prosperflow/src/screens/receipt/receipt_screen.dart';
 import 'package:prosperflow/src/screens/record_sale/record_sale_screen.dart';
 import 'package:prosperflow/src/screens/reports/reports_screen.dart';
 import 'package:prosperflow/src/screens/stock_history/stock_history_screen.dart';
+import 'package:prosperflow/src/startup.dart';
 import 'package:prosperflow/src/sync/sync_engine.dart';
 import 'package:prosperflow/src/telemetry/error_reporter.dart';
 
 import 'helpers.dart';
-import 'pull_test.dart' show Device, FakeServer;
+import 'pull_test.dart' show Device, FakeBackend, FakeServer;
+
+class _EndedSignIn extends FakeBackend {
+  _EndedSignIn() : super(FakeServer());
+
+  bool signedIn = true;
+
+  @override
+  bool get canPush => signedIn;
+}
 
 class _Engine extends NoopSyncEngine {
   _Engine({this.online = true, this.behind = false, this.unsent = 0});
@@ -164,6 +176,90 @@ void main() {
     });
   });
 
+  group('behind', () {
+    test('until the first answer after being offline', () async {
+      final device = Device(FakeServer());
+      addTearDown(device.dispose);
+      await device.sync();
+      expect(device.engine.state.behind, isFalse);
+
+      device.connectivity.add(false);
+      await pumpEventQueue();
+      final answer = Completer<void>();
+      device.backend.onFetch = () => answer.future;
+      device.connectivity.add(true);
+      await pumpEventQueue(times: 50);
+      expect(device.engine.state.online, isTrue);
+      expect(device.engine.state.behind, isTrue);
+
+      answer.complete();
+      await pumpEventQueue(times: 200);
+      expect(device.engine.state.behind, isFalse);
+    });
+
+    test('still, after trying while offline', () async {
+      final device = Device(FakeServer());
+      addTearDown(device.dispose);
+      await device.claimed;
+      device.backend.onFetch = () async => throw TimeoutException('no answer');
+      await device.sync();
+      device.connectivity.add(false);
+      await pumpEventQueue();
+      await device.engine.syncNow();
+      expect(device.engine.state.behind, isTrue);
+    });
+
+    test('when opened, except on an account just created', () async {
+      final device = Device(FakeServer());
+      addTearDown(device.dispose);
+      await device.claimed;
+      await device.engine.refreshRestoreState(nothingToRestore: true);
+      expect(device.engine.state.behind, isFalse);
+      await device.engine.refreshRestoreState();
+      expect(device.engine.state.behind, isTrue);
+    });
+
+    test('once the sign-in ends, though nobody touches the phone', () async {
+      final device = Device(FakeServer());
+      addTearDown(device.dispose);
+      await device.claimed;
+      final backend = _EndedSignIn();
+      final engine = DriftSyncEngine(
+        device.db,
+        backend,
+        connectivity: const Stream.empty(),
+        reporter: const NoopErrorReporter(),
+      );
+      addTearDown(engine.dispose);
+      await engine.syncNow();
+      expect(engine.state.behind, isFalse);
+      backend.signedIn = false;
+      await engine.catchUp();
+      expect(engine.state.signInEnded, isTrue);
+    });
+  });
+
+  testWidgets('coming back to the app asks again whether it is online', (
+    tester,
+  ) async {
+    final heard = <bool>[];
+    final sub = onlineChanges(
+      const Stream.empty(),
+      check: () async => [ConnectivityResult.mobile],
+    ).listen(heard.add);
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pump();
+    expect(heard, [true]);
+    unawaited(sub.cancel());
+  });
+
   group('the totals notice', () {
     final customer = CustomerAccount([fixtureCredits.first]);
     final screens = <String, Widget>{
@@ -172,10 +268,12 @@ void main() {
       'Reports': const ReportsScreen(),
       'Credits': const CreditsScreen(),
       'Customer': CustomerScreen(customer: customer),
+      'Expenses': const ExpensesScreen(),
+      'History': const StockHistoryScreen(),
       'Day': DayScreen(day: DateTime.now()),
       'All days': const AllDaysScreen(),
     };
-    const missing = "Other devices' sales may be missing here.";
+    const missing = "Other devices' sales and payments may be missing here.";
 
     for (final MapEntry(key: name, value: screen) in screens.entries) {
       testWidgets('is on $name when offline, on a small phone too', (
@@ -191,7 +289,12 @@ void main() {
         );
         await tester.pump(const Duration(seconds: 1));
         expect(
-          find.text('📴 Offline. 3 sales waiting to back up.\n$missing'),
+          find.textContaining(
+            RegExp(
+              '^📴 Offline. 3 sales saved on this phone.\n'
+              "Other devices' .* may be missing here.",
+            ),
+          ),
           findsOneWidget,
         );
       });
@@ -249,6 +352,26 @@ void main() {
       expect(find.textContaining('was deleted. Choose another'), findsOne);
       expect((await store.watchTodayStats().first).count, before);
       await tester.pumpAndSettle(const Duration(seconds: 5));
+    });
+
+    testWidgets('a product deleted while a question is open is not sold', (
+      tester,
+    ) async {
+      usePhoneSurface(tester);
+      final store = fixtureStore();
+      await pumpWithStore(tester, const RecordSaleScreen(), store: store);
+      await tester.pump();
+      await tester.enterText(find.byType(TextField).first, '12');
+      await tester.pump();
+      await tester.tap(find.text('Record Sale').last);
+      await tester.pumpAndSettle();
+      await store.deleteProduct(palm.id);
+      await tester.pumpAndSettle();
+      final before = (await store.watchTodayStats().first).count;
+      await tester.tap(find.text('Yes, sell'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('was deleted. Choose another'), findsOne);
+      expect((await store.watchTodayStats().first).count, before);
     });
 
     testWidgets('does not lose a tap on a History sale', (tester) async {

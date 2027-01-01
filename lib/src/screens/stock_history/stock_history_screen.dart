@@ -96,6 +96,7 @@ class _StockHistoryScreenState extends State<StockHistoryScreen> {
         child: Column(
           children: [
             _Header(product: product),
+            const TotalsNotice(what: 'sales and payments'),
             if (product == null)
               Container(
                 alignment: Alignment.centerLeft,

@@ -28,6 +28,7 @@ class SyncState {
     this.stuckSales = 0,
     this.stuckTotal = 0,
     this.behind = false,
+    this.signInEnded = false,
     int? unsentSales,
   }) : unsentSales = unsentSales ?? pendingSales + stuckSales;
 
@@ -48,9 +49,13 @@ class SyncState {
   /// correction still waiting is in both of the counts above.
   final int unsentSales;
 
-  /// True when the last try to hear from the other phones failed, so what they
-  /// recorded may be missing here. Offline is not included: see [online].
+  /// True until this phone has heard from the server again: after being
+  /// offline, a failed sync, or a while out of use. What other phones recorded
+  /// may be missing here.
   final bool behind;
+
+  /// [behind], and only signing in again will change that.
+  final bool signInEnded;
 
   /// Every set-aside mutation: stuck rows and the rows blocked behind them.
   final int stuckTotal;
@@ -224,6 +229,9 @@ class DriftSyncEngine implements SyncEngine {
   }
 
   static const _batchSize = 100;
+
+  /// Two missed fetches: totals older than this are not called up to date.
+  static const _staleAfter = Duration(minutes: 11);
   static const _maxBackoff = Duration(minutes: 10);
 
   /// The same permanent or unknown failure on this many rows of one entity in
@@ -287,6 +295,7 @@ class DriftSyncEngine implements SyncEngine {
   bool _online;
   DateTime? _lastSyncAt;
   DateTime? _lastTryAt;
+  DateTime? _lastPullAt;
   bool _behind = false;
   int _pendingSales = 0;
   int _pendingTotal = 0;
@@ -339,6 +348,7 @@ class DriftSyncEngine implements SyncEngine {
     unsentSales: _unsentSales,
     stuckTotal: _stuckTotal,
     behind: _behind,
+    signInEnded: _behind && !_backend.canPush,
   );
 
   @override
@@ -379,6 +389,8 @@ class DriftSyncEngine implements SyncEngine {
   void _onConnectivity(bool online) {
     if (online == _online) return;
     _online = online;
+    // Coming back is not catching up yet: a slow first answer takes minutes.
+    _behind = true;
     _resetBackoff();
     _emit();
     if (online) unawaited(syncNow());
@@ -411,6 +423,13 @@ class DriftSyncEngine implements SyncEngine {
 
   @override
   Future<void> catchUp() async {
+    final pulled = _lastPullAt;
+    if (!_backend.canPush ||
+        pulled == null ||
+        DateTime.now().difference(pulled).abs() > _staleAfter) {
+      _behind = true;
+      _emit();
+    }
     if (!_online || _flushing || !_backend.canPush) return;
     final last = _lastTryAt;
     // Either way round, or a clock set back would stop this until it caught up.
@@ -439,8 +458,7 @@ class DriftSyncEngine implements SyncEngine {
     try {
       await _refreshPending();
       if (!_online || !_backend.canPush) {
-        // An ended sign-in hears nothing until the next one.
-        _behind = !_backend.canPush;
+        _behind = true;
         return SyncResult(pushedSales: 0, signedOut: !_backend.canPush);
       }
       _lastTryAt = DateTime.now();
@@ -474,6 +492,7 @@ class DriftSyncEngine implements SyncEngine {
       // pull.
       final pulledRows = await _pull(trader);
       _behind = false;
+      _lastPullAt = DateTime.now();
 
       if (push.leftToRetry) {
         _scheduleRetry();
@@ -1007,8 +1026,9 @@ class DriftSyncEngine implements SyncEngine {
 
   @override
   Future<void> refreshRestoreState({bool nothingToRestore = false}) async {
-    // Said about the last sign-in, not the one starting now.
-    _behind = false;
+    // Unknown until the first answer, unless there is nothing to hear about.
+    _behind = !nothingToRestore;
+    _lastPullAt = null;
     final trader = await DriftStore.ownerOf(_db);
     if (trader == null) {
       // Signed out: there is no ledger to be waiting for.

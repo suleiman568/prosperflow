@@ -137,15 +137,18 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
     });
   }
 
+  bool _refuseDeleted(Product product) {
+    if (!_productDeleted) return false;
+    showAppToast(
+      context,
+      '⚠ ${product.name} was deleted. Choose another product',
+    );
+    return true;
+  }
+
   Future<void> _submit(Product product) async {
     if (_saving) return;
-    if (_productDeleted) {
-      showAppToast(
-        context,
-        '⚠ ${product.name} was deleted. Choose another product',
-      );
-      return;
-    }
+    if (_refuseDeleted(product)) return;
     if (_method == PaymentMethod.credit &&
         _customerController.text.trim().isEmpty) {
       showAppToast(context, '⚠ Customer name is required for credit sales');
@@ -233,6 +236,8 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
       if (proceed != true || !mounted) return;
     }
 
+    // Again: the deletion may have arrived while a question was open.
+    if (_refuseDeleted(product)) return;
     setState(() => _saving = true);
     final navigator = Navigator.of(context);
     final customer = _customerController.text.trim();
@@ -377,7 +382,9 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
                       style: AppText.style(
                         FontWeight.w600,
                         12,
-                        AppColors.positive,
+                        _productDeleted
+                            ? AppColors.negative
+                            : AppColors.positive,
                       ),
                     ),
                     const Icon(

@@ -97,6 +97,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
         child: Column(
           children: [
             _Header(),
+            const TotalsNotice(what: 'expenses'),
             Expanded(
               child: StreamBuilder<List<Expense>>(
                 key: ValueKey(_retryTick),

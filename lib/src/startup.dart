@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 
 import 'auth/auth_service.dart';
 import 'auth/supabase_auth_service.dart';
@@ -98,11 +99,51 @@ Future<BackendConnection> connectToSupabase() async {
   return BackendConnection(
     auth: SupabaseAuthService(client),
     backend: SupabaseSyncBackend(client),
-    connectivity: connectivity.onConnectivityChanged.map(
-      (results) => !results.contains(ConnectivityResult.none),
+    connectivity: onlineChanges(
+      connectivity.onConnectivityChanged,
+      check: connectivity.checkConnectivity,
     ),
     initiallyOnline: !initial.contains(ConnectivityResult.none),
   );
+}
+
+/// Whether the phone is online, each time that may have changed.
+///
+/// Android can keep a change from an app that is out of sight, so coming back
+/// to the app asks again. Otherwise it would go on calling itself offline, and
+/// send and fetch nothing.
+Stream<bool> onlineChanges(
+  Stream<List<ConnectivityResult>> changes, {
+  required Future<List<ConnectivityResult>> Function() check,
+}) {
+  late final StreamController<bool> online;
+  StreamSubscription<List<ConnectivityResult>>? changing;
+  AppLifecycleListener? lifecycle;
+  void add(List<ConnectivityResult> results) {
+    if (!online.isClosed) {
+      online.add(!results.contains(ConnectivityResult.none));
+    }
+  }
+
+  online = StreamController<bool>(
+    onListen: () {
+      changing = changes.listen(add, onError: online.addError);
+      lifecycle = AppLifecycleListener(
+        onResume: () async {
+          try {
+            add(await check());
+          } catch (_) {
+            // The last known answer stands.
+          }
+        },
+      );
+    },
+    onCancel: () {
+      lifecycle?.dispose();
+      return changing?.cancel();
+    },
+  );
+  return online.stream;
 }
 
 /// The whole of starting up: connect, claim the database for whoever is
