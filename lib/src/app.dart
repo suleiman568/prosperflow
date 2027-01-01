@@ -13,6 +13,7 @@ import 'screens/record_sale/record_sale_screen.dart';
 import 'screens/reports/reports_screen.dart';
 import 'theme/page_transitions.dart';
 import 'theme/tokens.dart';
+import 'widgets/keep_up_to_date.dart';
 
 class ProsperFlowApp extends StatelessWidget {
   const ProsperFlowApp({super.key});
@@ -40,7 +41,9 @@ class ProsperFlowApp extends StatelessWidget {
         // leave the user's choice untouched.
         return MediaQuery.withClampedTextScaling(
           maxScaleFactor: 1.3,
-          child: ManagerScope(child: child ?? const SizedBox.shrink()),
+          child: KeepUpToDate(
+            child: ManagerScope(child: child ?? const SizedBox.shrink()),
+          ),
         );
       },
       initialRoute: AppScope.authOf(context).isSignedIn

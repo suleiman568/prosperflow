@@ -55,6 +55,55 @@ class OfflinePill extends StatelessWidget {
   }
 }
 
+/// Gray strip over a screen of totals or stock when they may not be the whole
+/// shop's: this phone is offline, or has not heard from the server lately.
+class TotalsNotice extends StatelessWidget {
+  const TotalsNotice({super.key, this.what = 'sales'});
+
+  /// What other devices record that this screen adds up.
+  final String what;
+
+  @override
+  Widget build(BuildContext context) => SyncStateBuilder(
+    builder: (context, state) {
+      if (state.online && !state.behind) return const SizedBox.shrink();
+      final waiting = state.unsentSales;
+      final sales = countNoun(waiting, 'sale');
+      final String lead;
+      if (!state.online) {
+        // Says they are safe, or a worried seller records them again.
+        lead = waiting > 0
+            ? '📴 Offline. $sales saved on this phone.'
+            : '📴 Offline. Sales save on this phone.';
+      } else if (state.signInEnded) {
+        lead = '⚠ Sign-in ended. Sign out, then sign in again.';
+      } else {
+        lead = waiting > 0
+            ? '⚠ Not up to date yet. $sales waiting to back up.'
+            : '⚠ Not up to date yet.';
+      }
+      return Container(
+        width: double.infinity,
+        color: AppColors.offlineBg,
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 7),
+        child: Text.rich(
+          TextSpan(
+            text: lead,
+            style: AppText.style(FontWeight.w700, 12, AppColors.textPrimary),
+            children: [
+              TextSpan(
+                text: "\nOther devices' $what may be missing here.",
+                style: AppText.style(FontWeight.w600, 12, AppColors.offlineFg),
+              ),
+            ],
+          ),
+          textAlign: TextAlign.center,
+        ),
+      );
+    },
+  );
+}
+
 /// Dashboard sync status row: "✅ Backed up 2 min ago" (green tint) ↔
 /// "🕓 3 sales waiting to sync" (gray tint). Tapping triggers manual sync —
 /// except when changes are stuck (warning tint), where it opens the review
@@ -69,7 +118,7 @@ class SyncStatusRow extends StatelessWidget {
     // Green is reserved for "your work is safe on the server". A restore in
     // flight has not earned it yet, so it takes the calm gray too.
     final pendingOrOffline =
-        !state.online || state.hasPending || state.restoring;
+        !state.online || state.hasPending || state.restoring || state.behind;
     // Stuck outranks everything but a restore: it is the one state the
     // trader has to act on, and waiting will not clear it.
     final stuck = state.hasStuck && !state.restoring;
@@ -98,6 +147,10 @@ class SyncStatusRow extends StatelessWidget {
           : '🕓 Changes waiting to sync';
     } else if (!state.online) {
       text = '📴 Offline — sales save on your phone';
+    } else if (state.behind) {
+      text = state.lastSyncAt == null
+          ? '🕓 Not up to date yet'
+          : '🕓 Last backed up ${formatAgo(state.lastSyncAt!)}';
     } else if (state.lastSyncAt != null) {
       text = '✅ Backed up ${formatAgo(state.lastSyncAt!)}';
     } else {

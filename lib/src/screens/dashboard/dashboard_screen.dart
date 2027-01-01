@@ -55,11 +55,7 @@ class DashboardScreen extends StatelessWidget {
         child: Column(
           children: [
             _AppBar(),
-            StreamBuilder<SyncState>(
-              stream: sync.watchState(),
-              builder: (_, snapshot) =>
-                  OfflinePill(state: snapshot.data ?? sync.state),
-            ),
+            const TotalsNotice(),
             Expanded(
               child: PullToSync(
                 child: ListView(

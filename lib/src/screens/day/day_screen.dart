@@ -132,6 +132,7 @@ class _DayScreenState extends State<DayScreen> {
                 ],
               ),
             ),
+            const TotalsNotice(what: 'sales and payments'),
             _DayBar(
               day: _day,
               onPrevious: _day.isAfter(_firstDay)

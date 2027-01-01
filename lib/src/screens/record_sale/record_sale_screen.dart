@@ -44,7 +44,10 @@ class RecordSaleScreen extends StatefulWidget {
 }
 
 class _RecordSaleScreenState extends State<RecordSaleScreen> {
-  String? _productId;
+  /// The product being sold, as last seen. It stays put when a sync adds,
+  /// renames or deletes products, so the form never turns to another one.
+  Product? _product;
+  bool _productDeleted = false;
 
   /// What the qty field holds; null while it's empty or not a number.
   double? _qty = 1;
@@ -98,10 +101,10 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
       ),
       builder: (sheetContext) => _ProductPickerSheet(
         products: products,
-        selectedId: _productId,
+        selectedId: _productDeleted ? null : _product?.id,
         onPick: (product) {
           setState(() {
-            _productId = product.id;
+            _product = product;
             _customPrice = null; // price override is per product
             final qty = _qty;
             if (qty != null && product.stock > 0 && qty > product.stock) {
@@ -134,8 +137,18 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
     });
   }
 
+  bool _refuseDeleted(Product product) {
+    if (!_productDeleted) return false;
+    showAppToast(
+      context,
+      '⚠ ${product.name} was deleted. Choose another product',
+    );
+    return true;
+  }
+
   Future<void> _submit(Product product) async {
     if (_saving) return;
+    if (_refuseDeleted(product)) return;
     if (_method == PaymentMethod.credit &&
         _customerController.text.trim().isEmpty) {
       showAppToast(context, '⚠ Customer name is required for credit sales');
@@ -223,6 +236,8 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
       if (proceed != true || !mounted) return;
     }
 
+    // Again: the deletion may have arrived while a question was open.
+    if (_refuseDeleted(product)) return;
     setState(() => _saving = true);
     final navigator = Navigator.of(context);
     final customer = _customerController.text.trim();
@@ -308,10 +323,12 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
                     // a spinner that can't resolve; point at the fix.
                     return const _NoProductsState();
                   }
-                  final product = products.firstWhere(
-                    (p) => p.id == _productId,
-                    orElse: () => products.first,
-                  );
+                  final chosen = _product ?? products.first;
+                  final current = products
+                      .where((p) => p.id == chosen.id)
+                      .firstOrNull;
+                  _productDeleted = current == null;
+                  final product = _product = current ?? chosen;
                   return _buildForm(products, product, _qty);
                 },
               ),
@@ -359,11 +376,15 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
                 Row(
                   children: [
                     Text(
-                      '${formatQty(product.stock)} in stock',
+                      _productDeleted
+                          ? 'Deleted'
+                          : '${formatQty(product.stock)} in stock',
                       style: AppText.style(
                         FontWeight.w600,
                         12,
-                        AppColors.positive,
+                        _productDeleted
+                            ? AppColors.negative
+                            : AppColors.positive,
                       ),
                     ),
                     const Icon(

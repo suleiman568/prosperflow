@@ -68,6 +68,7 @@ class _AllDaysScreenState extends State<AllDaysScreen> {
                 ],
               ),
             ),
+            const TotalsNotice(what: 'sales and payments'),
             Expanded(
               child: SyncStateBuilder(
                 builder: (context, sync) {

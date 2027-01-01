@@ -96,6 +96,7 @@ class _StockHistoryScreenState extends State<StockHistoryScreen> {
         child: Column(
           children: [
             _Header(product: product),
+            const TotalsNotice(what: 'sales and payments'),
             if (product == null)
               Container(
                 alignment: Alignment.centerLeft,
@@ -202,6 +203,12 @@ class _EventList extends StatelessWidget {
     return ListView.builder(
       padding: AppShape.screenBody,
       itemCount: events.length + (onShowOlder == null ? 0 : 1),
+      // Rows move down when another phone's sale arrives. Without this each is
+      // built again, and a tap under way is lost.
+      findChildIndexCallback: (key) {
+        final index = events.indexWhere((e) => ValueKey(e.id) == key);
+        return index < 0 ? null : index;
+      },
       itemBuilder: (context, index) {
         if (index == events.length) {
           return Padding(
