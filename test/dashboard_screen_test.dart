@@ -27,8 +27,8 @@ void main() {
 
     // Low stock alert from products at/below threshold.
     expect(find.text('Low Stock Alert'), findsOneWidget);
-    expect(find.text('Vegetable Oil — 3 bottles left'), findsOneWidget);
-    expect(find.text('Bottled Water — 8 packs left'), findsOneWidget);
+    expect(find.text('Vegetable Oil (20L) — 3 bottles left'), findsOneWidget);
+    expect(find.text('Bottled Water (500ml) — 8 packs left'), findsOneWidget);
 
     // Quick actions.
     for (final label in ['Record Sale', 'Products', 'Expenses', 'Reports']) {

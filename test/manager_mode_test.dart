@@ -193,6 +193,32 @@ void main() {
       expect(await store.watchProducts().first, hasLength(3));
     });
 
+    testWidgets('a name question left open past the lock asks again', (
+      tester,
+    ) async {
+      final store = await pump(tester, const ProductsScreen());
+      await chooseFromFirstCard(tester, 'Delete');
+      await typePin(tester, pin);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+
+      await chooseFromFirstCard(tester, 'Edit');
+      await tester.enterText(
+        find.byType(TextField).first,
+        'Vegetable Oil (20L)',
+      );
+      await tester.enterText(find.byType(TextField).at(3), '9500');
+      await tester.tap(find.text('Save Changes'));
+      await tester.pumpAndSettle();
+      await tester.pump(ManagerLock.unlockedFor);
+      await tester.tap(find.text('Save anyway'));
+      await tester.pumpAndSettle();
+      expect(pinDialog, findsOneWidget);
+      expect((await store.watchProducts().first).first.sellPrice, 9200);
+      await typePin(tester, pin);
+      expect((await store.watchProducts().first).first.sellPrice, 9500);
+    });
+
     testWidgets(
       'renaming keeps a price that changed while the sheet was open',
       (tester) async {

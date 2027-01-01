@@ -12,12 +12,14 @@ import '../../widgets/discard_dialog.dart';
 import '../../widgets/app_tab_bar.dart';
 import '../../widgets/header_back_button.dart';
 import '../../widgets/app_toast.dart';
+import '../../widgets/choice_pill.dart';
 import '../../widgets/deletable_card.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/error_state.dart';
 import '../../widgets/filled_input.dart';
 import '../../widgets/pressable.dart';
 import '../../widgets/primary_button.dart';
+import '../../widgets/product_name_fields.dart';
 import '../../widgets/screen_title.dart';
 import '../../widgets/skeleton.dart';
 import '../../widgets/restoring_state.dart';
@@ -422,6 +424,21 @@ Widget? _marginWarning(String buyText, String sellText) {
   );
 }
 
+String? _missingPrice(String buy, String sell) {
+  if (parseAmount(buy) == null) return 'Type the buy price';
+  if (parseAmount(sell) == null) return 'Type the sell price';
+  return null;
+}
+
+/// Says by the save button why nothing was saved: the field itself may be
+/// scrolled out of sight.
+Widget? _notSaved(bool show, String? problem) => !show || problem == null
+    ? null
+    : Padding(
+        padding: const EdgeInsets.only(bottom: AppShape.gapSm),
+        child: SheetError('Not saved. $problem'),
+      );
+
 class _AddProductSheet extends StatefulWidget {
   const _AddProductSheet({required this.onAdd});
 
@@ -432,44 +449,52 @@ class _AddProductSheet extends StatefulWidget {
 }
 
 class _AddProductSheetState extends State<_AddProductSheet> {
-  final _name = TextEditingController();
-  final _unit = TextEditingController();
+  final _naming = ProductNameForm();
   final _buyPrice = TextEditingController();
   final _sellPrice = TextEditingController();
   final _stock = TextEditingController();
+  bool _showMissing = false;
+  bool _saving = false;
 
   @override
   void dispose() {
-    _name.dispose();
-    _unit.dispose();
+    _naming.dispose();
     _buyPrice.dispose();
     _sellPrice.dispose();
     _stock.dispose();
     super.dispose();
   }
 
+  /// What stops the product being saved, or null.
+  String? get _problem =>
+      _naming.problem ??
+      _missingPrice(_buyPrice.text, _sellPrice.text) ??
+      (int.tryParse(_stock.text.trim()) == null
+          ? 'Type the opening stock'
+          : null);
+
   // Normalized so whitespace-only input doesn't count as unsaved work.
   bool get _isDirty =>
-      _name.text.trim().isNotEmpty ||
-      _unit.text.trim().isNotEmpty ||
+      _naming.isDirty ||
       _buyPrice.text.trim().isNotEmpty ||
       _sellPrice.text.trim().isNotEmpty ||
       _stock.text.trim().isNotEmpty;
 
-  void _submit() {
-    final name = _name.text.trim();
-    final unit = _unit.text.trim();
+  Future<void> _submit() async {
+    if (_saving) return;
     final buy = parseAmount(_buyPrice.text);
     final sell = parseAmount(_sellPrice.text);
     final stock = int.tryParse(_stock.text.trim());
-    if (name.isEmpty ||
-        unit.isEmpty ||
-        buy == null ||
-        sell == null ||
-        stock == null) {
-      showAppToast(context, '⚠ Fill in every field to add a product');
+    if (_problem != null || buy == null || sell == null || stock == null) {
+      setState(() => _showMissing = true);
       return;
     }
+    // Read before the question: nothing typed while it opens may slip in.
+    final (name, unit) = (_naming.fullName, _naming.unit);
+    _saving = true;
+    final meant = await confirmSameName(context, name);
+    _saving = false;
+    if (!meant || !mounted) return;
     widget.onAdd(name, unit, stock, buy, sell);
     Navigator.of(context).pop();
   }
@@ -492,18 +517,10 @@ class _AddProductSheetState extends State<_AddProductSheet> {
             children: [
               Text('Add Product', style: AppText.screenTitle),
               const SizedBox(height: AppShape.gapLg),
-              _label('PRODUCT NAME'),
-              FilledInput(
-                hint: 'Palm Oil (25L)',
-                controller: _name,
-                textInputAction: TextInputAction.next,
-              ),
-              const SizedBox(height: AppShape.cardGap),
-              _label('UNIT'),
-              FilledInput(
-                hint: 'bottles',
-                controller: _unit,
-                textInputAction: TextInputAction.next,
+              ProductNameFields(
+                form: _naming,
+                showMissing: _showMissing,
+                onChanged: () => setState(() {}),
               ),
               const SizedBox(height: AppShape.cardGap),
               Row(
@@ -548,9 +565,11 @@ class _AddProductSheetState extends State<_AddProductSheet> {
                 hint: '42',
                 controller: _stock,
                 digitsOnly: true,
+                onChanged: (_) => setState(() {}),
                 textInputAction: TextInputAction.done,
               ),
               const SizedBox(height: 22),
+              ?_notSaved(_showMissing, _problem),
               PrimaryButton(label: 'Add Product', onPressed: _submit),
             ],
           ),
@@ -589,8 +608,7 @@ class _EditProductSheet extends StatefulWidget {
 }
 
 class _EditProductSheetState extends State<_EditProductSheet> {
-  late final _name = TextEditingController(text: widget.product.name);
-  late final _unit = TextEditingController(text: widget.product.unit);
+  late final _naming = ProductNameForm.of(widget.product);
   // Seeded already grouped: input formatters only run on typed edits, so a
   // raw seed would sit ungrouped until the trader touched the field.
   late final _buyPrice = TextEditingController(
@@ -602,12 +620,15 @@ class _EditProductSheetState extends State<_EditProductSheet> {
   late final _threshold = TextEditingController(
     text: '${widget.product.lowStockThreshold}',
   );
+  bool _showMissing = false;
   bool _saving = false;
+
+  /// A question is open over the sheet, and nothing is being saved yet.
+  bool _asking = false;
 
   @override
   void dispose() {
-    _name.dispose();
-    _unit.dispose();
+    _naming.dispose();
     _buyPrice.dispose();
     _sellPrice.dispose();
     _threshold.dispose();
@@ -615,18 +636,13 @@ class _EditProductSheetState extends State<_EditProductSheet> {
   }
 
   Future<void> _submit() async {
-    if (_saving) return;
-    final name = _name.text.trim();
-    final unit = _unit.text.trim();
+    if (_saving || _asking) return;
+    final (name, unit) = (_naming.fullName, _naming.unit);
     final buy = parseAmount(_buyPrice.text);
     final sell = parseAmount(_sellPrice.text);
     final threshold = int.tryParse(_threshold.text.trim());
-    if (name.isEmpty ||
-        unit.isEmpty ||
-        buy == null ||
-        sell == null ||
-        threshold == null) {
-      showAppToast(context, '⚠ Fill in every field to save changes');
+    if (_problem != null || buy == null || sell == null || threshold == null) {
+      setState(() => _showMissing = true);
       return;
     }
     // Only a price change needs the manager; staff can fix a name.
@@ -635,8 +651,20 @@ class _EditProductSheetState extends State<_EditProductSheet> {
     final newBuy = buy == widget.product.buyPrice ? null : buy;
     final newSell = sell == widget.product.sellPrice ? null : sell;
     final priceChanged = newBuy != null || newSell != null;
-    if (priceChanged && !await requireManager(context)) return;
-    if (!mounted || _saving) return;
+    var allowed = false;
+    _asking = true;
+    try {
+      // The PIN comes last, so that an unlock can't run out while the question
+      // about the name is open.
+      allowed =
+          (name == widget.product.name ||
+              await confirmSameName(context, name, except: widget.product)) &&
+          mounted &&
+          (!priceChanged || await requireManager(context));
+    } finally {
+      _asking = false;
+    }
+    if (!allowed || !mounted) return;
     setState(() => _saving = true);
     final navigator = Navigator.of(context);
     try {
@@ -652,11 +680,18 @@ class _EditProductSheetState extends State<_EditProductSheet> {
     navigator.pop();
   }
 
+  /// What stops the changes being saved, or null.
+  String? get _problem =>
+      _naming.problem ??
+      _missingPrice(_buyPrice.text, _sellPrice.text) ??
+      (int.tryParse(_threshold.text.trim()) == null
+          ? 'Type the number to alert you at'
+          : null);
+
   // Compare normalized values against the saved product, so re-typing the
   // same text with stray whitespace (a no-op on save) isn't "dirty".
   bool get _isDirty =>
-      _name.text.trim() != widget.product.name ||
-      _unit.text.trim() != widget.product.unit ||
+      _naming.isDirty ||
       // Money fields carry separators, so compare parsed values — "6,800"
       // and "6800" are the same amount and must not read as an edit.
       parseAmount(_buyPrice.text) != widget.product.buyPrice ||
@@ -692,18 +727,10 @@ class _EditProductSheetState extends State<_EditProductSheet> {
                 style: AppText.cardMeta,
               ),
               const SizedBox(height: AppShape.gapLg),
-              _label('PRODUCT NAME'),
-              FilledInput(
-                hint: 'Palm Oil (25L)',
-                controller: _name,
-                textInputAction: TextInputAction.next,
-              ),
-              const SizedBox(height: AppShape.cardGap),
-              _label('UNIT'),
-              FilledInput(
-                hint: 'bottles',
-                controller: _unit,
-                textInputAction: TextInputAction.next,
+              ProductNameFields(
+                form: _naming,
+                showMissing: _showMissing,
+                onChanged: () => setState(() {}),
               ),
               const SizedBox(height: AppShape.cardGap),
               Row(
@@ -763,6 +790,7 @@ class _EditProductSheetState extends State<_EditProductSheet> {
                 hint: '${Product.defaultLowStockAlert}',
                 controller: _threshold,
                 digitsOnly: true,
+                onChanged: (_) => setState(() {}),
                 textInputAction: TextInputAction.done,
               ),
               const SizedBox(height: 6),
@@ -772,6 +800,7 @@ class _EditProductSheetState extends State<_EditProductSheet> {
                 style: AppText.caption,
               ),
               const SizedBox(height: 22),
+              ?_notSaved(_showMissing, _problem),
               PrimaryButton(
                 label: 'Save Changes',
                 busy: _saving,
