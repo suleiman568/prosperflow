@@ -537,12 +537,7 @@ class _Header extends StatelessWidget {
                   product == null ? 'History' : 'Stock history',
                   overflow: TextOverflow.ellipsis,
                 ),
-                if (product != null)
-                  Text(
-                    product.name,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppText.caption,
-                  ),
+                if (product != null) Text(product.name, style: AppText.caption),
               ],
             ),
           ),

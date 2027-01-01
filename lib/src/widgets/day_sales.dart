@@ -236,11 +236,7 @@ class _ProductGroupCard extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          group.productName,
-                          style: AppText.listTitle,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                        Text(group.productName, style: AppText.listTitle),
                         const SizedBox(height: 2),
                         Text(
                           '${formatQty(group.qty)} sold · '

@@ -359,8 +359,8 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
               children: [
                 Expanded(
                   child: Text(
+                    // Wraps: the size is at the end of the name.
                     product.name,
-                    overflow: TextOverflow.ellipsis,
                     style: AppText.style(
                       FontWeight.w700,
                       14,

@@ -257,12 +257,7 @@ class _PaymentSheetState extends State<_PaymentSheet> {
                                 overflow: TextOverflow.ellipsis,
                                 style: AppText.cardTitle,
                               ),
-                              Text(
-                                widget.detail,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: AppText.cardMeta,
-                              ),
+                              Text(widget.detail, style: AppText.cardMeta),
                             ],
                           ),
                         ),

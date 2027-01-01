@@ -170,7 +170,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      // Name, unit, buy, sell, alert — nothing to type a stock into.
+      // Name, size, buy, sell, alert — nothing to type a stock into.
       expect(sheetFields(), findsNWidgets(5));
       for (final field in sheetFields().evaluate()) {
         expect(
@@ -223,10 +223,12 @@ void main() {
       await tester.tap(find.bySemanticsLabel('Add product').first);
       await tester.pumpAndSettle();
       await tester.enterText(sheetFields().at(0), 'Rice (50kg)');
-      await tester.enterText(sheetFields().at(1), 'bags');
-      await tester.enterText(sheetFields().at(2), '60000');
-      await tester.enterText(sheetFields().at(3), '68000');
-      await tester.enterText(sheetFields().at(4), '12');
+      await tester.tap(find.text('Other'));
+      await tester.pump();
+      await tester.enterText(find.byKey(const Key('product-unit')), 'bags');
+      await tester.enterText(sheetFields().at(3), '60000');
+      await tester.enterText(sheetFields().at(4), '68000');
+      await tester.enterText(sheetFields().at(5), '12');
       await tester.tap(find.widgetWithText(PrimaryButton, 'Add Product'));
       await tester.pumpAndSettle();
 

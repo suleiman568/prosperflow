@@ -33,10 +33,12 @@ void main() {
     expect(find.text('Add Product'), findsNWidgets(2)); // title + button
 
     await tester.enterText(
-      find.widgetWithText(TextField, 'Palm Oil (25L)'),
+      find.byKey(const Key('product-name')),
       'Garri (paint)',
     );
-    await tester.enterText(find.widgetWithText(TextField, 'bottles'), 'paints');
+    await tester.tap(find.text('Other'));
+    await tester.pump();
+    await tester.enterText(find.byKey(const Key('product-unit')), 'paints');
     await tester.enterText(find.widgetWithText(TextField, '6,800'), '1500');
     await tester.enterText(find.widgetWithText(TextField, '9,200'), '2200');
     await tester.enterText(find.widgetWithText(TextField, '42'), '30');
@@ -48,7 +50,7 @@ void main() {
     expect(find.text('₦1,500 → ₦2,200'), findsOneWidget);
   });
 
-  testWidgets('incomplete Add Product form is rejected with a toast', (
+  testWidgets('incomplete Add Product form is rejected, and says why', (
     tester,
   ) async {
     usePhoneSurface(tester);
@@ -60,7 +62,10 @@ void main() {
     await tester.tap(find.byType(PrimaryButton));
     await tester.pump();
 
-    expect(find.byType(SnackBar), findsOneWidget);
+    expect(
+      find.text('⚠ Not saved. Scroll up and type the name'),
+      findsOneWidget,
+    );
     expect(find.text('PRODUCT NAME'), findsOneWidget); // sheet stays open
   });
 
