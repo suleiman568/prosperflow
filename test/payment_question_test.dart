@@ -30,6 +30,16 @@ class _SlowCredits extends MemoryStore {
       Stream.fromFuture(Completer<List<Credit>>().future);
 }
 
+/// Can't read what is left once a payment is saved.
+class _UnreadableBalance extends MemoryStore {
+  _UnreadableBalance()
+    : super(products: fixtureProducts, credits: fixtureCredits);
+
+  @override
+  Stream<List<Credit>> watchOwedCredits() =>
+      Stream.error(Exception('read failed'));
+}
+
 /// What a sale would have changed: stock, sales, and what is owed.
 Future<(double, int, int)> _figures(MemoryStore store) async => (
   (await store.watchProducts().first).firstWhere((p) => p.id == palm.id).stock,
@@ -224,6 +234,23 @@ void main() {
     await open(tester, using: store);
     expect(find.byType(ReceiptScreen), findsOneWidget);
     expect((await store.watchTodayStats().first).count, 1);
+  });
+
+  testWidgets('a saved payment closes the sale though the balance is unread', (
+    tester,
+  ) async {
+    final store = _UnreadableBalance();
+    await open(tester, using: store);
+    await sayPayment(tester);
+    await tester.tap(find.text('All of it'));
+    await tester.pump();
+    await tester.tap(find.text('Save payment'));
+    await tester.pumpAndSettle();
+    expect(find.byType(RecordSaleScreen), findsNothing);
+    expect(
+      find.text('✅ ₦18,400 received from Chioma Ojo. No sale was saved'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('nobody is asked who owes nothing', (tester) async {

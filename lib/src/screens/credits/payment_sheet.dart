@@ -57,16 +57,26 @@ Future<bool> showRecordPayment(
   if (paid == null) return false;
   final (received, by) = paid;
   // Read again: another phone's payment may have arrived meanwhile.
-  final left = (await store.watchOwedCredits().first)
-      .where((c) => ids.contains(c.saleId))
-      .fold(0, (sum, c) => sum + c.balance);
+  // It is saved whether or not this can be read.
+  int? left;
+  try {
+    left = (await store.watchOwedCredits().first)
+        .where((c) => ids.contains(c.saleId))
+        .fold<int>(0, (sum, c) => sum + c.balance);
+  } catch (_) {
+    left = null;
+  }
   if (!context.mounted) return true;
   AppHaptics.success();
   showAppToast(
     context,
     '✅ ${formatNaira(received)} received from $customer'
-    '${by == PaymentMethod.cash ? '' : ' by ${paymentMethodLabel(by)}'}. '
-    '${left > 0 ? '${formatNaira(left)} left' : 'Fully paid'}'
+    '${by == PaymentMethod.cash ? '' : ' by ${paymentMethodLabel(by)}'}'
+    '${left == null
+        ? ''
+        : left > 0
+        ? '. ${formatNaira(left)} left'
+        : '. Fully paid'}'
     '${note == null ? '' : '. $note'}',
   );
   return true;
