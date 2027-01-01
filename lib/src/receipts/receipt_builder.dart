@@ -2,6 +2,7 @@
 /// web preview print identical receipts.
 library;
 
+import '../data/baskets.dart';
 import '../data/models.dart';
 import 'receipt_number.dart';
 
@@ -36,12 +37,6 @@ Receipt receiptFromSales({
   final onCredit = ordered
       .where((s) => s.method == PaymentMethod.credit)
       .firstOrNull;
-  final paidBy = <PaymentMethod, int>{};
-  for (final sale in ordered) {
-    for (final MapEntry(:key, :value) in sale.paidBy.entries) {
-      paidBy[key] = (paidBy[key] ?? 0) + value;
-    }
-  }
   return Receipt(
     id: id,
     number: number,
@@ -49,12 +44,8 @@ Receipt receiptFromSales({
     method: (onCredit ?? first).method,
     customerName: (onCredit ?? first).customerName,
     amountPaid: ordered.fold(0, (sum, sale) => sum + _paidOn(sale)),
-    paidNowMethod:
-        ordered.where((s) => s.paidNow > 0).firstOrNull?.paidNowMethod ??
-        paidBy.keys.firstOrNull ??
-        PaymentMethod.cash,
     paidLater: paidLater,
-    paidBy: paidBy,
+    paidBy: addByMethod(ordered.map(_paidByOn)),
     arriving: arriving,
     lines: [for (final sale in ordered) lineOf(sale)],
   );
@@ -72,11 +63,13 @@ Receipt legacyReceipt(Sale sale, {int paidLater = 0}) => Receipt(
   method: sale.method,
   customerName: sale.customerName,
   amountPaid: _paidOn(sale),
-  paidNowMethod: sale.paidNowMethod,
   paidLater: paidLater,
-  paidBy: sale.paidBy,
+  paidBy: _paidByOn(sale),
   lines: [lineOf(sale)],
 );
+
+Map<PaymentMethod, int> _paidByOn(Sale sale) =>
+    sale.method == PaymentMethod.credit ? sale.paidNowBy : sale.paidBy;
 
 /// What was paid when the sale was made.
 int _paidOn(Sale sale) =>

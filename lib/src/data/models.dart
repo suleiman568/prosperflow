@@ -19,6 +19,10 @@ String paymentMethodLabel(PaymentMethod method) => switch (method) {
   PaymentMethod.credit => 'Credit',
 };
 
+/// "Cash + Transfer", for money that came in more than one way.
+String paymentMethodsLabel(Iterable<PaymentMethod> methods) =>
+    methods.map(paymentMethodLabel).join(' + ');
+
 enum Fulfilment { walkIn, delivery }
 
 enum ExpenseCategory { delivery, stock, rent, transport, other }
@@ -266,6 +270,7 @@ class Sale {
     this.paidNowMethod = PaymentMethod.cash,
     this.secondMethod,
     this.secondAmount = 0,
+    this.paidNowSplit,
   });
 
   final String id;
@@ -326,7 +331,16 @@ class Sale {
           if (secondPaid > 0) secondMethod!: secondPaid,
         };
 
-  Sale withPaidNow(int paidNow, PaymentMethod paidNowMethod) => Sale(
+  /// [paidNow] by method when some of it came from a product deleted from the
+  /// same basket, which can have been paid another way; null otherwise.
+  final Map<PaymentMethod, int>? paidNowSplit;
+
+  /// [paidNow] by how it was paid.
+  Map<PaymentMethod, int> get paidNowBy =>
+      paidNowSplit ?? {if (paidNow > 0) paidNowMethod: paidNow};
+
+  /// This sale with [amount] more paid when it was sold, [by] that method.
+  Sale withMorePaidNow(int amount, PaymentMethod by) => Sale(
     id: id,
     productId: productId,
     productName: productName,
@@ -341,10 +355,11 @@ class Sale {
     location: location,
     soldAt: soldAt,
     receiptId: receiptId,
-    paidNow: paidNow,
+    paidNow: paidNow + amount,
     paidNowMethod: paidNowMethod,
     secondMethod: secondMethod,
     secondAmount: secondAmount,
+    paidNowSplit: {...paidNowBy, by: (paidNowBy[by] ?? 0) + amount},
   );
 
   /// What the product normally sold for at the time of this sale.
@@ -433,6 +448,7 @@ class Credit {
     required this.amount,
     this.paidNow = 0,
     this.paidNowMethod = PaymentMethod.cash,
+    this.paidNowSplit,
     required this.product,
     required this.status,
     required this.soldAt,
@@ -456,6 +472,14 @@ class Credit {
   /// Taken at the till when the sale was made, and not part of [amount].
   final int paidNow;
   final PaymentMethod paidNowMethod;
+
+  /// [paidNow] by method on a basket, whose products can have been paid in
+  /// different ways; null otherwise.
+  final Map<PaymentMethod, int>? paidNowSplit;
+
+  /// [paidNow] by how it was paid.
+  Map<PaymentMethod, int> get paidNowBy =>
+      paidNowSplit ?? {if (paidNow > 0) paidNowMethod: paidNow};
 
   /// Display line, e.g. "Palm Oil (25L) × 2" or "Mangyada 75cl × 0.5".
   final String product;
@@ -570,6 +594,7 @@ class SaleHistoryEntry {
     required this.method,
     this.secondMethod,
     this.owed = 0,
+    this.basketOwed = false,
   });
 
   /// The sale itself, so its receipt can be opened from history.
@@ -596,8 +621,13 @@ class SaleHistoryEntry {
   /// Still owed on a credit sale; zero for any other.
   final int owed;
 
+  /// Whether the basket it is on is still owed. Its own share of that can
+  /// round down to nothing.
+  final bool basketOwed;
+
   /// A credit sale with nothing left to pay.
-  bool get collected => method == PaymentMethod.credit && owed == 0;
+  bool get collected =>
+      method == PaymentMethod.credit && owed == 0 && !basketOwed;
 }
 
 /// One product's sales for the day, expandable into [entries].
@@ -721,7 +751,6 @@ class Receipt {
     required this.method,
     this.customerName,
     required this.amountPaid,
-    this.paidNowMethod = PaymentMethod.cash,
     this.paidLater = 0,
     required this.paidBy,
     this.arriving,
@@ -742,13 +771,10 @@ class Receipt {
   /// when the goods were taken.
   final int amountPaid;
 
-  /// How [amountPaid] was paid on a credit sale.
-  final PaymentMethod paidNowMethod;
-
   /// Paid on a credit sale since then.
   final int paidLater;
 
-  /// [amountPaid] by how it was paid, on a sale that was not on credit.
+  /// [amountPaid] by how it was paid.
   final Map<PaymentMethod, int> paidBy;
 
   /// Set while some of a basket's products have not reached this phone yet. Its

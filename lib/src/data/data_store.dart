@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import '../utils/dates.dart';
 import '../utils/naira.dart';
+import '../utils/plural.dart';
 import '../utils/qty.dart';
 import 'baskets.dart';
 import 'models.dart';
@@ -63,6 +64,7 @@ class DayReport {
     required this.createdAt,
     required this.business,
     required this.backedUp,
+    this.arriving = 0,
     required this.expenses,
     required this.creditSales,
     required this.creditPayments,
@@ -80,6 +82,9 @@ class DayReport {
   /// Whether nothing on this phone is still waiting to reach the server, or
   /// was refused by it. Says nothing about the trader's other phones.
   final bool backedUp;
+
+  /// How many baskets were only partly here; see [DataStore.watchArriving].
+  final int arriving;
 
   // The lists are oldest first, as the day went.
 
@@ -129,6 +134,8 @@ class ExportBundle {
     required this.sales,
     required this.expenses,
     required this.owed,
+    required this.unpaid,
+    this.arriving = 0,
     required this.creditPayments,
     required this.report,
   });
@@ -145,11 +152,23 @@ class ExportBundle {
   /// What is left to pay on each credit sale in [sales]; see [owedBySale].
   final Map<String, int> owed;
 
+  /// See [unpaidSales].
+  final Set<String> unpaid;
+
+  /// How many baskets were only partly here; see [DataStore.watchArriving].
+  final int arriving;
+
   /// Payments made in the period, newest first, whenever the sale was.
   final List<CreditPaymentEntry> creditPayments;
 
   /// Still owed on [sale] now; zero unless it was on credit.
   int owedOn(Sale sale) => owed[sale.id] ?? 0;
+
+  /// Whether the debt [sale] is on was paid off.
+  bool collected(Sale sale) =>
+      sale.method == PaymentMethod.credit &&
+      owedOn(sale) == 0 &&
+      !unpaid.contains(sale.id);
 
   /// The same aggregates the Reports screen shows for [period].
   final ReportData report;
@@ -705,6 +724,7 @@ ExportBundle buildExportBundle({
   required List<Sale> sales,
   required List<Expense> expenses,
   required List<Credit> credits,
+  int arriving = 0,
   required DateTime now,
 }) {
   final since = periodStart(period, now);
@@ -725,6 +745,8 @@ ExportBundle buildExportBundle({
     sales: periodSales,
     expenses: periodExpenses,
     owed: owedBySale(periodSales, credits),
+    unpaid: unpaidSales(credits),
+    arriving: arriving,
     creditPayments: creditPaymentsAfter(credits, since),
     report: buildReport(
       sales: periodSales,
@@ -823,6 +845,7 @@ DayReport buildDayReport({
   required DateTime now,
   required BusinessProfile? business,
   required bool backedUp,
+  int arriving = 0,
   required List<Sale> sales,
   required List<Expense> expenses,
   required List<Credit> credits,
@@ -851,6 +874,7 @@ DayReport buildDayReport({
     createdAt: now,
     business: business,
     backedUp: backedUp,
+    arriving: arriving,
     expenses: expenses.where((e) => within(e.spentOn)).toList()
       ..sort((a, b) => a.spentOn.compareTo(b.spentOn)),
     creditSales:
@@ -919,6 +943,7 @@ TodayHistory _salesHistory({
   required List<CreditPaymentEntry> payments,
 }) {
   final owed = owedBySale(sales, credits);
+  final unpaid = unpaidSales(credits);
   final sorted = sales.toList()..sort((a, b) => b.soldAt.compareTo(a.soldAt));
 
   final byProduct = <String, List<Sale>>{};
@@ -956,6 +981,7 @@ TodayHistory _salesHistory({
               method: sale.paidBy.keys.firstOrNull ?? sale.method,
               secondMethod: sale.paidBy.keys.skip(1).firstOrNull,
               owed: owed[sale.id] ?? 0,
+              basketOwed: unpaid.contains(sale.id),
             ),
         ],
       ),
@@ -980,6 +1006,11 @@ Map<PaymentMethod, int> _byMethod(Iterable<(PaymentMethod, int)> amounts) {
   }
   return sums;
 }
+
+/// Goes on anything shared while [baskets] sales are only partly here.
+String arrivingNote(int baskets) =>
+    '${countNoun(baskets, 'sale')} still arriving from another phone. '
+    'These totals may be too low.';
 
 /// "₦20,000 cash", "₦9,000 transfer".
 List<String> describeByMethod(Map<PaymentMethod, int> sums) => [
@@ -1057,7 +1088,8 @@ ReportData buildReport({
       (payment.method, payment.amount),
     for (final sale in sales)
       if (sale.method == PaymentMethod.credit && sale.paidNow > 0)
-        (sale.paidNowMethod, sale.paidNow),
+        for (final MapEntry(:key, :value) in sale.paidNowBy.entries)
+          (key, value),
   ]);
   for (final sale in sales) {
     add(PaymentMethod.credit, owed[sale.id] ?? 0);

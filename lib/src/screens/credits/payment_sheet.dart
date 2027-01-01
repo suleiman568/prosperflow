@@ -59,10 +59,12 @@ Future<bool> showRecordPayment(
   // Read again: another phone's payment may have arrived meanwhile.
   // It is saved whether or not this can be read.
   int? left;
+  var arriving = false;
   try {
     left = (await store.watchOwedCredits().first)
         .where((c) => c.saleIds.any(ids.contains))
         .fold<int>(0, (sum, c) => sum + c.balance);
+    arriving = await store.watchArriving().first > 0;
   } catch (_) {
     left = null;
   }
@@ -76,6 +78,9 @@ Future<bool> showRecordPayment(
         ? ''
         : left > 0
         ? '. ${formatNaira(left)} left'
+        // More of what they bought may still be on its way here.
+        : arriving
+        ? '. Nothing more owed on this phone yet'
         : '. Fully paid'}'
     '${note == null ? '' : '. $note'}',
   );

@@ -156,6 +156,14 @@ class _DayReportPdf {
             decoration: pw.BoxDecoration(border: pw.Border.all(width: 1.2)),
             child: pw.Text('Not fully backed up', style: _bold),
           ),
+        if (report.arriving > 0)
+          pw.Container(
+            width: double.infinity,
+            margin: pw.EdgeInsets.only(bottom: size * 0.4),
+            padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: pw.BoxDecoration(border: pw.Border.all(width: 1.2)),
+            child: pw.Text(arrivingNote(report.arriving), style: _bold),
+          ),
         pw.Text(
           'This report is from one phone. Sales on another phone that has not '
           'synced yet are not included.',

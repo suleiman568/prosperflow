@@ -23,6 +23,8 @@ String _methodLabel(SaleHistoryEntry entry) {
   if (entry.method == PaymentMethod.credit) {
     return entry.collected
         ? 'Credit → Collected'
+        : entry.owed == 0
+        ? 'Credit, still owed'
         : 'Credit, ${formatNaira(entry.owed)} owed';
   }
   return switch (entry.method) {

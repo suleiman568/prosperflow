@@ -123,7 +123,11 @@ Future<Uint8List> buildReportPdf(
             ),
           ],
         ),
-        for (final note in [?costNote, ?stockNote]) ...[
+        for (final note in [
+          if (bundle.arriving > 0) arrivingNote(bundle.arriving),
+          ?costNote,
+          ?stockNote,
+        ]) ...[
           pw.SizedBox(height: 4),
           pw.Text(note, style: const pw.TextStyle(fontSize: 8, color: grey)),
         ],
@@ -156,7 +160,9 @@ Future<Uint8List> buildReportPdf(
         ],
         pw.SizedBox(height: 14),
         pw.Text(
-          'Sales (${bundle.sales.length})',
+          bundle.sales.length == bundle.report.salesCount
+              ? 'Sales (${bundle.sales.length})'
+              : 'Sales, one row per product (${bundle.sales.length})',
           style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold),
         ),
         pw.SizedBox(height: 4),
@@ -189,8 +195,10 @@ Future<Uint8List> buildReportPdf(
                   formatNaira(sale.total),
                   profitText(sale.profit),
                   sale.method == PaymentMethod.credit
-                      ? (bundle.owedOn(sale) == 0
+                      ? (bundle.collected(sale)
                             ? 'credit (collected)'
+                            : bundle.owedOn(sale) == 0
+                            ? 'credit (still owed)'
                             : 'credit (${formatNaira(bundle.owedOn(sale))} owed)')
                       : sale.paidBy.length > 1
                       ? [

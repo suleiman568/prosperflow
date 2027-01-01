@@ -550,14 +550,14 @@ class AppDatabase extends _$AppDatabase {
       }
       if (from < 15) {
         // v15: many products on one receipt, and two ways of paying.
-        // From below v8 and v9 the steps above already added these.
+        // From below v8 the rebuild above already added these two.
         if (from >= 8) {
           await _addColumnIfMissing(m, sales, sales.secondMethod);
           await _addColumnIfMissing(m, sales, sales.secondAmount);
         }
-        if (from >= 9) {
-          await _addColumnIfMissing(m, receipts, receipts.itemCount);
-        }
+        // Whatever the version: v9 leaves alone a receipts table that a newer
+        // build, or an upgrade cut short, had already made without this.
+        await _addColumnIfMissing(m, receipts, receipts.itemCount);
         // Fetch sales and receipts from the beginning once, as for v13.
         await customStatement(
           "DELETE FROM meta WHERE key LIKE 'cursor:%:sale' "

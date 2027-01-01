@@ -5,7 +5,6 @@ import 'package:uuid/uuid.dart';
 
 import '../utils/qty.dart';
 import '../utils/streams.dart';
-import 'customers.dart';
 import 'baskets.dart';
 import 'data_store.dart';
 import 'models.dart';
@@ -64,6 +63,7 @@ class MemoryStore implements DataStore {
       _money.clear();
       _saleChanges.clear();
       _deletedSales.clear();
+      _deletedCredits.clear();
       _managerPinHash = null;
       _pinAttempts = PinAttempts.none;
     }
@@ -122,7 +122,17 @@ class MemoryStore implements DataStore {
     sales: {for (final s in keepPaidNow(_sales, _deletedCreditSales)) s.id: s},
     deleted: [
       for (final sale in _deletedCreditSales)
-        (sale: sale, payments: _paymentsOn(sale.id)),
+        (
+          sale: sale,
+          payments:
+              _deletedCredits[sale.id]
+                  ?.copyWith(
+                    amount: sale.total - sale.paidNow,
+                    recorded: _paymentsOn(sale.id),
+                  )
+                  .payments ??
+              _paymentsOn(sale.id),
+        ),
     ],
   );
 
@@ -337,6 +347,9 @@ class MemoryStore implements DataStore {
   /// history.
   final _deletedSales = <Sale>[];
 
+  /// Their credits by sale id: an old "Mark as Paid" is only on those.
+  final _deletedCredits = <String, Credit>{};
+
   void _moveStock(String productId, double delta) {
     final index = _products.indexWhere((p) => p.id == productId);
     if (index == -1) return;
@@ -473,7 +486,9 @@ class MemoryStore implements DataStore {
     final sale = _sales.removeAt(index);
     _deletedSales.add(sale);
     _saleChanges[saleId] = DateTime.now();
-    _credits.removeWhere((c) => c.saleId == saleId);
+    final credit = _credits.where((c) => c.saleId == saleId).firstOrNull;
+    if (credit != null) _deletedCredits[saleId] = credit;
+    _credits.remove(credit);
     _moveStock(sale.productId, sale.qty);
     _notify();
   }
@@ -707,23 +722,29 @@ class MemoryStore implements DataStore {
     PaymentMethod method = PaymentMethod.cash,
   }) async {
     checkPaidBy(method);
-    final debts = oldestFirst([
-      for (final id in saleIds.toSet()) _creditOf(id),
-    ]);
+    final debts = debtsOn(_debts(), saleIds.toSet());
     checkPayment(amount, debts.fold(0, (sum, c) => sum + c.balance));
     final now = DateTime.now();
-    for (final (credit, share) in spreadPayment(debts, amount)) {
-      _payments.add(
-        CreditPayment(
-          id: _uuid.v4(),
-          saleId: credit.saleId,
-          amount: share,
-          method: method,
-          phone: _phoneName,
-          paidAt: now,
-        ),
-      );
-      _logMoney(MoneyEventKind.creditPaid, share, credit.customerName, now);
+    for (final (debt, lines) in spreadOverProducts(
+      debts,
+      _liveCredits(),
+      amount,
+    )) {
+      var received = 0;
+      for (final (credit, share) in lines) {
+        _payments.add(
+          CreditPayment(
+            id: _uuid.v4(),
+            saleId: credit.saleId,
+            amount: share,
+            method: method,
+            phone: _phoneName,
+            paidAt: now,
+          ),
+        );
+        received += share;
+      }
+      _logMoney(MoneyEventKind.creditPaid, received, debt.customerName, now);
     }
     _notify();
   }

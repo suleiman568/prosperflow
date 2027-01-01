@@ -82,7 +82,7 @@ class ReceiptView extends StatelessWidget {
               if (r.isCredit) ...[
                 _SumRow(
                   label: r.amountPaid > 0
-                      ? 'Paid now · ${paymentMethodLabel(r.paidNowMethod)}'
+                      ? 'Paid now · ${paymentMethodsLabel(r.paidBy.keys)}'
                       : 'Paid now',
                   amount: formatNaira(r.amountPaid),
                 ),

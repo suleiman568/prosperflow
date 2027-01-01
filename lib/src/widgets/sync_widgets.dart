@@ -65,8 +65,9 @@ class TotalsNotice extends StatelessWidget {
   final String what;
 
   @override
-  Widget build(BuildContext context) =>
-      Column(children: [_behind(), const _ArrivingNotice()]);
+  Widget build(BuildContext context) => Column(
+    children: [_behind(), if (what != 'expenses') const _ArrivingNotice()],
+  );
 
   Widget _behind() => SyncStateBuilder(
     builder: (context, state) {
@@ -125,8 +126,8 @@ class _ArrivingNoticeState extends State<_ArrivingNotice> {
       return _NoticeBand(
         lead:
             '⏳ ${countNoun(sales, 'sale')} '
-            '${sales == 1 ? 'is' : 'are'} still arriving.',
-        detail: 'Some products are not here yet, so totals may change.',
+            '${sales == 1 ? 'is' : 'are'} still arriving from another phone.',
+        detail: 'Totals can change until all of it is here.',
       );
     },
   );

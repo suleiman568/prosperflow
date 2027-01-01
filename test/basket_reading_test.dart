@@ -416,6 +416,179 @@ void main() {
     });
   });
 
+  group('a product taken off', () {
+    Future<Map<PaymentMethod, int>> received(DataStore store) async => {
+      for (final b
+          in (await store.watchReport(ReportPeriod.week).first).paymentBuckets)
+        if (b.method != PaymentMethod.credit && b.amount > 0)
+          b.method: b.amount,
+    };
+
+    test('leaves its money under the way it was paid, in any order', () async {
+      final basket = _Basket([
+        _line(1, 3000, paidNow: 500),
+        _line(1, 3000, paidNow: 700),
+        _line(1, 3000),
+      ], method: PaymentMethod.credit);
+      const right = {PaymentMethod.cash: 500, PaymentMethod.transfer: 700};
+      for (final store in await _stores([basket])) {
+        await store.updateSale(
+          saleId: _id(1),
+          qty: 1,
+          unitPrice: 3000,
+          method: PaymentMethod.credit,
+          paidNowMethod: PaymentMethod.transfer,
+        );
+        expect(await received(store), right);
+        final debt = (await store.watchCredits().first).single;
+        expect(debt.paidNowBy, right);
+        for (final id in [_id(1), _id(0)]) {
+          await store.deleteSale(id);
+          expect(await received(store), right);
+          await _expectOwed(store, 9000 - 1200 - (id == _id(1) ? 3000 : 6000));
+        }
+      }
+      expect((await _drift.receipt('r1'))!.paidBy, right);
+    });
+
+    test('keeps an older build\'s "Mark as Paid" counted', () async {
+      final basket = _Basket([
+        _line(1, 1000),
+        _line(1, 3000),
+      ], method: PaymentMethod.credit);
+      await _stores([basket]);
+      await _pull('credit', [
+        basket.credit(0)
+          ..['status'] = 'paid'
+          ..['paid_at'] = _soldAt.toUtc().toIso8601String(),
+      ]);
+      final marked = basket._credit(0);
+      final memory = MemoryStore(
+        sales: [basket._sale(0), basket._sale(1)],
+        credits: [
+          Credit(
+            saleId: marked.saleId,
+            customerName: marked.customerName,
+            amount: marked.amount,
+            product: marked.product,
+            status: CreditStatus.paid,
+            soldAt: marked.soldAt,
+            paidAt: _soldAt,
+          ),
+          basket._credit(1),
+        ],
+      );
+      for (final store in [_drift, memory]) {
+        await _expectOwed(store, 3000);
+        await store.deleteSale(_id(0));
+        await _expectOwed(store, 2000);
+        expect(await _received(store), 1000);
+      }
+    });
+
+    test(
+      'a payment never puts more on its basket than is owed on it',
+      () async {
+        // ₦1,000 twice, ₦500 paid at the till on the one taken off.
+        final basket = _Basket([
+          _line(1, 1000, paidNow: 500),
+          _line(1, 1000),
+        ], method: PaymentMethod.credit);
+        final newer = _Basket(
+          [_line(1, 1000)],
+          method: PaymentMethod.credit,
+          receiptId: 'r2',
+          from: 2,
+        );
+        for (final store in await _stores([basket, newer])) {
+          await store.deleteSale(_id(0));
+          await _expectOwed(store, 1500);
+          // The product taken off is still asked for: the sheet was open.
+          await store.recordPayment([_id(0), _id(1), _id(2)], 1500);
+          for (final credit in await store.watchCredits().first) {
+            expect((credit.balance, credit.overpaid), (0, 0));
+          }
+        }
+      },
+    );
+  });
+
+  test('one payment on a basket is one line in the history', () async {
+    final basket = _creditBasket;
+    for (final store in await _stores([basket])) {
+      await store.recordPayment([for (var i = 0; i < 3; i++) _id(i)], 2500);
+      final events = await store.watchMoneyHistory(limit: 10).first;
+      expect(events.single.amount, 2500);
+    }
+  });
+
+  test('no product says collected while its basket is owed', () async {
+    final basket = _Basket([
+      _line(1, 10000),
+      _line(1, 50),
+    ], method: PaymentMethod.credit);
+    for (final store in await _stores([basket])) {
+      await store.recordPayment([_id(0), _id(1)], 9990);
+      Future<Set<bool>> collected() async => {
+        for (final group in (await store.watchDay(_soldAt).first).sales.groups)
+          for (final entry in group.entries) entry.collected,
+      };
+      expect(await collected(), {false});
+      final export = await store.exportBundle(ReportPeriod.week);
+      expect(export.sales.any(export.collected), isFalse);
+      await store.recordPayment([_id(0), _id(1)], 60);
+      expect(await collected(), {true});
+    }
+  });
+
+  test('what is shared while a basket is arriving says its totals are too '
+      'low', () async {
+    final basket = _Basket([for (var i = 0; i < 3; i++) _line(1, 1000)]);
+    await _products(3);
+    await _pull('receipt', [basket.receipt]);
+    await _pull('sale', [basket.sale(0), basket.sale(1)]);
+    final day = await buildDayReportPdf(
+      await _drift.dayReport(_soldAt),
+      fonts: testPdfFonts(),
+    );
+    final bundle = await _drift.exportBundle(ReportPeriod.week);
+    final report = await buildReportPdf(bundle, fonts: testPdfFonts());
+    for (final text in [
+      pdfPages(day).join(' '),
+      pdfPages(report).join(' '),
+      buildReportCsv(bundle),
+    ]) {
+      expect(text, contains('1 sale still arriving'));
+    }
+    expect(pdfPages(report).join(' '), contains('one row per product (2)'));
+
+    await _pull('sale', [basket.sale(2)]);
+    final whole = await _drift.exportBundle(ReportPeriod.week);
+    expect(buildReportCsv(whole), isNot(contains('still arriving')));
+  });
+
+  test('a change landing while an export or a receipt is read never mixes '
+      'with it', () async {
+    final basket = _Basket([
+      _line(1, 1000, paidNow: 500),
+      _line(1, 1000),
+    ], method: PaymentMethod.credit);
+    await _stores([basket]);
+    final reads = [
+      for (var i = 0; i < 3; i++) _drift.exportBundle(ReportPeriod.week),
+    ];
+    final receipt = _drift.receipt('r1');
+    final change = _pull('sale', [basket.sale(0, deleted: true)]);
+    for (final read in reads) {
+      final bundle = await read;
+      expect(bundle.report.fromCredit, {
+        PaymentMethod.cash: 500,
+      }, reason: '${bundle.sales.length} products');
+    }
+    expect((await receipt)!.amountPaid, 500);
+    await change;
+  });
+
   test('the ways two phones can change a basket always add up', () async {
     final random = Random(11);
     for (var run = 0; run < 25; run++) {
@@ -590,7 +763,10 @@ void main() {
         store: _ArrivingStore(),
       );
       await tester.pumpAndSettle();
-      expect(find.textContaining('1 sale is still arriving'), findsOneWidget);
+      expect(
+        find.textContaining('1 sale is still arriving from another phone'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('a customer page shows the basket once, and its payments '

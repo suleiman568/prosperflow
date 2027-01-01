@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
-import 'customers.dart';
 import 'baskets.dart';
 import 'data_store.dart';
 import 'db/app_database.dart';
@@ -1241,7 +1240,7 @@ class DriftStore implements DataStore {
   }
 
   @override
-  Future<Receipt?> receipt(String receiptId) async {
+  Future<Receipt?> receipt(String receiptId) => db.transaction(() async {
     final row = await (db.select(
       db.receipts,
     )..where((r) => r.id.equals(receiptId))).getSingleOrNull();
@@ -1258,7 +1257,7 @@ class DriftStore implements DataStore {
       paidLater: debts.credits.fold(0, (sum, c) => sum + c.paid),
       arriving: arriving.firstOrNull,
     );
-  }
+  });
 
   @override
   Future<Receipt?> receiptForSale(String saleId) async {
@@ -1486,6 +1485,9 @@ class DriftStore implements DataStore {
   Stream<List<Credit>> watchOwedCredits() =>
       watchCredits().map((credits) => credits.where((c) => !c.isPaid).toList());
 
+  // What is read in several steps is read in one transaction: a pull landing
+  // between two of them would count a sale twice, or not at all.
+
   /// What customers owe, a basket being one debt, newest sale first; and the
   /// deleted credit sales, for [keepPaidNow]. Only [receiptId]'s when given.
   ///
@@ -1493,18 +1495,32 @@ class DriftStore implements DataStore {
   /// has a credit row of its own.
   Future<({List<Credit> credits, List<Sale> deleted})> _loadDebts({
     String? receiptId,
-  }) async {
-    final query = db.select(db.sales)
-      ..where(
-        (s) =>
-            s.deleted.equals(true) &
-            s.method.equalsValue(PaymentMethod.credit) &
-            s.receiptId.isNotNull(),
-      );
-    if (receiptId != null) query.where((s) => s.receiptId.equals(receiptId));
-    // Without their products' names, which are not used here.
-    final deleted = [for (final row in await query.get()) _sale(row, const {})];
+  }) => db.transaction(() async {
     final recorded = await _recordedPayments();
+    final query =
+        db.select(db.sales).join([
+          leftOuterJoin(db.credits, db.credits.saleId.equalsExp(db.sales.id)),
+        ])..where(
+          db.sales.deleted.equals(true) &
+              db.sales.method.equalsValue(PaymentMethod.credit) &
+              db.sales.receiptId.isNotNull(),
+        );
+    if (receiptId != null) query.where(db.sales.receiptId.equals(receiptId));
+    final deleted = <DeletedCredit>[];
+    for (final row in await query.get()) {
+      final sale = row.readTable(db.sales);
+      final credit = row.readTableOrNull(db.credits);
+      final payments = recorded[sale.id] ?? const <CreditPayment>[];
+      deleted.add((
+        // Without its product's name, which is not used here.
+        sale: _sale(sale, const {}),
+        // Through the credit, for an older build's "Mark as Paid".
+        payments: credit == null
+            ? payments
+            : _credit(credit, sale, payments).payments,
+      ));
+    }
+    final deletedSales = [for (final one in deleted) one.sale];
     final rows = await _creditRows(recorded, receiptId: receiptId);
     final credits = [for (final (credit, _) in rows) credit];
     final live = [
@@ -1514,15 +1530,12 @@ class DriftStore implements DataStore {
     return (
       credits: joinBaskets(
         credits,
-        sales: {for (final s in keepPaidNow(live, deleted)) s.id: s},
-        deleted: [
-          for (final sale in deleted)
-            (sale: sale, payments: recorded[sale.id] ?? const []),
-        ],
+        sales: {for (final s in keepPaidNow(live, deletedSales)) s.id: s},
+        deleted: deleted,
       ),
-      deleted: deleted,
+      deleted: deletedSales,
     );
-  }
+  });
 
   /// Payments by sale, those on a deleted sale included.
   Future<Map<String, List<CreditPayment>>> _recordedPayments({
@@ -1620,26 +1633,33 @@ class DriftStore implements DataStore {
     PaymentMethod method = PaymentMethod.cash,
   }) => db.transaction(() async {
     checkPaidBy(method);
-    final debts = oldestFirst([
-      for (final id in saleIds.toSet()) await _creditOf(id),
-    ]);
+    final debts = debtsOn((await _loadDebts()).credits, saleIds.toSet());
     checkPayment(amount, debts.fold(0, (sum, c) => sum + c.balance));
     final now = DateTime.now();
     final phone = await phoneName();
-    for (final (credit, share) in spreadPayment(debts, amount)) {
-      final id = await _insertPayment(
-        credit.saleId,
-        share,
-        method: method,
-        phone: phone,
-        paidAt: now,
-        now: now,
-      );
-      await _settle(credit.saleId, now);
+    for (final (debt, lines) in spreadOverProducts(
+      debts,
+      await _loadCredits(),
+      amount,
+    )) {
+      var received = 0;
+      late String id;
+      for (final (credit, share) in lines) {
+        id = await _insertPayment(
+          credit.saleId,
+          share,
+          method: method,
+          phone: phone,
+          paidAt: now,
+          now: now,
+        );
+        await _settle(credit.saleId, now);
+        received += share;
+      }
       await _logMoney(
         MoneyEventKind.creditPaid,
-        amount: share,
-        title: credit.customerName,
+        amount: received,
+        title: debt.customerName,
         refId: id,
         now: now,
       );
@@ -1886,7 +1906,7 @@ class DriftStore implements DataStore {
     return tick.watch().asyncMap((_) => _computeTodayHistory());
   }
 
-  Future<TodayHistory> _computeTodayHistory() async {
+  Future<TodayHistory> _computeTodayHistory() => db.transaction(() async {
     // One clock read for both the query window and the aggregation, so a
     // midnight rollover mid-computation can't split "today" in two.
     final now = DateTime.now();
@@ -1914,7 +1934,7 @@ class DriftStore implements DataStore {
       credits: debts.credits,
       now: now,
     );
-  }
+  });
 
   @override
   Stream<DayHistory> watchDay(DateTime day) => db
@@ -1931,7 +1951,7 @@ class DriftStore implements DataStore {
       .watch()
       .asyncMap((_) => _computeDay(day));
 
-  Future<DayHistory> _computeDay(DateTime day) async {
+  Future<DayHistory> _computeDay(DateTime day) => db.transaction(() async {
     final productRows = await db.select(db.products).get();
     final names = {for (final p in productRows) p.id: p.name};
     final debts = await _loadDebts();
@@ -1941,7 +1961,7 @@ class DriftStore implements DataStore {
       expenses: await _expensesOfDay(day),
       credits: debts.credits,
     );
-  }
+  });
 
   Future<List<Sale>> _salesOfDay(
     DateTime day,
@@ -1985,6 +2005,7 @@ class DriftStore implements DataStore {
       now: DateTime.now(),
       business: _profile(await db.select(db.businessProfiles).get()),
       backedUp: waiting.isEmpty,
+      arriving: (await _arriving()).length,
       sales: keepPaidNow(await _salesOfDay(day, names), debts.deleted),
       expenses: await _expensesOfDay(day),
       credits: debts.credits,
@@ -2041,75 +2062,82 @@ class DriftStore implements DataStore {
       });
 
   @override
-  Future<ExportBundle> exportBundle(ReportPeriod period) async {
-    final now = DateTime.now();
-    final since = periodStart(period, now);
+  Future<ExportBundle> exportBundle(ReportPeriod period) =>
+      db.transaction(() async {
+        final now = DateTime.now();
+        final since = periodStart(period, now);
 
-    // Unfiltered product read: exported sales of soft-deleted products
-    // must still resolve their names.
-    final productRows = await db.select(db.products).get();
-    final names = {for (final p in productRows) p.id: p.name};
+        // Unfiltered product read: exported sales of soft-deleted products
+        // must still resolve their names.
+        final productRows = await db.select(db.products).get();
+        final names = {for (final p in productRows) p.id: p.name};
 
-    // Filter in SQL (like _computeReport) so a long sales history isn't
-    // loaded into memory just to be discarded; buildExportBundle applies
-    // the same strict window again, harmlessly, for store parity.
-    var salesQuery = db.select(db.sales)..where((s) => s.deleted.equals(false));
-    if (since != null) {
-      salesQuery = salesQuery..where((s) => s.soldAt.isBiggerThanValue(since));
-    }
-    final saleRows = await salesQuery.get();
+        // Filter in SQL (like _computeReport) so a long sales history isn't
+        // loaded into memory just to be discarded; buildExportBundle applies
+        // the same strict window again, harmlessly, for store parity.
+        var salesQuery = db.select(db.sales)
+          ..where((s) => s.deleted.equals(false));
+        if (since != null) {
+          salesQuery = salesQuery
+            ..where((s) => s.soldAt.isBiggerThanValue(since));
+        }
+        final saleRows = await salesQuery.get();
 
-    var expensesQuery = db.select(db.expenses)
-      ..where((e) => e.deleted.equals(false));
-    if (since != null) {
-      expensesQuery = expensesQuery
-        ..where((e) => e.spentOn.isBiggerThanValue(since));
-    }
-    final expenseRows = await expensesQuery.get();
+        var expensesQuery = db.select(db.expenses)
+          ..where((e) => e.deleted.equals(false));
+        if (since != null) {
+          expensesQuery = expensesQuery
+            ..where((e) => e.spentOn.isBiggerThanValue(since));
+        }
+        final expenseRows = await expensesQuery.get();
 
-    final debts = await _loadDebts();
+        final debts = await _loadDebts();
 
-    return buildExportBundle(
-      period: period,
-      sales: keepPaidNow(
-        saleRows.map((row) => _sale(row, names)),
-        debts.deleted,
-      ),
-      expenses: expenseRows.map(_expense).toList(),
-      credits: debts.credits,
-      now: now,
-    );
-  }
+        return buildExportBundle(
+          period: period,
+          sales: keepPaidNow(
+            saleRows.map((row) => _sale(row, names)),
+            debts.deleted,
+          ),
+          expenses: expenseRows.map(_expense).toList(),
+          credits: debts.credits,
+          arriving: (await _arriving()).length,
+          now: now,
+        );
+      });
 
-  Future<ReportData> _computeReport(ReportPeriod period) async {
-    final since = periodStart(period, DateTime.now());
+  Future<ReportData> _computeReport(ReportPeriod period) =>
+      db.transaction(() async {
+        final since = periodStart(period, DateTime.now());
 
-    final productRows = await db.select(db.products).get();
-    final names = {for (final p in productRows) p.id: p.name};
+        final productRows = await db.select(db.products).get();
+        final names = {for (final p in productRows) p.id: p.name};
 
-    var salesQuery = db.select(db.sales)..where((s) => s.deleted.equals(false));
-    if (since != null) {
-      salesQuery = salesQuery..where((s) => s.soldAt.isBiggerThanValue(since));
-    }
-    final sales = (await salesQuery.get())
-        .map((row) => _sale(row, names))
-        .toList();
+        var salesQuery = db.select(db.sales)
+          ..where((s) => s.deleted.equals(false));
+        if (since != null) {
+          salesQuery = salesQuery
+            ..where((s) => s.soldAt.isBiggerThanValue(since));
+        }
+        final sales = (await salesQuery.get())
+            .map((row) => _sale(row, names))
+            .toList();
 
-    var expensesQuery = db.select(db.expenses)
-      ..where((e) => e.deleted.equals(false));
-    if (since != null) {
-      expensesQuery = expensesQuery
-        ..where((e) => e.spentOn.isBiggerThanValue(since));
-    }
-    final expenses = (await expensesQuery.get()).map(_expense).toList();
+        var expensesQuery = db.select(db.expenses)
+          ..where((e) => e.deleted.equals(false));
+        if (since != null) {
+          expensesQuery = expensesQuery
+            ..where((e) => e.spentOn.isBiggerThanValue(since));
+        }
+        final expenses = (await expensesQuery.get()).map(_expense).toList();
 
-    final debts = await _loadDebts();
+        final debts = await _loadDebts();
 
-    return buildReport(
-      sales: keepPaidNow(sales, debts.deleted),
-      expenses: expenses,
-      credits: debts.credits,
-      since: since,
-    );
-  }
+        return buildReport(
+          sales: keepPaidNow(sales, debts.deleted),
+          expenses: expenses,
+          credits: debts.credits,
+          since: since,
+        );
+      });
 }

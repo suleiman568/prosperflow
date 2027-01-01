@@ -807,6 +807,23 @@ void main() {
       expect((await db.select(db.sales).getSingle()).paidNow, 5000);
     });
 
+    for (final version in [7, 8, 9]) {
+      test('a receipts table left behind gains its product count, from '
+          'v$version', () async {
+        final file = await v12Phone();
+        final raw = sqlite.sqlite3.open(file.path);
+        raw.execute('''
+          ALTER TABLE receipts DROP COLUMN item_count;
+          PRAGMA user_version = $version;
+        ''');
+        raw.dispose();
+
+        final db = AppDatabase(NativeDatabase(file));
+        addTearDown(db.close);
+        expect((await db.select(db.receipts).getSingle()).itemCount, isNull);
+      });
+    }
+
     test('a v13 payments table left behind gains its method', () async {
       final file = await v12Phone();
       final raw = sqlite.sqlite3.open(file.path);

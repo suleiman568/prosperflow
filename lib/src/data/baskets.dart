@@ -4,6 +4,7 @@
 /// and its debt, is put together here.
 library;
 
+import 'customers.dart';
 import 'models.dart';
 
 /// What makes two rows one sale: their receipt. A sale from before receipts
@@ -51,7 +52,9 @@ List<int> shareOut(int amount, List<int> weights) {
 /// deleting different products offline can't lose any of it.
 List<Sale> keepPaidNow(Iterable<Sale> live, Iterable<Sale> deleted) {
   final sales = live.toList();
-  for (final gone in deleted) {
+  // By id, so that it comes out the same however the rows were read.
+  final ordered = deleted.toList()..sort((a, b) => a.id.compareTo(b.id));
+  for (final gone in ordered) {
     final receipt = gone.receiptId;
     if (receipt == null || gone.paidNow == 0) continue;
     final mates = [
@@ -64,24 +67,28 @@ List<Sale> keepPaidNow(Iterable<Sale> live, Iterable<Sale> deleted) {
     void give(int i, int amount) {
       if (amount <= 0) return;
       left -= amount;
-      sales[i] = sales[i].withPaidNow(
-        sales[i].paidNow + amount,
-        sales[i].paidNow == 0 ? gone.paidNowMethod : sales[i].paidNowMethod,
-      );
+      sales[i] = sales[i].withMorePaidNow(amount, gone.paidNowMethod);
     }
 
     for (final i in mates) {
-      final sale = sales[i];
-      if (sale.paidNow > 0 && sale.paidNowMethod != gone.paidNowMethod) {
-        continue;
-      }
-      final room = sale.total - sale.paidNow;
+      final room = sales[i].total - sales[i].paidNow;
       give(i, left < room ? left : room);
     }
     // More than the rest costs. It shows as paid too much.
     if (mates.isNotEmpty) give(mates.first, left);
   }
   return sales;
+}
+
+/// Adds up amounts by method.
+Map<PaymentMethod, int> addByMethod(Iterable<Map<PaymentMethod, int>> all) {
+  final sums = <PaymentMethod, int>{};
+  for (final one in all) {
+    for (final MapEntry(key: method, value: amount) in one.entries) {
+      sums[method] = (sums[method] ?? 0) + amount;
+    }
+  }
+  return sums;
 }
 
 /// A product deleted from a basket sold on credit, and what was paid on it.
@@ -136,9 +143,7 @@ Credit _joined(
     customerPhone: parts.map((c) => c.customerPhone).nonNulls.firstOrNull,
     amount: lines.fold(0, (sum, s) => sum + s.total - s.paidNow),
     paidNow: lines.fold(0, (sum, s) => sum + s.paidNow),
-    paidNowMethod:
-        lines.where((s) => s.paidNow > 0).firstOrNull?.paidNowMethod ??
-        PaymentMethod.cash,
+    paidNowSplit: addByMethod(lines.map((s) => s.paidNowBy)),
     product: basketTitle([for (final part in parts) part.product]),
     status: CreditStatus.owed,
     soldAt: first.soldAt,
@@ -221,6 +226,35 @@ Map<String, int> owedBySale(Iterable<Sale> sales, Iterable<Credit> credits) {
     }
   }
   return owed;
+}
+
+/// The sales whose debt is not paid off: on a basket, every product on it.
+Set<String> unpaidSales(Iterable<Credit> credits) => {
+  for (final credit in credits)
+    if (!credit.isPaid) ...credit.saleIds,
+};
+
+/// How a payment of [amount] is spread over [debts], and over the products of
+/// each, whose own credits are [lines]. A basket never gets more than is owed
+/// on it as a whole, even where its products alone would take more.
+List<(Credit debt, List<(Credit line, int amount)>)> spreadOverProducts(
+  List<Credit> debts,
+  List<Credit> lines,
+  int amount,
+) {
+  final byId = {for (final line in lines) line.saleId: line};
+  return [
+    for (final (debt, share) in spreadPayment(debts, amount))
+      (debt, spreadPayment([for (final id in debt.saleIds) ?byId[id]], share)),
+  ];
+}
+
+/// The debts in [all] that [saleIds] are on, oldest first. A product deleted
+/// meanwhile is left out as long as something else was asked for.
+List<Credit> debtsOn(Iterable<Credit> all, Set<String> saleIds) {
+  final debts = oldestFirst(all.where((c) => c.saleIds.any(saleIds.contains)));
+  if (debts.isEmpty) throw StateError('No credit on $saleIds');
+  return debts;
 }
 
 /// A basket of which this phone has [here] products out of [of].

@@ -66,23 +66,26 @@ class SaleMenu extends StatelessWidget {
     final host = Navigator.of(context).context;
     final sale = await store.sale(saleId);
     final credit = await _credit(store);
-    // What was paid on a basket stays with the rest of it.
-    final paid =
-        sale == null ||
-            sale.method != PaymentMethod.credit ||
-            (credit != null && credit.saleIds.length > 1)
+    final onBasket =
+        ((await store.receiptForSale(saleId))?.lines.length ?? 1) > 1;
+    final paid = sale == null || sale.method != PaymentMethod.credit
         ? 0
-        : sale.paidNow + (credit?.paid ?? 0);
+        : (credit?.paidNow ?? sale.paidNow) + (credit?.paid ?? 0);
     if (sale == null || !context.mounted) return;
     final confirmed = await showDeleteConfirmDialog(
       context,
-      title: 'Delete this sale?',
+      title: onBasket ? 'Delete this product?' : 'Delete this sale?',
       message:
           '${sale.productName} × ${formatQty(sale.qty)}, '
-          '${formatNaira(sale.total)}. The stock goes back, and the sale '
-          'leaves your reports'
+          '${formatNaira(sale.total)}. The stock goes back, and '
+          '${onBasket ? 'it leaves the sale, ' : 'the sale leaves '}'
+          'your reports'
           '${sale.method == PaymentMethod.credit ? ' and credits' : ''}. '
-          '${paid > 0 ? 'The ${formatNaira(paid)} already paid on it goes too. ' : ''}'
+          '${paid == 0
+              ? ''
+              : onBasket
+              ? 'The ${formatNaira(paid)} already paid stays, for the rest of the sale. '
+              : 'The ${formatNaira(paid)} already paid on it goes too. '}'
           'Stock history will show it was deleted.',
     );
     if (confirmed != true || !context.mounted) return;
@@ -91,7 +94,7 @@ class SaleMenu extends StatelessWidget {
       await store.deleteSale(saleId);
       AppHaptics.warning();
       if (host.mounted) {
-        showAppToast(host, '✅ Sale deleted');
+        showAppToast(host, onBasket ? '✅ Product deleted' : '✅ Sale deleted');
       }
     } catch (_) {
       if (host.mounted) {

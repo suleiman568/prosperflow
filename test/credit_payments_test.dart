@@ -315,7 +315,7 @@ void main() {
           PaymentMethod.transfer: 7000,
         });
         final receipt = (await store.receiptForSale(sale))!;
-        expect(receipt.paidNowMethod, PaymentMethod.transfer);
+        expect(receipt.paidBy.keys.single, PaymentMethod.transfer);
         final csv = buildReportCsv(await store.exportBundle(ReportPeriod.all));
         expect(csv, contains('"From credit customers, Transfer (₦)",12000'));
         expect(csv, contains(',5000,transfer,20000'));
