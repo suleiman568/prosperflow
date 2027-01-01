@@ -30,7 +30,7 @@ class SaleMenu extends StatelessWidget {
 
   Future<Credit?> _credit(DataStore store) async =>
       (await store.watchCredits().first)
-          .where((c) => c.saleId == saleId)
+          .where((c) => c.saleIds.contains(saleId))
           .firstOrNull;
 
   void _viewReceipt(BuildContext context) =>
@@ -65,9 +65,14 @@ class SaleMenu extends StatelessWidget {
     // Held now: once the sale is gone, so is the row this menu sits on.
     final host = Navigator.of(context).context;
     final sale = await store.sale(saleId);
-    final paid = sale == null || sale.method != PaymentMethod.credit
+    final credit = await _credit(store);
+    // What was paid on a basket stays with the rest of it.
+    final paid =
+        sale == null ||
+            sale.method != PaymentMethod.credit ||
+            (credit != null && credit.saleIds.length > 1)
         ? 0
-        : sale.paidNow + ((await _credit(store))?.paid ?? 0);
+        : sale.paidNow + (credit?.paid ?? 0);
     if (sale == null || !context.mounted) return;
     final confirmed = await showDeleteConfirmDialog(
       context,

@@ -2,9 +2,9 @@ name: CI
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, basket]
   push:
-    branches: [main]
+    branches: [main, basket]
 
 # Cancel superseded runs on the same ref (e.g. a force-push to a PR branch).
 concurrency:

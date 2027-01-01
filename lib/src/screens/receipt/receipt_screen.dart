@@ -131,7 +131,7 @@ class _ReceiptScreenState extends State<ReceiptScreen> {
     try {
       // What is owed may have changed since this opened.
       await _refresh();
-      if (!mounted) return;
+      if (!mounted || _receipt?.arriving != null) return;
       final latest = await AppScope.of(context).watchBusinessProfile().first;
       final logo = latest?.logo;
       if (logo != null && mounted) {
@@ -299,6 +299,20 @@ class _Body extends StatelessWidget {
                   ),
                   const SizedBox(height: AppShape.gapMd),
                 ],
+                if (receipt.arriving case final arriving?) ...[
+                  Text(
+                    '⏳ Still arriving: ${arriving.here} of '
+                    '${arriving.of} products.\n'
+                    'You can share it once they are all here.',
+                    textAlign: TextAlign.center,
+                    style: AppText.style(
+                      FontWeight.w700,
+                      13,
+                      AppColors.offlineFg,
+                    ),
+                  ),
+                  const SizedBox(height: AppShape.gapMd),
+                ],
                 if (profile == null) ...[
                   _SetupNote(onTap: onEditBusiness),
                   const SizedBox(height: AppShape.gapMd),
@@ -368,14 +382,16 @@ class _Body extends StatelessWidget {
             children: [
               _DoneButton(onTap: onDone),
               const SizedBox(width: AppShape.gapMd),
-              Expanded(
-                child: PrimaryButton(
-                  label: 'Share receipt',
-                  icon: Icons.ios_share_rounded,
-                  onPressed: onShare,
-                  busy: sharing,
+              // Until it is whole, its totals are too low for a customer.
+              if (receipt.arriving == null)
+                Expanded(
+                  child: PrimaryButton(
+                    label: 'Share receipt',
+                    icon: Icons.ios_share_rounded,
+                    onPressed: onShare,
+                    busy: sharing,
+                  ),
                 ),
-              ),
             ],
           ),
         ),

@@ -264,6 +264,8 @@ class Sale {
     this.receiptId,
     this.paidNow = 0,
     this.paidNowMethod = PaymentMethod.cash,
+    this.secondMethod,
+    this.secondAmount = 0,
   });
 
   final String id;
@@ -297,6 +299,53 @@ class Sale {
 
   /// How [paidNow] was paid; says nothing when that is zero.
   final PaymentMethod paidNowMethod;
+
+  /// For a sale paid two ways, the second of them and how much of [total] it
+  /// was, as stored. Use [secondPaid]: an older phone may have corrected the
+  /// sale since without knowing about these.
+  final PaymentMethod? secondMethod;
+  final int secondAmount;
+
+  /// How much of [total] was paid by [secondMethod]; the rest was paid by
+  /// [method]. Zero on a sale paid one way.
+  int get secondPaid {
+    if (secondMethod == null ||
+        secondMethod == method ||
+        method == PaymentMethod.credit ||
+        secondAmount <= 0) {
+      return 0;
+    }
+    return secondAmount < total ? secondAmount : total;
+  }
+
+  /// What was paid by each way when this was sold. Empty on credit.
+  Map<PaymentMethod, int> get paidBy => method == PaymentMethod.credit
+      ? const {}
+      : {
+          if (total > secondPaid || secondPaid == 0) method: total - secondPaid,
+          if (secondPaid > 0) secondMethod!: secondPaid,
+        };
+
+  Sale withPaidNow(int paidNow, PaymentMethod paidNowMethod) => Sale(
+    id: id,
+    productId: productId,
+    productName: productName,
+    qty: qty,
+    unitPrice: unitPrice,
+    unitCost: unitCost,
+    listPrice: listPrice,
+    total: total,
+    method: method,
+    fulfilment: fulfilment,
+    customerName: customerName,
+    location: location,
+    soldAt: soldAt,
+    receiptId: receiptId,
+    paidNow: paidNow,
+    paidNowMethod: paidNowMethod,
+    secondMethod: secondMethod,
+    secondAmount: secondAmount,
+  );
 
   /// What the product normally sold for at the time of this sale.
   int get normalPrice => listPrice ?? unitPrice;
@@ -342,6 +391,7 @@ class CreditPayment {
     required this.phone,
     required this.paidAt,
     this.markedPaid = false,
+    this.parts = const [],
   });
 
   final String id;
@@ -364,6 +414,10 @@ class CreditPayment {
   /// True for the payment implied by an older build's "Mark as Paid". There is
   /// no payment row behind it, only the credit's own status.
   final bool markedPaid;
+
+  /// For a payment on a basket, the row behind it for each product. Empty when
+  /// it is a single row.
+  final List<CreditPayment> parts;
 }
 
 /// Money a customer owes for a sale.
@@ -371,8 +425,9 @@ class CreditPayment {
 /// What is left to pay is worked out from [payments], never stored: a stored
 /// balance would let one phone's payment overwrite another's.
 class Credit {
-  const Credit({
+  Credit({
     required this.saleId,
+    List<String>? saleIds,
     required this.customerName,
     this.customerPhone,
     required this.amount,
@@ -383,9 +438,13 @@ class Credit {
     required this.soldAt,
     this.paidAt,
     this.recorded = const [],
-  });
+  }) : saleIds = saleIds ?? [saleId];
 
+  /// The sale it is for, or the first product's on a basket.
   final String saleId;
+
+  /// Every product on it that is still sold: more than one on a basket.
+  final List<String> saleIds;
   final String customerName;
 
   /// As typed, e.g. "0803 412 7781"; null when not given.
@@ -450,6 +509,7 @@ class Credit {
   /// Whether [recorded] alone pays it off.
   bool get isCovered => _sum(recorded) >= amount;
 
+  /// Only for a credit on one sale. A basket's is worked out, never changed.
   Credit copyWith({
     int? amount,
     int? paidNow,
@@ -508,6 +568,7 @@ class SaleHistoryEntry {
     required this.profit,
     required this.soldAt,
     required this.method,
+    this.secondMethod,
     this.owed = 0,
   });
 
@@ -528,6 +589,9 @@ class SaleHistoryEntry {
 
   final DateTime soldAt;
   final PaymentMethod method;
+
+  /// Also paid this way; null when it was paid one way.
+  final PaymentMethod? secondMethod;
 
   /// Still owed on a credit sale; zero for any other.
   final int owed;
@@ -659,6 +723,8 @@ class Receipt {
     required this.amountPaid,
     this.paidNowMethod = PaymentMethod.cash,
     this.paidLater = 0,
+    required this.paidBy,
+    this.arriving,
     required this.lines,
   });
 
@@ -681,6 +747,13 @@ class Receipt {
 
   /// Paid on a credit sale since then.
   final int paidLater;
+
+  /// [amountPaid] by how it was paid, on a sale that was not on credit.
+  final Map<PaymentMethod, int> paidBy;
+
+  /// Set while some of a basket's products have not reached this phone yet. Its
+  /// totals are too low then, so it must not go to a customer.
+  final ({int here, int of})? arriving;
 
   final List<ReceiptLine> lines;
 

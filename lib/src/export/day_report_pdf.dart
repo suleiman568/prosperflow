@@ -4,6 +4,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../brand/brand_pdf.dart';
+import '../data/baskets.dart';
 import '../data/data_store.dart';
 import '../data/models.dart';
 import '../utils/dates.dart';
@@ -335,12 +336,21 @@ class _DayReportPdf {
           _Col('Still owed now', flex: 2, right: true),
         ],
         [
-          for (final (:sale, :customer, :owed) in report.creditSales)
+          for (final (:products, :customer, :onCredit, :owed)
+              in report.creditSales)
             [
               customer,
-              sale.productName,
-              formatQty(sale.qty),
-              formatNaira(sale.total - sale.paidNow),
+              // A basket's quantities go with its names: they can be cartons
+              // and bottles, which don't add up.
+              if (products.length == 1)
+                products.single.productName
+              else
+                basketTitle([
+                  for (final sale in products)
+                    '${sale.productName} × ${formatQty(sale.qty)}',
+                ]),
+              if (products.length == 1) formatQty(products.single.qty) else '',
+              formatNaira(onCredit),
               formatNaira(owed),
             ],
         ],

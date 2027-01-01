@@ -32,7 +32,7 @@ Future<bool> showRecordPayment(
   String? note,
 }) async {
   final store = AppScope.of(context);
-  final ids = {for (final c in debts) c.saleId};
+  final ids = {for (final c in debts) ...c.saleIds};
   final owed = debts.fold(0, (sum, c) => sum + c.balance);
   final paid = await _showSheet(
     context,
@@ -61,7 +61,7 @@ Future<bool> showRecordPayment(
   int? left;
   try {
     left = (await store.watchOwedCredits().first)
-        .where((c) => ids.contains(c.saleId))
+        .where((c) => c.saleIds.any(ids.contains))
         .fold<int>(0, (sum, c) => sum + c.balance);
   } catch (_) {
     left = null;

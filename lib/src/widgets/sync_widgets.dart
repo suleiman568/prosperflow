@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/app_scope.dart';
+import '../data/data_store.dart';
 import '../sync/sync_engine.dart';
 import '../theme/tokens.dart';
 import '../utils/dates.dart';
@@ -64,7 +65,10 @@ class TotalsNotice extends StatelessWidget {
   final String what;
 
   @override
-  Widget build(BuildContext context) => SyncStateBuilder(
+  Widget build(BuildContext context) =>
+      Column(children: [_behind(), const _ArrivingNotice()]);
+
+  Widget _behind() => SyncStateBuilder(
     builder: (context, state) {
       if (state.online && !state.behind) return const SizedBox.shrink();
       final waiting = state.unsentSales;
@@ -82,25 +86,76 @@ class TotalsNotice extends StatelessWidget {
             ? '⚠ Not up to date yet. $sales waiting to back up.'
             : '⚠ Not up to date yet.';
       }
-      return Container(
-        width: double.infinity,
-        color: AppColors.offlineBg,
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 7),
-        child: Text.rich(
-          TextSpan(
-            text: lead,
-            style: AppText.style(FontWeight.w700, 12, AppColors.textPrimary),
-            children: [
-              TextSpan(
-                text: "\nOther devices' $what may be missing here.",
-                style: AppText.style(FontWeight.w600, 12, AppColors.offlineFg),
-              ),
-            ],
-          ),
-          textAlign: TextAlign.center,
-        ),
+      return _NoticeBand(
+        lead: lead,
+        detail: "Other devices' $what may be missing here.",
       );
     },
+  );
+}
+
+/// Says that a sale with many products is only partly here, so the totals are
+/// too low for now. Nothing when all of them are.
+class _ArrivingNotice extends StatefulWidget {
+  const _ArrivingNotice();
+
+  @override
+  State<_ArrivingNotice> createState() => _ArrivingNoticeState();
+}
+
+class _ArrivingNoticeState extends State<_ArrivingNotice> {
+  DataStore? _store;
+  Stream<int>? _arriving;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final store = AppScope.of(context);
+    if (identical(store, _store)) return;
+    _store = store;
+    _arriving = store.watchArriving();
+  }
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder<int>(
+    stream: _arriving,
+    builder: (context, snapshot) {
+      final sales = snapshot.data ?? 0;
+      if (sales == 0) return const SizedBox.shrink();
+      return _NoticeBand(
+        lead:
+            '⏳ ${countNoun(sales, 'sale')} '
+            '${sales == 1 ? 'is' : 'are'} still arriving.',
+        detail: 'Some products are not here yet, so totals may change.',
+      );
+    },
+  );
+}
+
+class _NoticeBand extends StatelessWidget {
+  const _NoticeBand({required this.lead, required this.detail});
+
+  final String lead;
+  final String detail;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    color: AppColors.offlineBg,
+    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 7),
+    child: Text.rich(
+      TextSpan(
+        text: lead,
+        style: AppText.style(FontWeight.w700, 12, AppColors.textPrimary),
+        children: [
+          TextSpan(
+            text: '\n$detail',
+            style: AppText.style(FontWeight.w600, 12, AppColors.offlineFg),
+          ),
+        ],
+      ),
+      textAlign: TextAlign.center,
+    ),
   );
 }
 

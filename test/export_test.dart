@@ -99,7 +99,9 @@ void main() {
       await loggedStore.exportBundle(ReportPeriod.week);
 
       // Credits are read whole, joined to their sales; that isn't a sales read.
-      bool readsSales(String s) => s.contains('FROM "sales"');
+      // Nor are the few deleted credit sales, for what was paid on them.
+      bool readsSales(String s) =>
+          s.contains('FROM "sales"') && !s.contains('"receipt_id" IS NOT NULL');
       final salesSelects = interceptor.selects.where(readsSales).toList();
       expect(salesSelects, isNotEmpty);
       // Every sales read carries the sold_at window — no full-table load.

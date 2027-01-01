@@ -44,7 +44,7 @@ class _CustomerScreenState extends State<CustomerScreen> {
   /// The credits this screen was last seen showing. They find the customer
   /// again after a change, which can alter the name or number they go by.
   late Set<String> _saleIds = {
-    for (final c in widget.customer.credits) c.saleId,
+    for (final c in widget.customer.credits) ...c.saleIds,
   };
 
   @override
@@ -58,11 +58,12 @@ class _CustomerScreenState extends State<CustomerScreen> {
             ? widget.customer
             : groupCustomers(credits)
                   .where(
-                    (a) => a.credits.any((c) => _saleIds.contains(c.saleId)),
+                    (a) =>
+                        a.credits.any((c) => c.saleIds.any(_saleIds.contains)),
                   )
                   .firstOrNull;
         if (customer != null) {
-          _saleIds = {for (final c in customer.credits) c.saleId};
+          _saleIds = {for (final c in customer.credits) ...c.saleIds};
         }
         return Scaffold(
           backgroundColor: AppColors.appBg,
@@ -364,6 +365,12 @@ class _PaymentRow extends StatelessWidget {
   final CreditPayment? payment;
   final DateTime at;
 
+  /// A payment on a basket is a row per product, which have to change together.
+  bool _canChange(CreditPayment payment) =>
+      payment.parts.isEmpty &&
+      credit.saleIds.length == 1 &&
+      credit.saleId == payment.saleId;
+
   @override
   Widget build(BuildContext context) {
     final payment = this.payment;
@@ -373,7 +380,12 @@ class _PaymentRow extends StatelessWidget {
         ? 'Phone not recorded'
         : payment.phone;
     return AppCard(
-      padding: EdgeInsets.fromLTRB(14, 10, payment == null ? 14 : 2, 10),
+      padding: EdgeInsets.fromLTRB(
+        14,
+        10,
+        payment == null || !_canChange(payment) ? 14 : 2,
+        10,
+      ),
       child: Row(
         children: [
           Expanded(
@@ -407,7 +419,7 @@ class _PaymentRow extends StatelessWidget {
               ],
             ),
           ),
-          if (payment != null)
+          if (payment != null && _canChange(payment))
             CardOverflowMenu(
               title: 'Delete this payment?',
               message:

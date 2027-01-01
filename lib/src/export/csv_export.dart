@@ -78,6 +78,9 @@ String buildReportCsv(ExportBundle bundle) {
       'paid_when_sold',
       'paid_when_sold_by',
       'still_owed',
+      'second_method',
+      'second_amount',
+      'receipt',
     ],
     for (final sale in bundle.sales)
       [
@@ -91,7 +94,7 @@ String buildReportCsv(ExportBundle bundle) {
         sale.unitCost ?? '',
         sale.total,
         sale.profit ?? '',
-        sale.method.name,
+        (sale.paidBy.keys.firstOrNull ?? sale.method).name,
         if (sale.method == PaymentMethod.credit)
           bundle.owedOn(sale) == 0 ? 'yes' : 'no'
         else
@@ -102,6 +105,10 @@ String buildReportCsv(ExportBundle bundle) {
         if (sale.method == PaymentMethod.credit) sale.paidNow else '',
         if (sale.paidNow > 0) sale.paidNowMethod.name else '',
         if (sale.method == PaymentMethod.credit) bundle.owedOn(sale) else '',
+        if (sale.paidBy.length > 1) sale.paidBy.keys.last.name else '',
+        if (sale.paidBy.length > 1) sale.secondPaid else '',
+        // The same on every product of one sale, so a sheet can group them.
+        sale.receiptId ?? '',
       ],
     [],
     ['CREDIT PAYMENTS'],

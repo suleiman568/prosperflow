@@ -67,6 +67,7 @@ Receipt _receipt(
     customerName: customer,
     amountPaid: amountPaid ?? (method == PaymentMethod.credit ? 0 : total),
     paidLater: paidLater,
+    paidBy: method == PaymentMethod.credit ? const {} : {method: total},
     lines: lines,
   );
 }

@@ -201,7 +201,7 @@ void main() {
       final totals = buildDayTotals(
         sales: [
           for (final s in [sale, noCost])
-            (soldAt: s.soldAt, total: s.total, profit: s.profit),
+            (key: s.id, soldAt: s.soldAt, total: s.total, profit: s.profit),
         ],
         credits: [
           _credit(sale, [
@@ -485,7 +485,7 @@ void main() {
       addTearDown(tester.view.reset);
       final day = daysAgo(1);
       final totals = buildDayTotals(
-        sales: [(soldAt: day, total: 9876543210, profit: 1234567890)],
+        sales: [(key: 'a', soldAt: day, total: 9876543210, profit: 1234567890)],
         credits: const [],
       );
       await pumpWithStore(

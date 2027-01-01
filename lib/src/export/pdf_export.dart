@@ -192,7 +192,12 @@ Future<Uint8List> buildReportPdf(
                       ? (bundle.owedOn(sale) == 0
                             ? 'credit (collected)'
                             : 'credit (${formatNaira(bundle.owedOn(sale))} owed)')
-                      : sale.method.name,
+                      : sale.paidBy.length > 1
+                      ? [
+                          for (final paid in sale.paidBy.entries)
+                            '${paid.key.name} ${formatNaira(paid.value)}',
+                        ].join(' + ')
+                      : sale.paidBy.keys.single.name,
                 ],
             ],
             headerStyle: pw.TextStyle(

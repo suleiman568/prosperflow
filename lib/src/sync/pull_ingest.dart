@@ -153,6 +153,10 @@ class PullIngest {
             paidNowMethod: Value(
               PaymentMethod.values.asNameMap()[row['paid_now_method']],
             ),
+            secondMethod: Value(
+              PaymentMethod.values.asNameMap()[row['second_method']],
+            ),
+            secondAmount: Value(row['second_amount'] as int?),
             deleted: Value((row['deleted'] as bool?) ?? false),
             updatedAt: Value(
               DateTime.tryParse((row['updated_at'] as String?) ?? ''),
@@ -172,6 +176,7 @@ class PullIngest {
             id: id,
             receiptNo: row['receipt_no'] as String,
             amountPaid: row['amount_paid'] as int,
+            itemCount: Value(row['item_count'] as int?),
             soldAt: DateTime.parse(row['sold_at'] as String),
             synced: const Value(true),
           ),
