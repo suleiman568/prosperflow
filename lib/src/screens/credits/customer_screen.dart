@@ -70,6 +70,7 @@ class _CustomerScreenState extends State<CustomerScreen> {
             child: Column(
               children: [
                 _Header(customer: customer),
+                const TotalsNotice(),
                 Expanded(
                   child: PullToSync(
                     child: snapshot.hasError

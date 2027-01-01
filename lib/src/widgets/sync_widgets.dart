@@ -55,6 +55,41 @@ class OfflinePill extends StatelessWidget {
   }
 }
 
+/// Gray strip over a screen of totals or stock when they may not be the whole
+/// shop's: this phone is offline, or its last try to sync failed.
+class TotalsNotice extends StatelessWidget {
+  const TotalsNotice({super.key});
+
+  @override
+  Widget build(BuildContext context) => SyncStateBuilder(
+    builder: (context, state) {
+      if (state.online && !state.behind) return const SizedBox.shrink();
+      final lead = state.online ? '⚠ Not up to date yet.' : '📴 Offline.';
+      final waiting = state.unsentSales;
+      return Container(
+        width: double.infinity,
+        color: AppColors.offlineBg,
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 7),
+        child: Text.rich(
+          TextSpan(
+            text: waiting > 0
+                ? '$lead ${countNoun(waiting, 'sale')} waiting to back up.'
+                : lead,
+            style: AppText.style(FontWeight.w700, 12, AppColors.textPrimary),
+            children: [
+              TextSpan(
+                text: "\nOther devices' sales may be missing here.",
+                style: AppText.style(FontWeight.w600, 12, AppColors.offlineFg),
+              ),
+            ],
+          ),
+          textAlign: TextAlign.center,
+        ),
+      );
+    },
+  );
+}
+
 /// Dashboard sync status row: "✅ Backed up 2 min ago" (green tint) ↔
 /// "🕓 3 sales waiting to sync" (gray tint). Tapping triggers manual sync —
 /// except when changes are stuck (warning tint), where it opens the review

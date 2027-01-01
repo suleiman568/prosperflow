@@ -196,6 +196,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
         child: Column(
           children: [
             _Header(onExport: _openExportSheet, exporting: _exporting),
+            const TotalsNotice(),
             Expanded(
               child: SyncStateBuilder(
                 builder: (context, syncState) {

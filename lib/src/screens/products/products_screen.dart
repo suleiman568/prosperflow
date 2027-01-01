@@ -150,6 +150,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
         child: Column(
           children: [
             _Header(),
+            const TotalsNotice(),
             Expanded(
               child: StreamBuilder<List<Product>>(
                 key: ValueKey(_retryTick),

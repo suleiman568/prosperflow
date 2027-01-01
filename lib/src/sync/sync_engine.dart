@@ -27,6 +27,7 @@ class SyncState {
     this.restoredRows = 0,
     this.stuckSales = 0,
     this.stuckTotal = 0,
+    this.behind = false,
     int? unsentSales,
   }) : unsentSales = unsentSales ?? pendingSales + stuckSales;
 
@@ -46,6 +47,10 @@ class SyncState {
   /// Sales waiting or refused, each counted once: a refused sale with a later
   /// correction still waiting is in both of the counts above.
   final int unsentSales;
+
+  /// True when the last try to hear from the other phones failed, so what they
+  /// recorded may be missing here. Offline is not included: see [online].
+  final bool behind;
 
   /// Every set-aside mutation: stuck rows and the rows blocked behind them.
   final int stuckTotal;
@@ -152,6 +157,10 @@ abstract class SyncEngine {
   /// Manual sync (the ↻ icon / sync row). Safe to call anytime.
   Future<SyncResult> syncNow();
 
+  /// Fetches what other phones recorded, if it is worth trying: not while
+  /// offline, signed out or already syncing, nor twice within moments.
+  Future<void> catchUp();
+
   /// Re-reads whether this device still owes the signed-in trader a restore,
   /// and publishes it before anything renders.
   ///
@@ -196,6 +205,7 @@ class DriftSyncEngine implements SyncEngine {
     required Stream<bool> connectivity,
     bool initiallyOnline = true,
     Duration writeDebounce = const Duration(seconds: 2),
+    Duration catchUpGap = const Duration(seconds: 30),
     PullIngest? ingest,
     // Required, with no default. A `const NoopErrorReporter()` default here is
     // what let the app ship with every sync failure discarded: the wiring in
@@ -203,6 +213,7 @@ class DriftSyncEngine implements SyncEngine {
     // Silence has to be asked for by name.
     required ErrorReporter reporter,
   }) : _online = initiallyOnline,
+       _catchUpGap = catchUpGap,
        _reporter = reporter,
        _ingest = ingest ?? PullIngest(_db, DriftStore(_db)) {
     _connectivitySub = connectivity.listen(_onConnectivity);
@@ -270,8 +281,13 @@ class DriftSyncEngine implements SyncEngine {
   final PullIngest _ingest;
   final ErrorReporter _reporter;
 
+  /// Going to WhatsApp and back a few times shouldn't cost a sync each.
+  final Duration _catchUpGap;
+
   bool _online;
   DateTime? _lastSyncAt;
+  DateTime? _lastTryAt;
+  bool _behind = false;
   int _pendingSales = 0;
   int _pendingTotal = 0;
   int _stuckSales = 0;
@@ -322,6 +338,7 @@ class DriftSyncEngine implements SyncEngine {
     stuckSales: _stuckSales,
     unsentSales: _unsentSales,
     stuckTotal: _stuckTotal,
+    behind: _behind,
   );
 
   @override
@@ -393,6 +410,17 @@ class DriftSyncEngine implements SyncEngine {
   }
 
   @override
+  Future<void> catchUp() async {
+    if (!_online || _flushing || !_backend.canPush) return;
+    final last = _lastTryAt;
+    // Either way round, or a clock set back would stop this until it caught up.
+    if (last != null && DateTime.now().difference(last).abs() < _catchUpGap) {
+      return;
+    }
+    await syncNow();
+  }
+
+  @override
   Future<SyncResult> syncNow() async {
     // Claimed synchronously, before the first await. Checking it after one
     // would let two calls arriving in the same turn both get past the guard
@@ -411,8 +439,11 @@ class DriftSyncEngine implements SyncEngine {
     try {
       await _refreshPending();
       if (!_online || !_backend.canPush) {
+        // An ended sign-in hears nothing until the next one.
+        _behind = !_backend.canPush;
         return SyncResult(pushedSales: 0, signedOut: !_backend.canPush);
       }
+      _lastTryAt = DateTime.now();
 
       // Everything below is done on behalf of one trader and stops the moment
       // the database belongs to somebody else. The engine outlives any single
@@ -430,6 +461,7 @@ class DriftSyncEngine implements SyncEngine {
       // A dropped connection stops the push, and the pull would only fail the
       // same way and report it a second time. Leave both to the retry.
       if (push.stop != null) {
+        _behind = true;
         _scheduleRetry();
         return SyncResult(pushedSales: pushedSales, failed: true);
       }
@@ -441,6 +473,7 @@ class DriftSyncEngine implements SyncEngine {
       // the others, and rows still unsynced here are never overwritten by a
       // pull.
       final pulledRows = await _pull(trader);
+      _behind = false;
 
       if (push.leftToRetry) {
         _scheduleRetry();
@@ -473,6 +506,7 @@ class DriftSyncEngine implements SyncEngine {
         ),
       );
       if (_restoring) _noteFailedRestoreAttempt();
+      _behind = true;
       _scheduleRetry();
       return SyncResult(pushedSales: pushedSales, failed: true);
     } finally {
@@ -973,6 +1007,8 @@ class DriftSyncEngine implements SyncEngine {
 
   @override
   Future<void> refreshRestoreState({bool nothingToRestore = false}) async {
+    // Said about the last sign-in, not the one starting now.
+    _behind = false;
     final trader = await DriftStore.ownerOf(_db);
     if (trader == null) {
       // Signed out: there is no ledger to be waiting for.
@@ -1381,6 +1417,9 @@ class NoopSyncEngine implements SyncEngine {
 
   @override
   Future<SyncResult> syncNow() async => const SyncResult(pushedSales: 0);
+
+  @override
+  Future<void> catchUp() async {}
 
   @override
   Future<void> refreshRestoreState({bool nothingToRestore = false}) async {}

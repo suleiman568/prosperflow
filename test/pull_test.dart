@@ -122,7 +122,12 @@ class FakeBackend implements SyncBackend {
 /// signed-in app. The engine attributes its writes to whoever owns the
 /// database, so an unclaimed one syncs nothing.
 class Device {
-  Device(this.server, {int pageSize = 200, this.trader = 'trader-a'}) {
+  Device(
+    this.server, {
+    int pageSize = 200,
+    this.trader = 'trader-a',
+    Duration catchUpGap = const Duration(seconds: 30),
+  }) {
     db = AppDatabase(NativeDatabase.memory());
     store = DriftStore(db);
     claimed = store.bindToTrader(trader);
@@ -132,6 +137,7 @@ class Device {
       db,
       backend,
       connectivity: connectivity.stream,
+      catchUpGap: catchUpGap,
       ingest: PullIngest(db, store),
       reporter: const NoopErrorReporter(),
     );
