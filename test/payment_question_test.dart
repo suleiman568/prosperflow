@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -20,6 +22,14 @@ Credit _debt(String id, String name, {String? phone}) => Credit(
   soldAt: DateTime.now().subtract(const Duration(days: 2)),
 );
 
+class _SlowCredits extends MemoryStore {
+  _SlowCredits() : super(products: fixtureProducts);
+
+  @override
+  Stream<List<Credit>> watchCredits() =>
+      Stream.fromFuture(Completer<List<Credit>>().future);
+}
+
 /// What a sale would have changed: stock, sales, and what is owed.
 Future<(double, int, int)> _figures(MemoryStore store) async => (
   (await store.watchProducts().first).firstWhere((p) => p.id == palm.id).stock,
@@ -30,11 +40,18 @@ Future<(double, int, int)> _figures(MemoryStore store) async => (
 void main() {
   const question = 'Is this a payment?';
 
+  Future<void> sayPayment(WidgetTester tester) async {
+    await tester.tap(find.text('Yes, a payment'));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+  }
+
   /// Record Sale opened from another screen, as it always is.
   Future<MemoryStore> open(
     WidgetTester tester, {
     String customer = 'chioma  OJO',
     bool credit = false,
+    Future<void> Function()? fill,
     MemoryStore? using,
   }) async {
     usePhoneSurface(tester);
@@ -66,6 +83,7 @@ void main() {
       customer,
     );
     await tester.pumpAndSettle();
+    await fill?.call();
     await tester.ensureVisible(find.text('Record Sale').last);
     await tester.tap(find.text('Record Sale').last);
     await tester.pumpAndSettle();
@@ -84,8 +102,7 @@ void main() {
       expect(find.text(question), findsOneWidget);
       expect(find.textContaining('already owes ₦18,400'), findsOneWidget);
 
-      await tester.tap(find.text('Yes, a payment'));
-      await tester.pumpAndSettle();
+      await sayPayment(tester);
       await tester.enterText(find.byKey(const Key('payment-amount')), '8000');
       await tester.pump();
       await tester.tap(find.text('Save payment'));
@@ -125,13 +142,88 @@ void main() {
 
     await tester.tap(find.text('Record Sale').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Yes, a payment'));
-    await tester.pumpAndSettle();
+    await sayPayment(tester);
     await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
     expect(await _figures(store), before);
     // Still there, as typed.
     expect(find.text('chioma  OJO'), findsOneWidget);
+  });
+
+  testWidgets('the method chosen goes along to the payment', (tester) async {
+    final store = fixtureStore();
+    await open(
+      tester,
+      using: store,
+      fill: () async => tester.tap(find.text('Transfer')),
+    );
+    await sayPayment(tester);
+    await tester.enterText(find.byKey(const Key('payment-amount')), '8000');
+    await tester.pump();
+    await tester.tap(find.text('Save payment'));
+    await tester.pumpAndSettle();
+    final paid = (await store.watchCredits().first)
+        .expand((c) => c.payments)
+        .single;
+    expect((paid.amount, paid.method), (8000, PaymentMethod.transfer));
+    expect(find.textContaining('No sale was saved'), findsOneWidget);
+  });
+
+  testWidgets('Paid now above the price is a payment too, amount kept', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      credit: true,
+      fill: () async {
+        await tester.enterText(find.byKey(const Key('paid-now')), '12000');
+        await tester.pumpAndSettle();
+      },
+    );
+    expect(find.text(question), findsOneWidget);
+    await sayPayment(tester);
+    final amount = tester.widget<TextField>(
+      find.descendant(
+        of: find.byKey(const Key('payment-amount')),
+        matching: find.byType(TextField),
+      ),
+    );
+    expect(amount.controller!.text, '12,000');
+  });
+
+  testWidgets('a double tap on Yes leaves the payment open', (tester) async {
+    await open(tester);
+    final yes = tester.getCenter(find.text('Yes, a payment'));
+    await tester.tapAt(yes);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tapAt(yes);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('payment-amount')), findsOneWidget);
+  });
+
+  testWidgets('a payment arriving from another phone is counted', (
+    tester,
+  ) async {
+    final store = fixtureStore();
+    await open(tester, using: store);
+    await store.recordPayment(['c1'], 8400);
+    await tester.pump();
+    await sayPayment(tester);
+    expect(
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text('₦10,000'),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a slow look at the debts never loses the sale', (tester) async {
+    final store = _SlowCredits();
+    await open(tester, using: store);
+    expect(find.byType(ReceiptScreen), findsOneWidget);
+    expect((await store.watchTodayStats().first).count, 1);
   });
 
   testWidgets('nobody is asked who owes nothing', (tester) async {
@@ -149,9 +241,8 @@ void main() {
       ],
     );
     await open(tester, customer: 'Musa Bello', using: store);
-    expect(find.textContaining('2 customers called Musa'), findsOneWidget);
-    await tester.tap(find.text('Yes, a payment'));
-    await tester.pumpAndSettle();
+    expect(find.textContaining('2 customers who owe you'), findsOneWidget);
+    await sayPayment(tester);
     expect(find.byType(CreditsScreen), findsOneWidget);
     expect((await _figures(store)).$2, 0);
   });
