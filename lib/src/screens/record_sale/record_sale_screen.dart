@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../credits/credits_screen.dart';
+import '../credits/payment_sheet.dart';
 import '../receipt/receipt_screen.dart';
 import '../../data/app_scope.dart';
+import '../../data/customers.dart';
 import '../../data/models.dart';
 import '../../sync/sync_engine.dart';
 import '../../theme/tokens.dart';
@@ -24,6 +27,7 @@ import '../../widgets/paid_by.dart';
 import '../../widgets/primary_button.dart';
 import '../../widgets/screen_title.dart';
 import '../../widgets/sync_widgets.dart';
+import 'payment_question.dart';
 
 /// Screen 3 — Record Sale.
 ///
@@ -60,6 +64,7 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
   PaymentMethod _method = PaymentMethod.cash;
   Fulfilment _fulfilment = Fulfilment.walkIn;
   bool _saving = false;
+  bool _asking = false;
   final _customerController = TextEditingController();
   final _customerPhoneController = TextEditingController();
   final _paidNowController = TextEditingController();
@@ -146,8 +151,46 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
     return true;
   }
 
+  /// Whether to go on with the sale: false when it turned out to be a payment,
+  /// or the question was closed without an answer.
+  Future<bool> _isNewSale() async {
+    final name = _customerController.text.trim();
+    if (name.isEmpty) return true;
+    final onCredit = _method == PaymentMethod.credit;
+    final List<CustomerAccount> owing;
+    try {
+      owing = owingCustomers(
+        groupCustomers(await AppScope.of(context).watchCredits().first),
+        name: name,
+        phone: onCredit ? _customerPhoneController.text : '',
+      );
+    } catch (_) {
+      return true; // Not being able to ask is no reason to refuse a sale.
+    }
+    if (!mounted) return false;
+    if (owing.isEmpty) return true;
+    final answer = await askIfPayment(context, owing, onCredit: onCredit);
+    if (answer == PaymentAnswer.newSale) return true;
+    if (answer == null || !mounted) return false;
+    final navigator = Navigator.of(context);
+    if (owing.length > 1) {
+      // Only whoever is at the counter can tell which one it is.
+      await navigator.pushReplacementNamed(CreditsScreen.route);
+      return false;
+    }
+    final customer = owing.single;
+    final paid = await showRecordPayment(
+      context,
+      customer: customer.name,
+      debts: customer.debts,
+    );
+    // Done: leaving the sale on screen would invite saving it as well.
+    if (paid && mounted) navigator.pop();
+    return false;
+  }
+
   Future<void> _submit(Product product) async {
-    if (_saving) return;
+    if (_saving || _asking) return;
     if (_refuseDeleted(product)) return;
     if (_method == PaymentMethod.credit &&
         _customerController.text.trim().isEmpty) {
@@ -185,6 +228,15 @@ class _RecordSaleScreenState extends State<RecordSaleScreen> {
       showAppToast(context, '⚠ $paidNowError');
       return;
     }
+
+    _asking = true;
+    final bool goOn;
+    try {
+      goOn = await _isNewSale();
+    } finally {
+      _asking = false;
+    }
+    if (!goOn || !mounted) return;
 
     final meant = await confirmLargeQty(
       context,

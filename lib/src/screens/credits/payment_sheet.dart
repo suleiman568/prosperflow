@@ -18,7 +18,9 @@ import '../../widgets/primary_button.dart';
 /// Takes a payment, in full or in part, on [debts] of one customer: the
 /// oldest is paid off first. Works offline and needs no PIN, because whoever
 /// is in the shop has to be able to take the money.
-Future<void> showRecordPayment(
+///
+/// True once it is saved, false when closed without saving.
+Future<bool> showRecordPayment(
   BuildContext context, {
   required String customer,
   required List<Credit> debts,
@@ -44,13 +46,13 @@ Future<void> showRecordPayment(
       },
     ),
   );
-  if (paid == null) return;
+  if (paid == null) return false;
   final (amount, method) = paid;
   // Read again: another phone's payment may have arrived meanwhile.
   final left = (await store.watchOwedCredits().first)
       .where((c) => ids.contains(c.saleId))
       .fold(0, (sum, c) => sum + c.balance);
-  if (!context.mounted) return;
+  if (!context.mounted) return true;
   AppHaptics.success();
   showAppToast(
     context,
@@ -58,6 +60,7 @@ Future<void> showRecordPayment(
     '${method == PaymentMethod.cash ? '' : ' by ${paymentMethodLabel(method)}'}. '
     '${left > 0 ? '${formatNaira(left)} left' : 'Fully paid'}',
   );
+  return true;
 }
 
 /// Corrects the amount or method of [payment] on [credit], after the manager PIN.

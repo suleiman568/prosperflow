@@ -312,6 +312,8 @@ void main() {
 
       await tester.tap(find.text('Record Sale').last);
       await tester.pumpAndSettle();
+      await tester.tap(find.text('No, a new credit sale'));
+      await tester.pumpAndSettle();
       final customer = groupCustomers(await store.watchCredits().first).single;
       expect((customer.credits.length, customer.owed), (2, 4500 + 9200));
     });

@@ -11,6 +11,7 @@ import 'package:prosperflow/src/data/memory_store.dart';
 import 'package:prosperflow/src/data/models.dart';
 import 'package:prosperflow/src/export/pdf_fonts.dart';
 import 'package:prosperflow/src/manager/manager_lock.dart';
+import 'package:prosperflow/src/screens/credits/credits_screen.dart';
 import 'package:prosperflow/src/sync/sync_engine.dart';
 import 'package:prosperflow/src/telemetry/error_reporter.dart';
 import 'package:prosperflow/src/utils/dates.dart';
@@ -238,6 +239,7 @@ Future<DataStore> pumpWithStore(
       child: MaterialApp(
         builder: (_, child) => ManagerScope(child: child!),
         home: home,
+        routes: {CreditsScreen.route: (_) => const CreditsScreen()},
       ),
     ),
   );
